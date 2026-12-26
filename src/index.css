@@ -1,10 +1,18 @@
 @import "tailwindcss";
+@import "./styles/liquidGlass.css";
 
 :root {
   color-scheme: dark;
   --stage-bg: #050507;
   --stage-ink: #f5f5f7;
   --stage-muted: rgba(245, 245, 247, 0.56);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --card-size: clamp(160px, 44vh, 300px);
+  --stage-shift-y: -4%;
+  --shelf-bottom-y: calc(50% + var(--card-size) * 0.46);
 }
 
 html,
@@ -21,5 +29,16 @@ body,
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
+  overscroll-behavior: none;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }

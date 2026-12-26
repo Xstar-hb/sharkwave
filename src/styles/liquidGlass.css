@@ -1,0 +1,353 @@
+/* Apple Liquid Glass Design System — VinylStage */
+
+:root {
+  --apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --apple-glass-ink: rgba(245, 245, 247, 0.94);
+  --apple-glass-muted: rgba(235, 235, 245, 0.56);
+  --apple-glass-subtle: rgba(235, 235, 245, 0.36);
+}
+
+/* Primary frosted pill for top navigation, search, source switcher, and index slider */
+.apple-glass-pill {
+  position: relative;
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  background: linear-gradient(
+    180deg,
+    rgba(46, 46, 56, 0.44) 0%,
+    rgba(22, 22, 28, 0.38) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    0 12px 30px -12px rgba(0, 0, 0, 0.62);
+  transition:
+    background-color 280ms var(--apple-spring),
+    border-color 280ms var(--apple-spring),
+    box-shadow 280ms var(--apple-spring),
+    transform 220ms var(--apple-spring);
+}
+
+.apple-glass-pill:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Subtle secondary micro-pill used beneath top segmented navigation */
+.apple-glass-chip {
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  background: linear-gradient(
+    180deg,
+    rgba(40, 40, 48, 0.42) 0%,
+    rgba(18, 18, 24, 0.36) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 18px -8px rgba(0, 0, 0, 0.55);
+  transition:
+    background 240ms var(--apple-spring),
+    border-color 240ms var(--apple-spring),
+    color 240ms var(--apple-spring),
+    transform 200ms var(--apple-spring);
+}
+
+.apple-glass-chip:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: linear-gradient(
+    180deg,
+    rgba(58, 58, 68, 0.5) 0%,
+    rgba(28, 28, 36, 0.44) 100%
+  );
+}
+
+.apple-glass-chip:active {
+  transform: scale(0.95);
+}
+
+/* Luminous frosted capsule for active tab inside segmented control */
+.apple-glass-segment-active {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.25) 0%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 3px 10px -2px rgba(0, 0, 0, 0.38);
+}
+
+/* Signature Apple Liquid Glass bottom-center playback control dock */
+.apple-liquid-dock {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 9999px;
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  background: linear-gradient(
+    180deg,
+    rgba(54, 54, 66, 0.42) 0%,
+    rgba(28, 28, 34, 0.46) 46%,
+    rgba(16, 16, 22, 0.56) 100%
+  );
+  box-shadow:
+    0 24px 52px -14px rgba(0, 0, 0, 0.76),
+    0 6px 20px -2px rgba(0, 0, 0, 0.46),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+  transition:
+    transform 360ms var(--apple-spring),
+    box-shadow 360ms var(--apple-spring),
+    background 360ms var(--apple-spring);
+}
+
+/* Dual-layer optical specular rim (1px bevel brighter along top edge & lower bounce) */
+.apple-liquid-dock::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.16) 24%,
+    rgba(255, 255, 255, 0.07) 58%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+/* Soft convex internal caustic light sheen across top glass shoulder */
+.apple-liquid-dock::after {
+  content: '';
+  position: absolute;
+  inset: 1px 6% auto 6%;
+  height: 48%;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse 75% 100% at 50% 0%,
+    rgba(255, 255, 255, 0.19) 0%,
+    rgba(255, 255, 255, 0.05) 52%,
+    transparent 100%
+  );
+}
+
+.apple-liquid-dock:hover {
+  box-shadow:
+    0 28px 60px -14px rgba(0, 0, 0, 0.8),
+    0 8px 24px -2px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* Tactile spring icon buttons inside Liquid Glass dock */
+.apple-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  color: rgba(245, 245, 247, 0.78);
+  transition:
+    transform 220ms var(--apple-spring),
+    background-color 220ms var(--apple-spring),
+    color 200ms var(--apple-spring);
+}
+
+.apple-dock-btn:hover {
+  color: rgba(255, 255, 255, 0.98);
+  background-color: rgba(255, 255, 255, 0.11);
+  transform: scale(1.06);
+}
+
+.apple-dock-btn:active {
+  transform: scale(0.92);
+}
+
+.apple-dock-btn:focus-visible,
+.apple-glass-pill:focus-visible,
+.apple-glass-chip:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.58);
+  outline-offset: 2px;
+}
+
+/* Custom hairline range slider for bottom-right index scrubber */
+.apple-glass-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.apple-glass-range::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.apple-glass-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: #f5f5f7;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.6);
+  transition: transform 180ms var(--apple-spring);
+}
+
+.apple-glass-range:hover::-webkit-slider-thumb {
+  transform: scale(1.22);
+}
+
+.apple-glass-range::-moz-range-track {
+  height: 2px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.apple-glass-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 9999px;
+  background: #f5f5f7;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+/* Independent floor mirror reflection mask (safe on Android WebView) */
+.coverflow-reflection-mask {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.12) 24%,
+    transparent 62%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.12) 24%,
+    transparent 62%
+  );
+}
+
+/* Hide scrollbars cleanly across WebKit & Firefox */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes vinyl-eq-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.38);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.vinyl-eq-bar {
+  transform-origin: bottom center;
+  animation: vinyl-eq-pulse 900ms var(--apple-spring) infinite;
+}
+
+/* Narrow portrait graceful HUD fallback (~390px) */
+@media (max-width: 640px) {
+  .top-hud-grid {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+  }
+
+  .top-hud-brand {
+    order: 1;
+  }
+
+  .top-hud-actions {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .top-hud-nav {
+    order: 3;
+    width: 100%;
+    align-items: center;
+  }
+
+  .bottom-hud-grid {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0.5rem;
+  }
+
+  .bottom-hud-dock-wrap {
+    order: 1;
+    width: 100%;
+    display: flex;
+    justify-content: center;
+  }
+
+  .bottom-hud-source {
+    order: 2;
+  }
+
+  .bottom-hud-index {
+    order: 3;
+  }
+
+  .apple-liquid-dock {
+    width: min(94vw, 390px);
+  }
+}
+
+/* Compact landscape mobile viewport (e.g., 844x390) */
+@media (max-height: 460px) {
+  :root {
+    --card-size: clamp(142px, 39vh, 170px);
+    --stage-shift-y: 8%;
+    --shelf-bottom-y: calc(50% + var(--card-size) * 0.58);
+  }
+
+  .hud-top-pad {
+    padding-top: max(0.5rem, var(--safe-top));
+  }
+
+  .hud-bottom-pad {
+    padding-bottom: max(0.45rem, var(--safe-bottom));
+  }
+
+  .apple-liquid-dock {
+    height: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apple-glass-pill,
+  .apple-glass-chip,
+  .apple-liquid-dock,
+  .apple-dock-btn,
+  .vinyl-eq-bar {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
