@@ -193,20 +193,16 @@ export async function httpRequest<T = unknown>(
   const { body, headers } = serializeRequestBody(config.data, sanitized, method);
 
   if (!fetchImpl && Capacitor.isNativePlatform()) {
-    const nativeRes = await CapacitorHttp.request({
+    const nativeOptions: Parameters<typeof CapacitorHttp.request>[0] = {
       url: targetUrl,
       method,
       headers,
       data: body,
       connectTimeout: config.timeout,
       readTimeout: config.timeout,
-      responseType:
-        config.responseType === 'arraybuffer'
-          ? 'arraybuffer'
-          : config.responseType === 'text'
-            ? 'text'
-            : 'json',
-    });
+      ...(config.responseType ? { responseType: config.responseType } : {}),
+    };
+    const nativeRes = await CapacitorHttp.request(nativeOptions);
     return {
       status: nativeRes.status,
       headers: lowerCaseHeaderKeys(nativeRes.headers),

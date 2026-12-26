@@ -107,6 +107,39 @@ export function normalizePluginCard(
   };
 }
 
+function isTagRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+async function resolveDefaultRecommendTag(
+  plugin: LoadedPlugin,
+): Promise<Record<string, unknown>> {
+  if (typeof plugin.instance.getRecommendSheetTags === 'function') {
+    try {
+      const tagsResp = await plugin.instance.getRecommendSheetTags();
+      if (isTagRecord(tagsResp)) {
+        const pinned = Array.isArray(tagsResp.pinned) ? tagsResp.pinned : [];
+        if (isTagRecord(pinned[0])) {
+          return pinned[0];
+        }
+        const groups = Array.isArray(tagsResp.data) ? tagsResp.data : [];
+        const firstGroup = groups[0];
+        if (isTagRecord(firstGroup)) {
+          if (Array.isArray(firstGroup.data) && isTagRecord(firstGroup.data[0])) {
+            return firstGroup.data[0];
+          }
+          if (!Array.isArray(firstGroup.data)) {
+            return firstGroup;
+          }
+        }
+      }
+    } catch {
+      // Fall back to empty tag object below.
+    }
+  }
+  return { id: '', title: '' };
+}
+
 function flattenTopLists(rawLists: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(rawLists)) {
     return [];
@@ -367,8 +400,7 @@ export class PluginManager {
     preferredQuality: AudioQuality = 'super',
   ): Promise<ResolvedMediaSource | null> {
     const plugin = this.findPluginForTrack(track.platform);
-    const getMediaSource = plugin?.instance.getMediaSource;
-    if (!plugin || typeof getMediaSource !== 'function') {
+    if (!plugin || typeof plugin.instance.getMediaSource !== 'function') {
       return null;
     }
 
@@ -377,7 +409,7 @@ export class PluginManager {
 
     for (const quality of qualities) {
       try {
-        const result = await getMediaSource(rawItem, quality);
+        const result = await plugin.instance.getMediaSource(rawItem, quality);
         const url = typeof result?.url === 'string' ? result.url.trim() : '';
         if (!url || !isValidHttpUrl(url)) {
           continue;
@@ -410,13 +442,12 @@ export class PluginManager {
 
   async getLyric(track: Track): Promise<string | null> {
     const plugin = this.findPluginForTrack(track.platform);
-    const getLyric = plugin?.instance.getLyric;
-    if (!plugin || typeof getLyric !== 'function') {
+    if (!plugin || typeof plugin.instance.getLyric !== 'function') {
       return track.rawLrc ?? null;
     }
 
     try {
-      const result = await getLyric(toRawPluginItem(track));
+      const result = await plugin.instance.getLyric(toRawPluginItem(track));
       if (typeof result === 'string' && result.trim()) {
         return result;
       }
@@ -438,13 +469,12 @@ export class PluginManager {
     rawAlbum: Record<string, unknown>,
   ): Promise<AlbumCard | null> {
     const plugin = this.findPluginForTrack(platform);
-    const getAlbumInfo = plugin?.instance.getAlbumInfo;
-    if (!plugin || typeof getAlbumInfo !== 'function') {
+    if (!plugin || typeof plugin.instance.getAlbumInfo !== 'function') {
       return null;
     }
 
     try {
-      const info = await getAlbumInfo(rawAlbum, 1);
+      const info = await plugin.instance.getAlbumInfo(rawAlbum, 1);
       const albumMeta = info?.albumItem ?? rawAlbum;
       const card = normalizePluginCard(albumMeta, plugin.meta.platform, 'album');
       const rows = Array.isArray(info?.musicList) ? info.musicList : [];
@@ -467,18 +497,27 @@ export class PluginManager {
       targets.map(async (plugin) => {
         const cards: AlbumCard[] = [];
         if (typeof plugin.instance.getTopLists === 'function') {
-          const topLists = flattenTopLists(await plugin.instance.getTopLists());
-          for (const item of topLists) {
-            cards.push(normalizePluginCard(item, plugin.meta.platform, 'playlist'));
+          try {
+            const topLists = flattenTopLists(await plugin.instance.getTopLists());
+            for (const item of topLists) {
+              cards.push(normalizePluginCard(item, plugin.meta.platform, 'playlist'));
+            }
+          } catch {
+            // Isolate top-list failures so recommended sheets can still load.
           }
         }
         if (typeof plugin.instance.getRecommendSheetsByTag === 'function') {
-          const rec = await plugin.instance.getRecommendSheetsByTag(undefined, 1);
-          const rows = Array.isArray(rec?.data) ? rec.data : [];
-          for (const item of rows) {
-            if (item && typeof item === 'object') {
-              cards.push(normalizePluginCard(item, plugin.meta.platform, 'playlist'));
+          try {
+            const tag = await resolveDefaultRecommendTag(plugin);
+            const rec = await plugin.instance.getRecommendSheetsByTag(tag, 1);
+            const rows = Array.isArray(rec?.data) ? rec.data : [];
+            for (const item of rows) {
+              if (item && typeof item === 'object') {
+                cards.push(normalizePluginCard(item, plugin.meta.platform, 'playlist'));
+              }
             }
+          } catch {
+            // Isolate recommendation failures so top lists remain available.
           }
         }
         return cards;

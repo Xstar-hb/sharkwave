@@ -141,8 +141,11 @@ function normalizeUserVariablesSpec(raw: unknown): PluginUserVariable[] {
   return spec;
 }
 
-function asOptionalFn<T>(value: unknown): T | undefined {
-  return typeof value === 'function' ? (value as T) : undefined;
+function asOptionalFn<T>(
+  value: unknown,
+  thisArg: Record<string, unknown>,
+): T | undefined {
+  return typeof value === 'function' ? (value.bind(thisArg) as T) : undefined;
 }
 
 function normalizePluginModule(rawExports: unknown): MusicFreePluginModule {
@@ -161,6 +164,7 @@ function normalizePluginModule(rawExports: unknown): MusicFreePluginModule {
     : '0.0.0';
 
   return {
+    ...mod,
     platform,
     version,
     author: typeof mod.author === 'string' ? mod.author : undefined,
@@ -170,23 +174,30 @@ function normalizePluginModule(rawExports: unknown): MusicFreePluginModule {
       ? mod.primaryKey.filter((key): key is string => typeof key === 'string')
       : undefined,
     userVariables: normalizeUserVariablesSpec(mod.userVariables),
-    search: asOptionalFn<MusicFreePluginModule['search']>(mod.search),
-    getMediaSource: asOptionalFn<MusicFreePluginModule['getMediaSource']>(mod.getMediaSource),
-    getLyric: asOptionalFn<MusicFreePluginModule['getLyric']>(mod.getLyric),
-    getTopLists: asOptionalFn<MusicFreePluginModule['getTopLists']>(mod.getTopLists),
-    getTopListDetail: asOptionalFn<MusicFreePluginModule['getTopListDetail']>(mod.getTopListDetail),
+    search: asOptionalFn<MusicFreePluginModule['search']>(mod.search, mod),
+    getMediaSource: asOptionalFn<MusicFreePluginModule['getMediaSource']>(mod.getMediaSource, mod),
+    getLyric: asOptionalFn<MusicFreePluginModule['getLyric']>(mod.getLyric, mod),
+    getTopLists: asOptionalFn<MusicFreePluginModule['getTopLists']>(mod.getTopLists, mod),
+    getTopListDetail: asOptionalFn<MusicFreePluginModule['getTopListDetail']>(
+      mod.getTopListDetail,
+      mod,
+    ),
     getRecommendSheetTags: asOptionalFn<MusicFreePluginModule['getRecommendSheetTags']>(
       mod.getRecommendSheetTags,
+      mod,
     ),
     getRecommendSheetsByTag: asOptionalFn<MusicFreePluginModule['getRecommendSheetsByTag']>(
       mod.getRecommendSheetsByTag,
+      mod,
     ),
     getMusicSheetInfo: asOptionalFn<MusicFreePluginModule['getMusicSheetInfo']>(
       mod.getMusicSheetInfo,
+      mod,
     ),
-    getAlbumInfo: asOptionalFn<MusicFreePluginModule['getAlbumInfo']>(mod.getAlbumInfo),
+    getAlbumInfo: asOptionalFn<MusicFreePluginModule['getAlbumInfo']>(mod.getAlbumInfo, mod),
     importMusicSheet: asOptionalFn<MusicFreePluginModule['importMusicSheet']>(
       mod.importMusicSheet,
+      mod,
     ),
   };
 }

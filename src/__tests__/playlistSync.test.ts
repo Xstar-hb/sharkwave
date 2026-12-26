@@ -84,6 +84,51 @@ describe('parsePlaylistInput', () => {
     expect(parsePlaylistInput('   ')).toBeNull();
     expect(parsePlaylistInput('这里没有任何链接或ID')).toBeNull();
   });
+
+  it('parses t1.kugou.com short links and trims Chinese semicolons, colons, and brackets', () => {
+    expect(
+      parsePlaylistInput('酷狗短链：https://t1.kugou.com/abc123XYZ；快听'),
+    ).toEqual({
+      platform: 'kugou',
+      id: 'abc123XYZ',
+      originalUrl: 'https://t1.kugou.com/abc123XYZ',
+    });
+
+    expect(
+      parsePlaylistInput('https://y.music.163.com/m/playlist?id=123456；快来听'),
+    ).toEqual({
+      platform: 'netease',
+      id: '123456',
+      originalUrl: 'https://y.music.163.com/m/playlist?id=123456',
+    });
+
+    expect(
+      parsePlaylistInput('https://y.qq.com/n/ryqq/playlist/8899001122]快听'),
+    ).toEqual({
+      platform: 'qq',
+      id: '8899001122',
+      originalUrl: 'https://y.qq.com/n/ryqq/playlist/8899001122',
+    });
+
+    expect(
+      parsePlaylistInput('https://music.163.com/playlist?id=111222：很好听'),
+    ).toEqual({
+      platform: 'netease',
+      id: '111222',
+      originalUrl: 'https://music.163.com/playlist?id=111222',
+    });
+  });
+
+  it('rejects spoofed lookalike domains and non-numeric playlist query IDs', () => {
+    expect(parsePlaylistInput('https://evil-163.com/playlist?id=123456')).toBeNull();
+    expect(parsePlaylistInput('https://163.com.evil.example/playlist?id=123456')).toBeNull();
+    expect(parsePlaylistInput('https://evil-y.qq.com/n/ryqq/playlist/8899001122')).toBeNull();
+    expect(parsePlaylistInput('https://y.qq.com.evil.example/n/ryqq/playlist/8899001122')).toBeNull();
+    expect(parsePlaylistInput('https://fakekugou.com/yy/special/single/234567.html')).toBeNull();
+    expect(parsePlaylistInput('https://kugou.com.evil.example/yy/special/single/234567.html')).toBeNull();
+    expect(parsePlaylistInput('https://music.163.com/playlist?id=notanumber')).toBeNull();
+    expect(parsePlaylistInput('https://www.kugou.com/share/zlist.html?listid=abc')).toBeNull();
+  });
 });
 
 describe('syncExternalPlaylist & resyncPlaylist', () => {

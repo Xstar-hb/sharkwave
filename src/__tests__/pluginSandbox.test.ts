@@ -1,5 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '../types/music';
+
+const capacitorMocks = vi.hoisted(() => ({
+  isNativePlatform: vi.fn(() => false),
+  request: vi.fn(),
+}));
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: capacitorMocks.isNativePlatform,
+  },
+  CapacitorHttp: {
+    request: capacitorMocks.request,
+  },
+}));
 import {
   createAxiosCompat,
   httpRequest,
@@ -33,6 +47,8 @@ function makeMockRequester(
 describe('httpBridge', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    capacitorMocks.isNativePlatform.mockReturnValue(false);
+    capacitorMocks.request.mockReset();
   });
 
   it('appends query params via qs and preserves hash fragments', async () => {
@@ -133,6 +149,26 @@ describe('httpBridge', () => {
 
     const directRes = await axios({ url: 'https://api.example.com/direct' });
     expect(directRes.status).toBe(201);
+  });
+
+  it('omits responseType on native CapacitorHttp when not explicitly specified', async () => {
+    capacitorMocks.isNativePlatform.mockReturnValue(true);
+    capacitorMocks.request.mockResolvedValue({
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+      data: '<html>ok</html>',
+      url: 'https://example.com/page',
+    });
+
+    await httpRequest({ url: 'https://example.com/page' });
+    expect(capacitorMocks.request).toHaveBeenCalledTimes(1);
+    const omittedArg = capacitorMocks.request.mock.calls[0][0] as Record<string, unknown>;
+    expect('responseType' in omittedArg).toBe(false);
+
+    await httpRequest({ url: 'https://example.com/page', responseType: 'text' });
+    expect((capacitorMocks.request.mock.calls[1][0] as Record<string, unknown>).responseType).toBe(
+      'text',
+    );
   });
 });
 
@@ -372,5 +408,113 @@ describe('PluginManager', () => {
     expect(imported).toHaveLength(1);
     expect(imported[0].platform).toBe('SubOne');
     expect(manager.listPlugins()).toHaveLength(1);
+  });
+
+  it('preserves `this` binding for plugin methods invoked by PluginManager', async () => {
+    const manager = new PluginManager();
+    const meta = manager.importFromSource(`
+      'use strict';
+      module.exports = {
+        platform: 'ThisBoundSource',
+        version: '1.0.0',
+        _host: 'https://cdn.thisbound.test',
+        async getMediaSource(item, quality) {
+          return { url: this._host + '/' + item.id + '/' + quality + '.mp3' };
+        },
+        async getLyric(item) {
+          return { rawLrc: '[00:00.00]' + this.platform + ':' + item.title };
+        },
+        async getAlbumInfo(album) {
+          return {
+            albumItem: { id: album.id, title: this.platform + ' - ' + album.title },
+            musicList: [{ id: 'track-1', title: 'Song One', artist: this.platform, duration: 120 }],
+          };
+        },
+      };
+    `);
+
+    const track: Track = {
+      id: 'tb:1',
+      title: 'Bound Song',
+      artist: 'Artist',
+      album: 'LP',
+      artwork: '',
+      duration: 120,
+      platform: meta.platform,
+      rawPluginItem: { id: '42', title: 'Bound Song' },
+    };
+
+    const media = await manager.resolveMediaSourceWithFallback(track, 'super');
+    expect(media?.url).toBe('https://cdn.thisbound.test/42/super.mp3');
+
+    const lyric = await manager.getLyric(track);
+    expect(lyric).toBe('[00:00.00]ThisBoundSource:Bound Song');
+
+    const album = await manager.getAlbumInfo(meta.platform, { id: 'alb-1', title: 'Nocturne' });
+    expect(album?.title).toBe('ThisBoundSource - Nocturne');
+    expect(album?.tracks).toHaveLength(1);
+  });
+
+  it('isolates getTopLists failures and passes a safe tag object to getRecommendSheetsByTag', async () => {
+    const manager = new PluginManager();
+    const receivedTags: unknown[] = [];
+
+    const withTags = manager.importFromSource(`
+      module.exports = {
+        platform: 'ExploreWithTags',
+        version: '1.0.0',
+        async getTopLists() {
+          throw new Error('toplist endpoint down');
+        },
+        async getRecommendSheetTags() {
+          return {
+            pinned: [{ id: 'tag-hot', title: '热门' }],
+            data: [],
+          };
+        },
+        async getRecommendSheetsByTag(tag) {
+          return {
+            isEnd: true,
+            data: [{ id: 'rec-1', title: 'Tag:' + tag.id + ':' + tag.title }],
+          };
+        },
+      };
+    `);
+
+    const withoutTags = manager.importFromSource(`
+      module.exports = {
+        platform: 'ExploreFallbackTag',
+        version: '1.0.0',
+        async getRecommendSheetsByTag(tag) {
+          if (!tag || typeof tag !== 'object') {
+            throw new Error('tag must be an object');
+          }
+          return {
+            isEnd: true,
+            data: [{ id: 'rec-2', title: 'EmptyTag:' + String(tag.id) + ':' + String(tag.title) }],
+          };
+        },
+      };
+    `);
+
+    const loadedMap = (
+      manager as unknown as {
+        loaded: Map<
+          string,
+          { instance: { getRecommendSheetsByTag: (tag: unknown, page?: number) => unknown } }
+        >;
+      }
+    ).loaded;
+    const tagSpy1 = vi.spyOn(loadedMap.get(withTags.id)!.instance, 'getRecommendSheetsByTag');
+    const tagSpy2 = vi.spyOn(loadedMap.get(withoutTags.id)!.instance, 'getRecommendSheetsByTag');
+
+    const cards = await manager.getExploreSheets();
+    receivedTags.push(tagSpy1.mock.calls[0]?.[0], tagSpy2.mock.calls[0]?.[0]);
+
+    expect(receivedTags).toEqual([
+      { id: 'tag-hot', title: '热门' },
+      { id: '', title: '' },
+    ]);
+    expect(cards.map((c) => c.title)).toEqual(['Tag:tag-hot:热门', 'EmptyTag::']);
   });
 });

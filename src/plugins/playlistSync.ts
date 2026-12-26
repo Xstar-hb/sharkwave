@@ -11,8 +11,8 @@ export interface ParsedPlaylistRef {
   originalUrl?: string;
 }
 
-const URL_IN_TEXT_RE = /https?:\/\/[^\s<>()"'（）()【】《》「」『』，。！？、]+/i;
-const TRAILING_PUNCT_RE = /[.,;:!?，。；：！？、）)（(」』】》)]+$/;
+const URL_IN_TEXT_RE = /https?:\/\/[^\s<>()"'[\]（）()【】《》「」『』，。；：！？、]+/i;
+const TRAILING_PUNCT_RE = /[.,;:!?，。；：！？、）)（(」』】》)\]]+$/;
 const GCID_RE = /\b(gcid_[a-zA-Z0-9]+)\b/i;
 const PREFIXED_ID_RE = /^\s*(netease|qq|kugou)\s*[:：]\s*([a-zA-Z0-9_]+)\s*$/i;
 const RAW_NUMERIC_RE = /^\s*(\d{4,})\s*$/;
@@ -42,6 +42,10 @@ function parseUrlParams(url: URL): URLSearchParams {
   return merged;
 }
 
+function isHostOrSubdomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
 function parsePlaylistUrl(rawUrl: string): ParsedPlaylistRef | null {
   let url: URL;
   try {
@@ -54,16 +58,16 @@ function parsePlaylistUrl(rawUrl: string): ParsedPlaylistRef | null {
   const params = parseUrlParams(url);
   const pathAndHash = `${url.pathname}${url.hash}`;
 
-  if (host.includes('163.com') || host === '163cn.tv' || host.endsWith('.163cn.tv')) {
+  if (isHostOrSubdomain(host, '163.com') || isHostOrSubdomain(host, '163cn.tv')) {
     const idParam = params.get('id');
-    if (idParam) {
+    if (idParam && /^\d+$/.test(idParam)) {
       return { platform: 'netease', id: idParam, originalUrl: rawUrl };
     }
     const pathMatch = /\/playlist\/(\d+)/i.exec(pathAndHash);
     if (pathMatch) {
       return { platform: 'netease', id: pathMatch[1], originalUrl: rawUrl };
     }
-    const shortMatch = host.includes('163cn.tv')
+    const shortMatch = isHostOrSubdomain(host, '163cn.tv')
       ? /^\/([a-zA-Z0-9_-]+)/.exec(url.pathname)
       : null;
     if (shortMatch) {
@@ -72,7 +76,7 @@ function parsePlaylistUrl(rawUrl: string): ParsedPlaylistRef | null {
     return null;
   }
 
-  if (host.includes('y.qq.com') || host.endsWith('.qq.com')) {
+  if (isHostOrSubdomain(host, 'y.qq.com')) {
     const idParam = params.get('disstid') ?? params.get('tid') ?? params.get('id');
     if (idParam && /^\d+$/.test(idParam)) {
       return { platform: 'qq', id: idParam, originalUrl: rawUrl };
@@ -88,13 +92,13 @@ function parsePlaylistUrl(rawUrl: string): ParsedPlaylistRef | null {
     return null;
   }
 
-  if (host.includes('kugou.com')) {
+  if (isHostOrSubdomain(host, 'kugou.com')) {
     const gcidParam = params.get('global_collection_id');
     if (gcidParam) {
       return { platform: 'kugou', id: gcidParam, originalUrl: rawUrl };
     }
     const listParam = params.get('listid') ?? params.get('specialid') ?? params.get('id');
-    if (listParam) {
+    if (listParam && /^\d+$/.test(listParam)) {
       return { platform: 'kugou', id: listParam, originalUrl: rawUrl };
     }
     const specialMatch = /\/special\/single\/(\d+)(?:\.html)?/i.exec(pathAndHash);
@@ -104,6 +108,12 @@ function parsePlaylistUrl(rawUrl: string): ParsedPlaylistRef | null {
     const gcidMatch = GCID_RE.exec(rawUrl);
     if (gcidMatch) {
       return { platform: 'kugou', id: gcidMatch[1], originalUrl: rawUrl };
+    }
+    const shortMatch = host === 't1.kugou.com'
+      ? /^\/([a-zA-Z0-9_-]+)/.exec(url.pathname)
+      : null;
+    if (shortMatch) {
+      return { platform: 'kugou', id: shortMatch[1], originalUrl: rawUrl };
     }
     return null;
   }
@@ -123,10 +133,7 @@ export function parsePlaylistInput(input: string): ParsedPlaylistRef | null {
   const urlMatch = URL_IN_TEXT_RE.exec(trimmed);
   if (urlMatch) {
     const cleanedUrl = cleanExtractedUrl(urlMatch[0]);
-    const parsed = parsePlaylistUrl(cleanedUrl);
-    if (parsed) {
-      return parsed;
-    }
+    return parsePlaylistUrl(cleanedUrl);
   }
 
   const prefixedMatch = PREFIXED_ID_RE.exec(trimmed);
