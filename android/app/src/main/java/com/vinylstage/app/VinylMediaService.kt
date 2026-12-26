@@ -1,5 +1,7 @@
 package com.vinylstage.app
 
+import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -44,8 +46,19 @@ class VinylMediaService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val sessionActivityPendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            sessionActivityIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer)
+            .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(VinylSessionCallback())
             .build()
     }

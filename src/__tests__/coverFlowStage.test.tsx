@@ -305,4 +305,113 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(layer0).toHaveStyle({ opacity: '0' });
     expect(layer1).toHaveStyle({ opacity: '1' });
   });
+
+  it('syncs orientationLocked to audioEngine on mount and change, widens dock clamp, and pads AlbumWallView for palette bar', () => {
+    const orientationSpy = vi
+      .spyOn(audioEngine, 'setOrientationLock')
+      .mockResolvedValue(undefined);
+
+    act(() => {
+      useLibraryStore.setState({ orientationLocked: true, wallView: true });
+    });
+
+    render(<App />);
+
+    expect(orientationSpy).toHaveBeenCalledWith(true);
+    expect(screen.getByTestId('bottom-liquid-dock').className).toContain(
+      'sm:w-[clamp(384px,46vw,480px)]',
+    );
+
+    const wall = screen.getByTestId('album-wall-view');
+    expect(wall.className).toContain('pt-28');
+    expect(wall.className).not.toContain('pt-36');
+
+    fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
+    expect(wall.className).toContain('pt-36');
+    expect(wall.className).toContain('md:pt-40');
+
+    act(() => {
+      useLibraryStore.getState().setOrientationLocked(false);
+    });
+    expect(orientationSpy).toHaveBeenCalledWith(false);
+  });
+
+  it('lazily hydrates an Explore card on click and refreshes Explore when sourceScope changes', async () => {
+    const rawExploreCard: AlbumCard = {
+      id: 'mock:playlist:sheet-1',
+      title: '探索歌单',
+      subtitle: 'MockSrc',
+      artwork: '',
+      dominantColor: '#0E78A8',
+      colorBucket: 'ocean',
+      platform: 'MockSrc',
+      kind: 'playlist',
+      tracks: [],
+      exploreKind: 'sheet',
+      rawPluginItem: { id: 'sheet-1', title: '探索歌单' },
+    };
+
+    const hydratedCard: AlbumCard = {
+      ...rawExploreCard,
+      tracks: [
+        {
+          id: 'MockSrc:song-1',
+          title: '懒加载曲目',
+          artist: 'Explorer',
+          album: '探索歌单',
+          artwork: '',
+          duration: 180,
+          platform: 'MockSrc',
+          url: 'https://example.com/explore.mp3',
+        },
+      ],
+    };
+
+    const getExploreSpy = vi
+      .spyOn(PluginManager.prototype, 'getExploreSheets')
+      .mockResolvedValue([rawExploreCard]);
+    const hydrateSpy = vi
+      .spyOn(PluginManager.prototype, 'hydrateExploreCard')
+      .mockResolvedValue(hydratedCard);
+
+    act(() => {
+      useLibraryStore.setState({
+        plugins: [
+          {
+            id: 'mock-1',
+            name: 'MockSrc',
+            version: '1.0.0',
+            platform: 'MockSrc',
+            enabled: true,
+            code: "module.exports = { platform: 'MockSrc', version: '1.0.0' };",
+            addedAt: 1,
+          },
+        ],
+        activeTab: 'explore',
+        sourceScope: 'all',
+      });
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(getExploreSpy).toHaveBeenCalledWith('all');
+    });
+    expect(screen.getByTestId('coverflow-active-title')).toHaveTextContent('探索歌单');
+
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    await waitFor(() => {
+      expect(hydrateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: rawExploreCard.id }));
+      expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(hydratedCard.tracks[0]);
+    });
+    expect(useLibraryStore.getState().exploreCards[0].tracks).toHaveLength(1);
+
+    // Changing sourceScope while on Explore refreshes Explore sheets for the new scope
+    act(() => {
+      useLibraryStore.getState().setSourceScope('mock-1');
+    });
+    await waitFor(() => {
+      expect(getExploreSpy).toHaveBeenCalledWith('mock-1');
+    });
+  });
 });

@@ -120,7 +120,7 @@ export function BottomLiquidDock({
           <div
             data-testid="bottom-liquid-dock"
             onClick={onExpandLyrics}
-            className="apple-liquid-dock flex h-[54px] w-[clamp(308px,40vw,468px)] cursor-pointer items-center justify-between gap-2 px-3.5"
+            className="apple-liquid-dock flex h-[54px] w-[clamp(308px,46vw,480px)] sm:w-[clamp(384px,46vw,480px)] cursor-pointer items-center justify-between gap-2 px-3.5"
           >
             {/* Left control cluster */}
             <div className="relative z-10 flex shrink-0 items-center gap-1">

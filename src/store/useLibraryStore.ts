@@ -129,7 +129,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   sourceScope: 'all',
   colorFilter: 'all',
   activeIndex: 0,
-  orientationLocked: loadJson<boolean>(STORAGE_KEYS.orientationLocked, false),
+  orientationLocked: loadJson<boolean>(STORAGE_KEYS.orientationLocked, true),
   searchOpen: false,
   pluginModalOpen: false,
   queueOpen: false,

@@ -18,13 +18,28 @@ interface PluginsTabProps {
   onStatusMessage: (msg: string) => void;
 }
 
-function mergePlugins(existing: PluginMeta[], incoming: PluginMeta[]): PluginMeta[] {
+const SECRET_VAR_PATTERN = /cookie|token|secret|key|auth|password/i;
+
+export function mergePlugins(existing: PluginMeta[], incoming: PluginMeta[]): PluginMeta[] {
   const map = new Map<string, PluginMeta>();
   for (const item of existing) {
     map.set(item.id, item);
   }
   for (const item of incoming) {
-    map.set(item.id, item);
+    const prev = map.get(item.id);
+    if (prev) {
+      const mergedVars =
+        prev.userVariables || item.userVariables
+          ? { ...(item.userVariables ?? {}), ...(prev.userVariables ?? {}) }
+          : undefined;
+      map.set(item.id, {
+        ...item,
+        enabled: prev.enabled,
+        ...(mergedVars ? { userVariables: mergedVars } : {}),
+      });
+    } else {
+      map.set(item.id, item);
+    }
   }
   return Array.from(map.values());
 }
@@ -307,26 +322,32 @@ export function PluginsTab({
 
                 {hasVars && isExpanded && (
                   <div className="mt-2 flex flex-col gap-1.5 border-t border-white/10 pt-2">
-                    {plugin.userVariablesSpec!.map((spec) => (
-                      <label key={spec.key} className="flex flex-col gap-0.5 text-[10.5px] text-white/62">
-                        <span>{spec.name || spec.key}</span>
-                        <input
-                          type="text"
-                          value={currentDraft[spec.key] ?? ''}
-                          placeholder={spec.hint || spec.key}
-                          onChange={(e) =>
-                            setDraftVars((prev) => ({
-                              ...prev,
-                              [plugin.id]: {
-                                ...(prev[plugin.id] ?? plugin.userVariables ?? {}),
-                                [spec.key]: e.target.value,
-                              },
-                            }))
-                          }
-                          className="rounded-lg border border-white/12 bg-black/25 px-2.5 py-1 text-[11.5px] text-white placeholder:text-white/30 focus:border-white/35 focus:outline-none"
-                        />
-                      </label>
-                    ))}
+                    {plugin.userVariablesSpec!.map((spec) => {
+                      const isSecret =
+                        SECRET_VAR_PATTERN.test(spec.key) ||
+                        SECRET_VAR_PATTERN.test(spec.name || '');
+                      return (
+                        <label key={spec.key} className="flex flex-col gap-0.5 text-[10.5px] text-white/62">
+                          <span>{spec.name || spec.key}</span>
+                          <input
+                            type={isSecret ? 'password' : 'text'}
+                            autoComplete={isSecret ? 'off' : undefined}
+                            value={currentDraft[spec.key] ?? ''}
+                            placeholder={spec.hint || spec.key}
+                            onChange={(e) =>
+                              setDraftVars((prev) => ({
+                                ...prev,
+                                [plugin.id]: {
+                                  ...(prev[plugin.id] ?? plugin.userVariables ?? {}),
+                                  [spec.key]: e.target.value,
+                                },
+                              }))
+                            }
+                            className="rounded-lg border border-white/12 bg-black/25 px-2.5 py-1 text-[11.5px] text-white placeholder:text-white/30 focus:border-white/35 focus:outline-none"
+                          />
+                        </label>
+                      );
+                    })}
                     <div className="flex justify-end pt-0.5">
                       <button
                         type="button"

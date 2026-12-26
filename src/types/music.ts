@@ -50,6 +50,8 @@ export interface AlbumCard {
   tracks: Track[];
   sourceUrl?: string;
   syncedAt?: number;
+  rawPluginItem?: Record<string, unknown>;
+  exploreKind?: 'sheet' | 'toplist';
 }
 
 export interface PluginUserVariable {

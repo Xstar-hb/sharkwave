@@ -71,7 +71,9 @@ export default function App() {
   const [lyricsLoadingId, setLyricsLoadingId] = useState<string | null>(null);
 
   const playRequestIdRef = useRef(0);
+  const hydrateRequestIdRef = useRef(0);
   const loadedTrackIdRef = useRef<string | null>(null);
+  const loadedExploreKeyRef = useRef<string | null>(null);
   const spinTimerRef = useRef<number | null>(null);
 
   const visibleCards = useMemo(
@@ -144,10 +146,30 @@ export default function App() {
     };
   }, [plugins, sourceScope]);
 
+  const enabledPluginKey = useMemo(
+    () => plugins.filter((p) => p.enabled).map((p) => p.id).sort().join(','),
+    [plugins],
+  );
+  const exploreFetchKey = `${sourceScope}::${enabledPluginKey}`;
+
   // Keep shared plugin manager synchronized with persisted plugin list.
   useEffect(() => {
     sharedPluginManager.loadAll(plugins);
   }, [plugins]);
+
+  // Sync persisted landscape lock preference to native/web orientation handler.
+  useEffect(() => {
+    void audioEngine.setOrientationLock(orientationLocked);
+  }, [orientationLocked]);
+
+  // Cancel any in-flight random glide or lazy explore hydration on view/filter changes.
+  useEffect(() => {
+    hydrateRequestIdRef.current += 1;
+    if (spinTimerRef.current !== null) {
+      window.clearTimeout(spinTimerRef.current);
+      spinTimerRef.current = null;
+    }
+  }, [activeTab, sourceScope, colorFilter]);
 
   const resolveAndPlayTrack = useCallback(async (track: Track) => {
     const requestId = playRequestIdRef.current + 1;
@@ -182,10 +204,37 @@ export default function App() {
   const handlePlayCard = useCallback(
     (card: AlbumCard) => {
       if (!card.tracks || card.tracks.length === 0) {
+        if (card.rawPluginItem) {
+          const requestId = hydrateRequestIdRef.current + 1;
+          hydrateRequestIdRef.current = requestId;
+          setStatusMessage('正在加载歌单曲目...');
+          void sharedPluginManager.hydrateExploreCard(card).then((hydrated) => {
+            if (hydrated.tracks.length === 0) {
+              if (hydrateRequestIdRef.current === requestId) {
+                setStatusMessage('当前歌单暂无可播放曲目');
+              }
+              return;
+            }
+            const latestExplore = useLibraryStore.getState().exploreCards;
+            setExploreCards(
+              latestExplore.map((item) => (item.id === card.id ? hydrated : item)),
+            );
+            if (hydrateRequestIdRef.current !== requestId) {
+              return;
+            }
+            playCardInPlace(hydrated);
+            const nextState = usePlayerStore.getState();
+            if (nextState.currentCardId === hydrated.id && nextState.currentTrack) {
+              void resolveAndPlayTrack(nextState.currentTrack);
+            }
+          });
+          return;
+        }
         playCardInPlace(card);
         return;
       }
 
+      hydrateRequestIdRef.current += 1;
       const player = usePlayerStore.getState();
       if (player.currentCardId === card.id && player.currentTrack) {
         const willPlay = !player.isPlaying;
@@ -209,7 +258,7 @@ export default function App() {
         void resolveAndPlayTrack(nextState.currentTrack);
       }
     },
-    [playCardInPlace, resolveAndPlayTrack, togglePlay],
+    [playCardInPlace, resolveAndPlayTrack, setExploreCards, setStatusMessage, togglePlay],
   );
 
   const handleDockTogglePlay = useCallback(() => {
@@ -300,9 +349,10 @@ export default function App() {
 
   const handleRefresh = useCallback(() => {
     if (activeTab === 'explore') {
+      loadedExploreKeyRef.current = exploreFetchKey;
       void sharedPluginManager.getExploreSheets(sourceScope).then((cards) => {
+        setExploreCards(cards);
         if (cards.length > 0) {
-          setExploreCards(cards);
           setStatusMessage(`已更新 ${cards.length} 个探索歌单`);
         } else {
           setStatusMessage('当前无可用探索数据，请检查插件配置');
@@ -311,7 +361,7 @@ export default function App() {
     } else {
       setStatusMessage('已同步当前曲库视图');
     }
-  }, [activeTab, setExploreCards, setStatusMessage, sourceScope]);
+  }, [activeTab, exploreFetchKey, setExploreCards, setStatusMessage, sourceScope]);
 
   const handleSeek = useCallback(
     (timeSec: number) => {
@@ -398,24 +448,30 @@ export default function App() {
     [toggleVinylMode],
   );
 
-  // Hydrate Explore cards automatically when entering Explore tab with enabled plugins.
+  // Hydrate or refresh Explore cards when entering Explore or changing sourceScope.
   useEffect(() => {
-    if (activeTab !== 'explore' || exploreCards.length > 0) {
+    if (activeTab !== 'explore' || !enabledPluginKey) {
       return;
     }
-    if (!plugins.some((p) => p.enabled)) {
+    if (loadedExploreKeyRef.current === exploreFetchKey) {
       return;
     }
     let cancelled = false;
+    let completed = false;
+    loadedExploreKeyRef.current = exploreFetchKey;
     void sharedPluginManager.getExploreSheets(sourceScope).then((cards) => {
-      if (!cancelled && cards.length > 0) {
+      completed = true;
+      if (!cancelled) {
         setExploreCards(cards);
       }
     });
     return () => {
       cancelled = true;
+      if (!completed && loadedExploreKeyRef.current === exploreFetchKey) {
+        loadedExploreKeyRef.current = null;
+      }
     };
-  }, [activeTab, exploreCards.length, plugins, setExploreCards, sourceScope]);
+  }, [activeTab, enabledPluginKey, exploreFetchKey, setExploreCards, sourceScope]);
 
   // Hydrate remote track lyrics when full-screen lyrics opens on a track lacking rawLrc.
   useEffect(() => {
@@ -580,6 +636,7 @@ export default function App() {
           activeCardId={activeCard?.id ?? null}
           currentCardId={currentCardId}
           isPlaying={isPlaying}
+          paletteOpen={activeTab === 'palette'}
           onSelectCard={(card, idx) => {
             setActiveIndex(idx);
             handlePlayCard(card);

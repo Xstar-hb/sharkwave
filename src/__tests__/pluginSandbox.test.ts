@@ -517,4 +517,65 @@ describe('PluginManager', () => {
     ]);
     expect(cards.map((c) => c.title)).toEqual(['Tag:tag-hot:热门', 'EmptyTag::']);
   });
+
+  it('preserves rawPluginItem/exploreKind on getExploreSheets and hydrates toplist & sheet tracks', async () => {
+    const manager = new PluginManager();
+    manager.importFromSource(`
+      module.exports = {
+        platform: 'ExploreHydrateSource',
+        version: '1.0.0',
+        async getTopLists() {
+          return [{ id: 'top-1', title: '飙升榜', coverImg: 'https://img.test/top.jpg' }];
+        },
+        async getTopListDetail(item) {
+          return {
+            musicList: [
+              { id: 't-100', title: 'Top Song for ' + item.id, artist: 'Artist A', duration: 210 },
+            ],
+          };
+        },
+        async getRecommendSheetsByTag() {
+          return {
+            isEnd: true,
+            data: [{ id: 'sheet-2', title: '夜间精选', coverImg: 'https://img.test/sheet.jpg' }],
+          };
+        },
+        async getMusicSheetInfo(item) {
+          return {
+            musicList: [
+              { id: 's-200', title: 'Sheet Song for ' + item.id, artist: 'Artist B', duration: 195 },
+            ],
+          };
+        },
+      };
+    `);
+
+    const cards = await manager.getExploreSheets();
+    expect(cards).toHaveLength(2);
+    expect(cards[0].exploreKind).toBe('toplist');
+    expect(cards[0].rawPluginItem).toMatchObject({ id: 'top-1', title: '飙升榜' });
+    expect(cards[0].tracks).toHaveLength(0);
+    expect(cards[1].exploreKind).toBe('sheet');
+    expect(cards[1].rawPluginItem).toMatchObject({ id: 'sheet-2', title: '夜间精选' });
+    expect(cards[1].tracks).toHaveLength(0);
+
+    const hydratedTop = await manager.hydrateExploreCard(cards[0]);
+    expect(hydratedTop.tracks).toHaveLength(1);
+    expect(hydratedTop.tracks[0]).toMatchObject({
+      title: 'Top Song for top-1',
+      artist: 'Artist A',
+      platform: 'ExploreHydrateSource',
+    });
+
+    const hydratedSheet = await manager.hydrateExploreCard(cards[1]);
+    expect(hydratedSheet.tracks).toHaveLength(1);
+    expect(hydratedSheet.tracks[0]).toMatchObject({
+      title: 'Sheet Song for sheet-2',
+      artist: 'Artist B',
+      platform: 'ExploreHydrateSource',
+    });
+
+    // Calling hydrateExploreCard on an already-hydrated card returns it unchanged
+    expect(await manager.hydrateExploreCard(hydratedTop)).toBe(hydratedTop);
+  });
 });

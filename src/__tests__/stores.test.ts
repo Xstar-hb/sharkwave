@@ -63,9 +63,20 @@ describe('demoLibrary & storage', () => {
       expect(album.tracks.length).toBeGreaterThanOrEqual(2);
       for (const track of album.tracks) {
         expect(track.url?.startsWith('data:audio/wav;base64,')).toBe(true);
+        const wavBytes = atob(track.url!.slice('data:audio/wav;base64,'.length));
+        const view = new DataView(
+          Uint8Array.from(wavBytes, (ch) => ch.charCodeAt(0)).buffer,
+        );
+        const byteRate = view.getUint32(28, true);
+        const dataSize = view.getUint32(40, true);
+        const wavDurationSec = dataSize / byteRate;
+        expect(track.duration).toBeGreaterThanOrEqual(6.5);
+        expect(wavDurationSec).toBeGreaterThanOrEqual(6.5);
         const parsed = parseLrc(track.rawLrc ?? '');
         expect(parsed.length).toBeGreaterThanOrEqual(2);
         expect(parsed.some((line) => Boolean(line.translation))).toBe(true);
+        const maxLyricTime = Math.max(...parsed.map((line) => line.time));
+        expect(wavDurationSec).toBeGreaterThan(maxLyricTime);
       }
     }
   });
@@ -135,6 +146,13 @@ describe('useLibraryStore', () => {
     const localCards = useLibraryStore.getState().getVisibleCards();
     expect(localCards).toHaveLength(1);
     expect(localCards[0].platform).toBe('local');
+  });
+
+  it('defaults orientationLocked to true on a fresh store initialization', async () => {
+    localStorage.clear();
+    vi.resetModules();
+    const fresh = await import('../store/useLibraryStore');
+    expect(fresh.useLibraryStore.getState().orientationLocked).toBe(true);
   });
 
   it('persists playlists, bookmarks, plugins, and orientationLocked across module reloads', async () => {

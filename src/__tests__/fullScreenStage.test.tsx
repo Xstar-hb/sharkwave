@@ -2,12 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
+import { PluginsTab, mergePlugins } from '../components/drawers/PluginsTab';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 import * as playlistSync from '../plugins/playlistSync';
 import { PluginManager } from '../plugins/pluginManager';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
-import type { AlbumCard, Track } from '../types/music';
+import type { AlbumCard, PluginMeta, Track } from '../types/music';
 
 function resetStores() {
   useLibraryStore.setState({
@@ -514,5 +515,69 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       expect(syncSpy).toHaveBeenCalledTimes(1);
     });
     expect(useLibraryStore.getState().activeIndex).toBe(1);
+  });
+
+  it('mergePlugins preserves enabled state and saved userVariables, and PluginsTab masks secret inputs', () => {
+    const existing: PluginMeta[] = [
+      {
+        id: 'plug-1',
+        name: 'MySource',
+        version: '1.0.0',
+        platform: 'MySource',
+        enabled: false,
+        code: 'module.exports = { platform: "MySource", version: "1.0.0" };',
+        userVariablesSpec: [
+          { key: 'userCookie', name: '账号 Cookie' },
+          { key: 'apiToken', name: 'API Token' },
+          { key: 'region', name: '地区' },
+        ],
+        userVariables: { userCookie: 'secret-cookie', apiToken: 'tok-1' },
+        addedAt: 100,
+      },
+    ];
+    const incoming: PluginMeta[] = [
+      {
+        id: 'plug-1',
+        name: 'MySource',
+        version: '2.0.0',
+        platform: 'MySource',
+        enabled: true,
+        code: 'module.exports = { platform: "MySource", version: "2.0.0" };',
+        userVariablesSpec: existing[0].userVariablesSpec,
+        userVariables: { region: 'cn' },
+        addedAt: 200,
+      },
+    ];
+
+    const merged = mergePlugins(existing, incoming);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].version).toBe('2.0.0');
+    expect(merged[0].enabled).toBe(false);
+    expect(merged[0].userVariables).toEqual({
+      region: 'cn',
+      userCookie: 'secret-cookie',
+      apiToken: 'tok-1',
+    });
+
+    render(
+      <PluginsTab
+        plugins={merged}
+        sourceScope="all"
+        onSetSourceScope={vi.fn()}
+        onSetPlugins={vi.fn()}
+        onStatusMessage={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '参数' }));
+    const cookieInput = screen.getByLabelText('账号 Cookie');
+    const tokenInput = screen.getByLabelText('API Token');
+    const regionInput = screen.getByLabelText('地区');
+
+    expect(cookieInput).toHaveAttribute('type', 'password');
+    expect(cookieInput).toHaveAttribute('autocomplete', 'off');
+    expect(tokenInput).toHaveAttribute('type', 'password');
+    expect(tokenInput).toHaveAttribute('autocomplete', 'off');
+    expect(regionInput).toHaveAttribute('type', 'text');
   });
 });

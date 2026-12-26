@@ -6,6 +6,7 @@ interface AlbumWallViewProps {
   activeCardId: string | null;
   currentCardId: string | null;
   isPlaying: boolean;
+  paletteOpen?: boolean;
   onSelectCard: (card: AlbumCard, index: number) => void;
 }
 
@@ -14,6 +15,7 @@ export function AlbumWallView({
   activeCardId,
   currentCardId,
   isPlaying,
+  paletteOpen = false,
   onSelectCard,
 }: AlbumWallViewProps) {
   if (cards.length === 0) {
@@ -41,7 +43,10 @@ export function AlbumWallView({
     <section
       data-testid="album-wall-view"
       aria-label="专辑墙"
-      className="no-scrollbar relative z-10 flex h-full w-full items-start justify-center overflow-y-auto px-6 pt-28 pb-24 sm:px-10 md:pt-32"
+      className={[
+        'no-scrollbar relative z-10 flex h-full w-full items-start justify-center overflow-y-auto px-6 pb-24 sm:px-10',
+        paletteOpen ? 'pt-36 md:pt-40' : 'pt-28 md:pt-32',
+      ].join(' ')}
     >
       <div className="grid w-full max-w-5xl grid-cols-2 gap-x-5 gap-y-7 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
         {cards.map((card, index) => {

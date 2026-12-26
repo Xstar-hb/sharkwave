@@ -500,7 +500,11 @@ export class PluginManager {
           try {
             const topLists = flattenTopLists(await plugin.instance.getTopLists());
             for (const item of topLists) {
-              cards.push(normalizePluginCard(item, plugin.meta.platform, 'playlist'));
+              cards.push({
+                ...normalizePluginCard(item, plugin.meta.platform, 'playlist'),
+                rawPluginItem: item,
+                exploreKind: 'toplist',
+              });
             }
           } catch {
             // Isolate top-list failures so recommended sheets can still load.
@@ -513,7 +517,11 @@ export class PluginManager {
             const rows = Array.isArray(rec?.data) ? rec.data : [];
             for (const item of rows) {
               if (item && typeof item === 'object') {
-                cards.push(normalizePluginCard(item, plugin.meta.platform, 'playlist'));
+                cards.push({
+                  ...normalizePluginCard(item, plugin.meta.platform, 'playlist'),
+                  rawPluginItem: item,
+                  exploreKind: 'sheet',
+                });
               }
             }
           } catch {
@@ -531,6 +539,54 @@ export class PluginManager {
       }
     }
     return output;
+  }
+
+  async hydrateExploreCard(card: AlbumCard): Promise<AlbumCard> {
+    if (card.tracks.length > 0 || !card.rawPluginItem) {
+      return card;
+    }
+
+    const plugin = this.findPluginForTrack(card.platform);
+    if (!plugin) {
+      return card;
+    }
+
+    try {
+      let rows: unknown[] = [];
+      if (
+        card.exploreKind === 'toplist' &&
+        typeof plugin.instance.getTopListDetail === 'function'
+      ) {
+        const detail = await plugin.instance.getTopListDetail(card.rawPluginItem, 1);
+        if (detail && typeof detail === 'object') {
+          const record = detail as Record<string, unknown>;
+          rows = Array.isArray(record.musicList)
+            ? record.musicList
+            : Array.isArray(record.data)
+              ? record.data
+              : [];
+        }
+      } else if (typeof plugin.instance.getMusicSheetInfo === 'function') {
+        const info = await plugin.instance.getMusicSheetInfo(card.rawPluginItem, 1);
+        rows = Array.isArray(info?.musicList) ? info.musicList : [];
+      }
+
+      const tracks = rows
+        .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+        .map((row) => normalizePluginTrack(row, plugin.meta.platform));
+
+      if (tracks.length === 0) {
+        return card;
+      }
+
+      return {
+        ...card,
+        tracks,
+        syncedAt: Date.now(),
+      };
+    } catch {
+      return card;
+    }
   }
 
   async importMusicSheet(

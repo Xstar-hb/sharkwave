@@ -173,9 +173,9 @@ class VinylAudioPlugin : Plugin() {
         }
         hostActivity.runOnUiThread {
             hostActivity.requestedOrientation = if (locked) {
-                ActivityInfo.SCREEN_ORIENTATION_LOCKED
-            } else {
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
             call.resolve()
         }
