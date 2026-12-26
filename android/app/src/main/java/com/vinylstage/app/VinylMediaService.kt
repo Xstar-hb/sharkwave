@@ -2,6 +2,7 @@ package com.vinylstage.app
 
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -17,9 +18,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
+import com.getcapacitor.Bridge
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
 
 @OptIn(UnstableApi::class)
 class VinylMediaService : MediaSessionService() {
@@ -72,18 +76,23 @@ class VinylMediaService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private fun isTrustedController(controller: MediaSession.ControllerInfo): Boolean {
+        return controller.uid == Process.myUid() && controller.packageName == packageName
+    }
+
     private inner class VinylSessionCallback : MediaSession.Callback {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+            val sessionCommandsBuilder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                 .buildUpon()
-                .add(SessionCommand(ACTION_PLAY_TRACK, Bundle.EMPTY))
-                .build()
+            if (isTrustedController(controller)) {
+                sessionCommandsBuilder.add(SessionCommand(ACTION_PLAY_TRACK, Bundle.EMPTY))
+            }
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailableSessionCommands(sessionCommands)
+                .setAvailableSessionCommands(sessionCommandsBuilder.build())
                 .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
                 .build()
         }
@@ -95,11 +104,16 @@ class VinylMediaService : MediaSessionService() {
             args: Bundle,
         ): ListenableFuture<SessionResult> {
             if (customCommand.customAction == ACTION_PLAY_TRACK) {
+                if (!isTrustedController(controller)) {
+                    return Futures.immediateFuture(
+                        SessionResult(SessionError.ERROR_PERMISSION_DENIED),
+                    )
+                }
                 val ok = handlePlayTrack(args)
                 val code = if (ok) {
                     SessionResult.RESULT_SUCCESS
                 } else {
-                    SessionResult.RESULT_ERROR_BAD_VALUE
+                    SessionError.ERROR_BAD_VALUE
                 }
                 return Futures.immediateFuture(SessionResult(code))
             }
@@ -142,7 +156,10 @@ class VinylMediaService : MediaSessionService() {
             .setArtist(artist)
             .setAlbumTitle(album)
 
-        if (isSupportedArtworkUri(artwork)) {
+        val localArtworkBytes = loadCapacitorArtworkBytes(artwork)
+        if (localArtworkBytes != null) {
+            metadataBuilder.setArtworkData(localArtworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        } else if (isSupportedArtworkUri(artwork)) {
             metadataBuilder.setArtworkUri(Uri.parse(artwork))
         }
 
@@ -197,8 +214,51 @@ class VinylMediaService : MediaSessionService() {
         }
     }
 
+    private fun loadCapacitorArtworkBytes(raw: String): ByteArray? {
+        if (raw.isEmpty()) {
+            return null
+        }
+        return try {
+            val uri = Uri.parse(raw)
+            val path = uri.path ?: return null
+            if (!path.startsWith(Bridge.CAPACITOR_FILE_START)) {
+                return null
+            }
+            val filePath = path.removePrefix(Bridge.CAPACITOR_FILE_START)
+            if (filePath.isBlank()) {
+                return null
+            }
+            val allowedDir = File(cacheDir, ARTWORK_CACHE_DIR).canonicalFile
+            val allowedPrefix = allowedDir.path.let {
+                if (it.endsWith(File.separator)) it else it + File.separator
+            }
+            val targetFile = File(filePath).canonicalFile
+            if (!targetFile.path.startsWith(allowedPrefix)) {
+                return null
+            }
+            if (!targetFile.isFile || !targetFile.canRead()) {
+                return null
+            }
+            if (targetFile.length() !in 1L..MAX_ARTWORK_BYTES) {
+                return null
+            }
+            targetFile.readBytes()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun isSupportedArtworkUri(raw: String): Boolean {
         if (raw.isEmpty()) {
+            return false
+        }
+        val uri = try {
+            Uri.parse(raw)
+        } catch (_: Exception) {
+            return false
+        }
+        val path = uri.path.orEmpty()
+        if (path.startsWith(Bridge.CAPACITOR_FILE_START)) {
             return false
         }
         val lower = raw.lowercase()
@@ -219,6 +279,8 @@ class VinylMediaService : MediaSessionService() {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 20_000
         private const val DEFAULT_USER_AGENT = "VinylStage/1.0 Android"
+        private const val ARTWORK_CACHE_DIR = "vinyl_artwork"
+        private const val MAX_ARTWORK_BYTES = 2L * 1024L * 1024L
 
         private val ALLOWED_HEADERS = setOf(
             "referer",

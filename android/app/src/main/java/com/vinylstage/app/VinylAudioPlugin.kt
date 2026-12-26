@@ -29,6 +29,13 @@ class VinylAudioPlugin : Plugin() {
     private var mediaController: MediaController? = null
     private val pendingActions = mutableListOf<Pair<PluginCall, (MediaController) -> Unit>>()
     private var isTickerRunning = false
+    @Volatile
+    private var destroyed = false
+
+    override fun load() {
+        super.load()
+        destroyed = false
+    }
 
     private val progressRunnable = object : Runnable {
         override fun run() {
@@ -193,19 +200,34 @@ class VinylAudioPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        destroyed = true
         stopProgressTicker()
-        mainHandler.post {
+        val teardown = {
+            val queued = ArrayList(pendingActions)
             pendingActions.clear()
+            queued.forEach { (pendingCall, _) ->
+                pendingCall.reject("VinylAudio plugin destroyed")
+            }
             mediaController?.removeListener(playerListener)
             controllerFuture?.let { MediaController.releaseFuture(it) }
             controllerFuture = null
             mediaController = null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            teardown()
+        } else {
+            mainHandler.post(teardown)
         }
         super.handleOnDestroy()
     }
 
     private fun withController(call: PluginCall, action: (MediaController) -> Unit) {
         mainHandler.post {
+            if (destroyed) {
+                call.reject("VinylAudio plugin destroyed")
+                return@post
+            }
+
             val existing = mediaController
             if (existing != null) {
                 action(existing)
@@ -226,6 +248,9 @@ class VinylAudioPlugin : Plugin() {
                 controllerFuture = future
                 future.addListener(
                     {
+                        if (destroyed || controllerFuture !== future) {
+                            return@addListener
+                        }
                         try {
                             val ctrl = future.get()
                             mediaController = ctrl
