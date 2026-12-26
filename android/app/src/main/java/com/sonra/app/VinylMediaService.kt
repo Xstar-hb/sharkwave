@@ -1,4 +1,4 @@
-package com.vinylstage.app
+package com.sonra.app
 
 import android.app.PendingIntent
 import android.content.Intent
@@ -281,7 +281,7 @@ class VinylMediaService : MediaSessionService() {
     }
 
     companion object {
-        const val ACTION_PLAY_TRACK = "com.vinylstage.app.ACTION_PLAY_TRACK"
+        const val ACTION_PLAY_TRACK = "com.sonra.app.ACTION_PLAY_TRACK"
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -291,7 +291,7 @@ class VinylMediaService : MediaSessionService() {
 
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 20_000
-        private const val DEFAULT_USER_AGENT = "VinylStage/1.0 Android"
+        private const val DEFAULT_USER_AGENT = "Sonra/1.0 Android"
         private const val ARTWORK_CACHE_DIR = "vinyl_artwork"
         private const val MAX_ARTWORK_BYTES = 2L * 1024L * 1024L
 

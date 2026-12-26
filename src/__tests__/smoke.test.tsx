@@ -9,9 +9,9 @@ import {
 } from '../lib/proxyUtils';
 
 describe('App smoke test', () => {
-  it('renders the initial VINYL brand mark', () => {
+  it('renders the initial SONRA brand mark', () => {
     render(<App />);
-    expect(screen.getByText('VINYL')).toBeInTheDocument();
+    expect(screen.getByText('SONRA')).toBeInTheDocument();
   });
 });
 

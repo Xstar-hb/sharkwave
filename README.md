@@ -1,4 +1,4 @@
-# VinylStage
+# Sonra
 
 Apple 风格横屏 3D 唱片卡片多平台音乐播放器（Android / Web）。
 
@@ -22,5 +22,5 @@ npm run build      # 构建 dist/
 
 ## Android 与 GitHub Actions
 
-- Capacitor 应用 ID：`com.vinylstage.app`（`CapacitorHttp` 已启用）。
-- APK 编译仅在 GitHub Actions（`.github/workflows/android-apk.yml`）执行：`push` 至 `main`、`v*` tag 或手动触发均可运行；`android/` 目录生成后将自动同步并构建 `release/VinylStage-debug.apk`，推送 `v*` tag 时自动附加到 GitHub Release。
+- Capacitor 应用 ID：`com.sonra.app`（`CapacitorHttp` 已启用）。
+- APK 编译仅在 GitHub Actions（`.github/workflows/android-apk.yml`）执行：`push` 至 `main`、`v*` tag 或手动触发均可运行；`android/` 目录生成后将自动同步并构建 `release/Sonra-debug.apk`，推送 `v*` tag 时自动附加到 GitHub Release。

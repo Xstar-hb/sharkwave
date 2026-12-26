@@ -1,4 +1,4 @@
-package com.vinylstage.app
+package com.sonra.app
 
 import android.content.ComponentName
 import android.content.pm.ActivityInfo

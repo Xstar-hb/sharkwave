@@ -82,7 +82,7 @@ export function createToneWavDataUri(
 type LyricPair = [string, string, string];
 
 function buildLrc(title: string, artist: string, pairs: LyricPair[]): string {
-  const header = [`[ti:${title}]`, `[ar:${artist}]`, '[by:VinylStage Studio]'];
+  const header = [`[ti:${title}]`, `[ar:${artist}]`, '[by:Sonra Studio]'];
   const body = pairs.map(([stamp, zh, en]) => `[${stamp}]${zh}\n[${stamp}]${en}`);
   return [...header, ...body].join('\n');
 }

@@ -72,7 +72,7 @@ export function BottomLiquidDock({
   const progressPct =
     safeDuration > 0 ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100)) : 0;
 
-  const displayTitle = currentTrack?.title || activeCard?.title || 'VinylStage';
+  const displayTitle = currentTrack?.title || activeCard?.title || 'Sonra';
   const displayArtist =
     currentTrack?.artist ||
     activeCard?.tracks[0]?.artist ||

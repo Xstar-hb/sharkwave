@@ -1,4 +1,4 @@
-package com.vinylstage.app;
+package com.sonra.app;
 
 import android.graphics.Color;
 import android.os.Build;

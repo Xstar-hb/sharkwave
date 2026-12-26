@@ -41,10 +41,10 @@ export function TopHudBar({
   return (
     <header className="hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50">
       <div className="top-hud-grid flex items-start justify-between gap-4">
-        {/* Top-left minimal VINYL brand mark */}
+        {/* Top-left minimal SONRA brand mark */}
         <div className="top-hud-brand pointer-events-auto flex h-9 items-center gap-2">
           <span className="text-[12px] font-semibold tracking-[0.28em] text-white/92">
-            VINYL
+            SONRA
           </span>
           <span
             aria-hidden="true"

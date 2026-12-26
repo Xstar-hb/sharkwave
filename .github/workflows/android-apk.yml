@@ -62,19 +62,19 @@ jobs:
           ./gradlew assembleDebug --no-daemon
           cd ..
           mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/VinylStage-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release/Sonra-debug.apk
 
       - name: Upload APK artifact
         if: steps.android.outputs.exists == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: VinylStage-debug-apk
-          path: release/VinylStage-debug.apk
+          name: Sonra-debug-apk
+          path: release/Sonra-debug.apk
           if-no-files-found: error
 
       - name: Attach APK to GitHub Release
         if: steps.android.outputs.exists == 'true' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: release/VinylStage-debug.apk
+          files: release/Sonra-debug.apk
           generate_release_notes: true
