@@ -92,6 +92,8 @@ export function SearchOverlay({
     const trimmed = query.trim();
     setSubmittedQuery(trimmed);
     if (!trimmed) {
+      requestSeqRef.current += 1;
+      setSearching(false);
       setRemoteTracks([]);
       setSearchError(null);
       return;
@@ -243,6 +245,8 @@ export function SearchOverlay({
               const nextVal = e.target.value;
               setQuery(nextVal);
               if (!nextVal.trim()) {
+                requestSeqRef.current += 1;
+                setSearching(false);
                 setSubmittedQuery('');
                 setRemoteTracks([]);
                 setSearchError(null);

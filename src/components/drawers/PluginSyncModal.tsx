@@ -16,6 +16,7 @@ interface PluginSyncModalProps {
   orientationLocked: boolean;
   onClose: () => void;
   onSyncedPlaylist: (card: AlbumCard) => void;
+  onResyncedPlaylist: (card: AlbumCard) => void;
   onSetSourceScope: (scope: SourceScope) => void;
   onSetPlugins: (plugins: PluginMeta[]) => void;
   onSetLocalTracks: (tracks: Track[]) => void;
@@ -38,6 +39,7 @@ export function PluginSyncModal({
   orientationLocked,
   onClose,
   onSyncedPlaylist,
+  onResyncedPlaylist,
   onSetSourceScope,
   onSetPlugins,
   onSetLocalTracks,
@@ -112,6 +114,7 @@ export function PluginSyncModal({
             <PlaylistSyncTab
               playlists={playlists}
               onSyncedPlaylist={onSyncedPlaylist}
+              onResyncedPlaylist={onResyncedPlaylist}
               onStatusMessage={onStatusMessage}
             />
           )}

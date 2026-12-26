@@ -24,7 +24,7 @@ export interface PlayerState {
   vinylMode: boolean;
   statusMessage: string | null;
   playCardInPlace: (card: AlbumCard, trackIndex?: number) => void;
-  playTrack: (track: Track, queue?: Track[]) => void;
+  playTrack: (track: Track, queue?: Track[], cardId?: string | null) => void;
   togglePlay: () => void;
   setIsPlaying: (v: boolean) => void;
   setProgress: (currentTime: number, duration: number) => void;
@@ -75,8 +75,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       };
     }),
 
-  playTrack: (track, queue) =>
-    set(() => {
+  playTrack: (track, queue, cardId) =>
+    set((state) => {
       const provided = queue && queue.length > 0 ? [...queue] : [track];
       const existingIdx = provided.findIndex((item) => item.id === track.id);
       const nextQueue = existingIdx >= 0 ? provided : [track, ...provided];
@@ -84,6 +84,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
 
       return {
         currentTrack: track,
+        currentCardId: cardId !== undefined ? cardId : state.currentCardId,
         queue: nextQueue,
         queueIndex,
         isPlaying: true,

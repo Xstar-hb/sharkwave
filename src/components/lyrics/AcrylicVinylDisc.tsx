@@ -154,7 +154,7 @@ export function AcrylicVinylDisc({
         </span>
       </button>
 
-      {/* Articulated brushed-titanium & glass tonearm */}
+      {/* Articulated brushed-titanium & glass tonearm (all parts centered on pivot x=62%, y=14%) */}
       <div
         aria-hidden="true"
         data-testid="vinyl-tonearm"
@@ -168,26 +168,26 @@ export function AcrylicVinylDisc({
           transition: 'transform 680ms var(--apple-spring)',
         }}
       >
-        {/* Gimbal pivot mount */}
-        <div
-          className="absolute right-[18%] top-0 flex h-[28%] aspect-square items-center justify-center rounded-full border border-white/30 bg-gradient-to-br from-white/45 via-slate-300/20 to-slate-900/80 shadow-[0_8px_18px_rgba(0,0,0,0.65)] backdrop-blur-md"
-        >
-          <div className="h-[46%] w-[46%] rounded-full border border-white/40 bg-gradient-to-b from-slate-200/80 to-slate-700/90" />
-        </div>
-
         {/* Counterweight */}
         <div
-          className="absolute right-[31%] -top-[6%] h-[11%] w-[14%] rounded-[3px] border border-white/25 bg-gradient-to-r from-slate-600 via-slate-200/80 to-slate-700 shadow-md"
+          className="absolute left-[62%] -top-[4%] h-[11%] w-[16%] -translate-x-1/2 rounded-[3px] border border-white/25 bg-gradient-to-r from-slate-600 via-slate-200/80 to-slate-700 shadow-md"
         />
 
         {/* Tapered brushed titanium wand */}
         <div
-          className="absolute right-[35%] top-[16%] h-[60%] w-[3.5px] rounded-full bg-gradient-to-b from-slate-100/90 via-slate-300/75 to-white/60 shadow-[0_2px_8px_rgba(0,0,0,0.65)]"
+          className="absolute left-[62%] top-[14%] h-[62%] w-[3.5px] -translate-x-1/2 rounded-full bg-gradient-to-b from-slate-100/90 via-slate-300/75 to-white/60 shadow-[0_2px_8px_rgba(0,0,0,0.65)]"
         />
+
+        {/* Gimbal pivot mount centered exactly on transformOrigin (62%, 14%) */}
+        <div
+          className="absolute left-[62%] top-[14%] flex h-[24%] aspect-square -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-gradient-to-br from-white/45 via-slate-300/20 to-slate-900/80 shadow-[0_8px_18px_rgba(0,0,0,0.65)] backdrop-blur-md"
+        >
+          <div className="h-[46%] w-[46%] rounded-full border border-white/40 bg-gradient-to-b from-slate-200/80 to-slate-700/90" />
+        </div>
 
         {/* Angled crystal headshell & stylus cartridge */}
         <div
-          className="absolute right-[31%] top-[73%] h-[18%] w-[20%] origin-top rotate-[18deg] rounded-[4px] border border-white/40 bg-gradient-to-b from-white/45 via-white/18 to-slate-900/70 shadow-[0_6px_14px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          className="absolute left-[62%] top-[73%] h-[18%] w-[20%] -translate-x-1/2 origin-top rotate-[18deg] rounded-[4px] border border-white/40 bg-gradient-to-b from-white/45 via-white/18 to-slate-900/70 shadow-[0_6px_14px_rgba(0,0,0,0.65)] backdrop-blur-md"
         >
           <div className="mx-auto mt-[56%] h-[22%] w-[42%] rounded-full bg-white/85 shadow-[0_0_8px_rgba(255,255,255,0.65)]" />
         </div>

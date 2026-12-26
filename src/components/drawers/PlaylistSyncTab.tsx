@@ -12,12 +12,14 @@ import type { AlbumCard } from '../../types/music';
 interface PlaylistSyncTabProps {
   playlists: AlbumCard[];
   onSyncedPlaylist: (card: AlbumCard) => void;
+  onResyncedPlaylist: (card: AlbumCard) => void;
   onStatusMessage: (msg: string) => void;
 }
 
 export function PlaylistSyncTab({
   playlists,
   onSyncedPlaylist,
+  onResyncedPlaylist,
   onStatusMessage,
 }: PlaylistSyncTabProps) {
   const [input, setInput] = useState('');
@@ -71,7 +73,7 @@ export function PlaylistSyncTab({
     setErrorMsg(null);
     try {
       const updated = await resyncPlaylist(card, sharedPluginManager);
-      onSyncedPlaylist(updated);
+      onResyncedPlaylist(updated);
       onStatusMessage(`已更新「${updated.title}」(${updated.tracks.length} 首)`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '重新同步失败';

@@ -87,16 +87,16 @@ export default function App() {
   const activeCard = visibleCards[safeIndex] ?? null;
 
   const currentCard = useMemo(() => {
-    if (!currentCardId) {
-      return activeCard;
+    if (currentCardId) {
+      return (
+        albums.find((c) => c.id === currentCardId) ??
+        playlists.find((c) => c.id === currentCardId) ??
+        exploreCards.find((c) => c.id === currentCardId) ??
+        null
+      );
     }
-    return (
-      albums.find((c) => c.id === currentCardId) ??
-      playlists.find((c) => c.id === currentCardId) ??
-      exploreCards.find((c) => c.id === currentCardId) ??
-      activeCard
-    );
-  }, [activeCard, albums, currentCardId, exploreCards, playlists]);
+    return currentTrack ? null : activeCard;
+  }, [activeCard, albums, currentCardId, currentTrack, exploreCards, playlists]);
 
   const localTracks = useMemo(
     () => albums.find((c) => c.id === 'local-library')?.tracks ?? [],
@@ -325,8 +325,8 @@ export default function App() {
   );
 
   const handleSelectQueueTrack = useCallback(
-    (track: Track, list: Track[], _index: number) => {
-      playTrack(track, list);
+    (track: Track, list: Track[], _index: number, cardId?: string | null) => {
+      playTrack(track, list, cardId);
       void resolveAndPlayTrack(track);
     },
     [playTrack, resolveAndPlayTrack],
@@ -357,7 +357,9 @@ export default function App() {
     (card: AlbumCard) => {
       addOrUpdatePlaylist(card);
       setActiveTab('playlists');
-      setActiveIndex(0);
+      const visible = useLibraryStore.getState().getVisibleCards();
+      const idx = visible.findIndex((item) => item.id === card.id);
+      setActiveIndex(idx >= 0 ? idx : 0);
     },
     [addOrUpdatePlaylist, setActiveIndex, setActiveTab],
   );
@@ -661,7 +663,9 @@ export default function App() {
         sourceScope={sourceScope}
         likedTrackIds={likedTrackIds}
         onClose={() => setSearchOpen(false)}
-        onPlayTrack={(track, list) => handleSelectQueueTrack(track, list, list.indexOf(track))}
+        onPlayTrack={(track, list) =>
+          handleSelectQueueTrack(track, list, list.indexOf(track), null)
+        }
         onAddToQueue={handleAddToQueue}
         onBookmarkTrack={handleBookmarkTrack}
       />
@@ -675,6 +679,7 @@ export default function App() {
         orientationLocked={orientationLocked}
         onClose={() => setPluginModalOpen(false)}
         onSyncedPlaylist={handleSyncedPlaylist}
+        onResyncedPlaylist={handleResyncedPlaylist}
         onSetSourceScope={setSourceScope}
         onSetPlugins={setPlugins}
         onSetLocalTracks={setLocalTracks}

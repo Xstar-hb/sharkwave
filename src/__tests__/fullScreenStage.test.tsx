@@ -286,4 +286,233 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
   });
+
+  it('playing from SearchOverlay clears currentCardId so QueueDrawer does not show stale resync', async () => {
+    const syncedPlaylist: AlbumCard = {
+      id: 'playlist-netease-old',
+      title: '旧同步歌单',
+      subtitle: '1 首',
+      artwork: '',
+      dominantColor: '#C8324B',
+      colorBucket: 'crimson',
+      platform: 'netease',
+      kind: 'playlist',
+      sourceUrl: 'https://music.163.com/playlist?id=111222',
+      syncedAt: Date.now(),
+      tracks: [
+        {
+          id: 'netease:old-1',
+          title: '旧曲目',
+          artist: 'Old',
+          album: '旧同步歌单',
+          artwork: '',
+          duration: 180,
+          platform: 'netease',
+        },
+      ],
+    };
+
+    const searchTrack: Track = {
+      id: 'local:search-hit',
+      title: '晴空搜索命中',
+      artist: 'Fresh',
+      album: '新专辑',
+      artwork: '',
+      duration: 200,
+      platform: 'local',
+      url: 'https://example.com/fresh.mp3',
+    };
+
+    vi.spyOn(PluginManager.prototype, 'searchAll').mockResolvedValue([searchTrack]);
+
+    act(() => {
+      useLibraryStore.setState({
+        playlists: [syncedPlaylist],
+        activeTab: 'playlists',
+        activeIndex: 0,
+        searchOpen: true,
+      });
+      usePlayerStore.setState({
+        currentCardId: syncedPlaylist.id,
+        currentTrack: syncedPlaylist.tracks[0],
+        queue: syncedPlaylist.tracks,
+        queueIndex: 0,
+      });
+    });
+
+    render(<App />);
+
+    const input = screen.getByRole('searchbox', { name: '搜索歌曲、歌手或专辑' });
+    fireEvent.change(input, { target: { value: '晴空' } });
+    fireEvent.submit(input.closest('form')!);
+
+    const hitBtn = await screen.findByText('晴空搜索命中');
+    fireEvent.click(hitBtn);
+
+    expect(usePlayerStore.getState().currentCardId).toBeNull();
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(searchTrack.id);
+
+    act(() => {
+      useLibraryStore.setState({ queueOpen: true });
+    });
+
+    const queueDialog = screen.getByRole('dialog', { name: '播放队列' });
+    expect(queueDialog).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重新同步' })).not.toBeInTheDocument();
+    expect(queueDialog).not.toHaveTextContent('旧同步歌单');
+  });
+
+  it('clearing SearchOverlay input cancels an in-flight searchAll response', async () => {
+    let resolveSearch!: (tracks: Track[]) => void;
+    vi.spyOn(PluginManager.prototype, 'searchAll').mockImplementation(
+      () =>
+        new Promise<Track[]>((resolve) => {
+          resolveSearch = resolve;
+        }),
+    );
+
+    act(() => {
+      useLibraryStore.setState({ searchOpen: true });
+    });
+
+    render(<App />);
+
+    const input = screen.getByRole('searchbox', { name: '搜索歌曲、歌手或专辑' });
+    fireEvent.change(input, { target: { value: '晚风' } });
+    fireEvent.submit(input.closest('form')!);
+
+    // Clear input before searchAll resolves
+    fireEvent.change(input, { target: { value: '' } });
+
+    await act(async () => {
+      resolveSearch([
+        {
+          id: 'qq:late-1',
+          title: '过期结果曲目',
+          artist: 'Late',
+          album: '晚风',
+          artwork: '',
+          duration: 180,
+          platform: 'qq',
+        },
+      ]);
+    });
+
+    expect(screen.queryByText('过期结果曲目')).not.toBeInTheDocument();
+  });
+
+  it('resyncing a non-first playlist from PluginSyncModal updates active queue and preserves position', async () => {
+    const firstPlaylist: AlbumCard = {
+      id: 'playlist-first',
+      title: '置顶歌单',
+      subtitle: '1 首',
+      artwork: '',
+      dominantColor: '#0E78A8',
+      colorBucket: 'ocean',
+      platform: 'netease',
+      kind: 'playlist',
+      sourceUrl: 'https://music.163.com/playlist?id=10001',
+      syncedAt: Date.now() - 60000,
+      tracks: [
+        {
+          id: 'netease:first-1',
+          title: '第一首',
+          artist: 'A',
+          album: '置顶歌单',
+          artwork: '',
+          duration: 180,
+          platform: 'netease',
+        },
+      ],
+    };
+
+    const secondPlaylist: AlbumCard = {
+      id: 'playlist-second',
+      title: '夜跑歌单',
+      subtitle: '1 首',
+      artwork: '',
+      dominantColor: '#16A36E',
+      colorBucket: 'emerald',
+      platform: 'qq',
+      kind: 'playlist',
+      sourceUrl: 'https://y.qq.com/n/ryqq/playlist/20002',
+      syncedAt: Date.now() - 60000,
+      tracks: [
+        {
+          id: 'qq:run-1',
+          title: '起跑线',
+          artist: 'Runner',
+          album: '夜跑歌单',
+          artwork: '',
+          duration: 190,
+          platform: 'qq',
+        },
+      ],
+    };
+
+    const refreshedSecond: AlbumCard = {
+      ...secondPlaylist,
+      subtitle: '2 首',
+      syncedAt: Date.now(),
+      tracks: [
+        ...secondPlaylist.tracks,
+        {
+          id: 'qq:run-2',
+          title: '冲刺节奏',
+          artist: 'Runner',
+          album: '夜跑歌单',
+          artwork: '',
+          duration: 205,
+          platform: 'qq',
+        },
+      ],
+    };
+
+    const resyncSpy = vi
+      .spyOn(playlistSync, 'resyncPlaylist')
+      .mockResolvedValue(refreshedSecond);
+    const syncSpy = vi
+      .spyOn(playlistSync, 'syncExternalPlaylist')
+      .mockResolvedValue(refreshedSecond);
+
+    act(() => {
+      useLibraryStore.setState({
+        playlists: [firstPlaylist, secondPlaylist],
+        activeTab: 'playlists',
+        activeIndex: 1,
+        pluginModalOpen: true,
+      });
+      usePlayerStore.setState({
+        currentCardId: secondPlaylist.id,
+        currentTrack: secondPlaylist.tracks[0],
+        queue: secondPlaylist.tracks,
+        queueIndex: 0,
+      });
+    });
+
+    render(<App />);
+
+    // Resync the second playlist -> refreshes active queue without jumping activeIndex to 0
+    const resyncButtons = screen.getAllByRole('button', { name: '重新同步' });
+    fireEvent.click(resyncButtons[1]);
+
+    await waitFor(() => {
+      expect(resyncSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(usePlayerStore.getState().queue).toHaveLength(2);
+    expect(useLibraryStore.getState().activeIndex).toBe(1);
+
+    // Syncing an existing non-first playlist directly focuses its actual index (1), not 0
+    act(() => {
+      useLibraryStore.setState({ activeIndex: 0 });
+    });
+    const input = screen.getByPlaceholderText(/网易云/);
+    fireEvent.change(input, { target: { value: secondPlaylist.sourceUrl! } });
+    fireEvent.click(screen.getByRole('button', { name: '同步到 3D 歌单架' }));
+
+    await waitFor(() => {
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(useLibraryStore.getState().activeIndex).toBe(1);
+  });
 });
