@@ -1,0 +1,80 @@
+name: Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Check Android project presence
+        id: android
+        run: |
+          if [ -d android ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "android/ directory is not present yet; skipping Gradle APK build."
+          fi
+
+      - name: Sync Capacitor and build debug APK
+        if: steps.android.outputs.exists == 'true'
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cd ..
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk release/VinylStage-debug.apk
+
+      - name: Upload APK artifact
+        if: steps.android.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VinylStage-debug-apk
+          path: release/VinylStage-debug.apk
+          if-no-files-found: error
+
+      - name: Attach APK to GitHub Release
+        if: steps.android.outputs.exists == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/VinylStage-debug.apk
+          generate_release_notes: true
