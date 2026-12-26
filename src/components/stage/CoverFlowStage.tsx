@@ -50,6 +50,12 @@ function getCardGeometry(offset: number, dragShift: number) {
   return { tx, rotateY, scale, opacity, dim, zIndex };
 }
 
+function buildCardTransform(geometry: { tx: number; rotateY: number; scale: number }): string {
+  // Translate downward by (1 - scale) * 0.5 * cardSize so every flanking cover's
+  // bottom edge rests flush on the glossy floor plane and meets its mirror reflection.
+  return `perspective(1200px) translateX(calc(-50% + ${geometry.tx} * var(--card-size))) translateY(calc((1 - ${geometry.scale}) * 0.5 * var(--card-size))) rotateY(${geometry.rotateY}deg) scale(${geometry.scale})`;
+}
+
 function CardSurface({ card, isHero }: { card: AlbumCard; isHero: boolean }) {
   if (card.artwork) {
     return (
@@ -221,13 +227,13 @@ export function CoverFlowStage({
         className="relative w-full"
         style={{
           height: 'var(--card-size)',
-          transform: 'translateY(var(--stage-shift-y))',
+          transform: 'translateY(var(--stage-offset-y))',
         }}
       >
         {/* Floating hero title & subtitle directly above the centered cover */}
         <div
           className="pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-0.5 px-6 text-center"
-          style={{ bottom: 'calc(100% + 14px)' }}
+          style={{ bottom: 'calc(100% + var(--title-gap))' }}
         >
           <h2
             data-testid="coverflow-active-title"
@@ -282,7 +288,7 @@ export function CoverFlowStage({
                   height: 'var(--card-size)',
                   opacity: geometry.opacity,
                   zIndex: geometry.zIndex,
-                  transform: `perspective(1200px) translateX(calc(-50% + ${geometry.tx} * var(--card-size))) rotateY(${geometry.rotateY}deg) scale(${geometry.scale})`,
+                  transform: buildCardTransform(geometry),
                   transition: transitionStyle,
                   boxShadow: isHero
                     ? `0 24px 48px -12px rgba(0,0,0,0.86), 0 0 0 1px rgba(255,255,255,0.08)`
@@ -390,7 +396,7 @@ export function CoverFlowStage({
                     height: 'var(--card-size)',
                     opacity: geometry.opacity,
                     zIndex: geometry.zIndex,
-                    transform: `perspective(1200px) translateX(calc(-50% + ${geometry.tx} * var(--card-size))) rotateY(${geometry.rotateY}deg) scale(${geometry.scale})`,
+                    transform: buildCardTransform(geometry),
                     transition: transitionStyle,
                   }}
                 >

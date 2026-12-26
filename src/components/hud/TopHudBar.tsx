@@ -39,14 +39,7 @@ export function TopHudBar({
   onRefresh,
 }: TopHudBarProps) {
   return (
-    <header
-      className="hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50 px-5 pt-4 sm:px-7"
-      style={{
-        paddingTop: 'max(0.85rem, var(--safe-top))',
-        paddingLeft: 'max(1.25rem, var(--safe-left))',
-        paddingRight: 'max(1.25rem, var(--safe-right))',
-      }}
-    >
+    <header className="hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50">
       <div className="top-hud-grid flex items-start justify-between gap-4">
         {/* Top-left minimal VINYL brand mark */}
         <div className="top-hud-brand pointer-events-auto flex h-9 items-center gap-2">
@@ -67,12 +60,12 @@ export function TopHudBar({
         {/* Top-center segmented pill + micro sub-pills + optional color palette */}
         <nav
           aria-label="主视图切换"
-          className="top-hud-nav pointer-events-none flex flex-col items-center gap-2"
+          className="top-hud-nav pointer-events-none flex flex-col items-center"
         >
           <div
             role="tablist"
             aria-label="内容分类"
-            className="apple-glass-pill pointer-events-auto flex items-center gap-0.5 rounded-full p-1"
+            className="apple-glass-pill top-hud-tabs pointer-events-auto flex items-center gap-0.5 rounded-full p-1"
           >
             {STAGE_TABS.map((tab) => {
               const selected = activeTab === tab.id;
@@ -84,7 +77,7 @@ export function TopHudBar({
                   aria-selected={selected}
                   onClick={() => onTabChange(tab.id)}
                   className={[
-                    'rounded-full px-3.5 py-1 text-[12px] font-medium tracking-wide whitespace-nowrap transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                    'top-hud-tab-btn rounded-full px-3.5 py-1 text-[12px] font-medium tracking-wide whitespace-nowrap transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     selected
                       ? 'apple-glass-segment-active text-white'
                       : 'text-white/62 hover:text-white/92',
@@ -102,7 +95,7 @@ export function TopHudBar({
               aria-pressed={wallView}
               onClick={onToggleWallView}
               className={[
-                'apple-glass-chip flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap',
+                'apple-glass-chip top-hud-subpill flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap',
                 wallView
                   ? 'border-white/30 bg-white/18 text-white'
                   : 'text-white/68 hover:text-white/95',
@@ -116,7 +109,7 @@ export function TopHudBar({
               type="button"
               onClick={onRandomPick}
               disabled={cardCount === 0}
-              className="apple-glass-chip flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap text-white/68 hover:text-white/95 disabled:cursor-not-allowed disabled:opacity-40"
+              className="apple-glass-chip top-hud-subpill flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap text-white/68 hover:text-white/95 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Shuffle className="h-3 w-3 opacity-80" strokeWidth={1.7} />
               <span>随机选</span>

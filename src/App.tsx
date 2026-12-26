@@ -99,9 +99,10 @@ export default function App() {
   const resolveAndPlayTrack = useCallback(async (track: Track) => {
     const requestId = playRequestIdRef.current + 1;
     playRequestIdRef.current = requestId;
-    loadedTrackIdRef.current = track.id;
+    loadedTrackIdRef.current = null;
 
     if (track.url || track.localUri) {
+      loadedTrackIdRef.current = track.id;
       await audioEngine.loadAndPlay(track);
       return;
     }
@@ -116,17 +117,22 @@ export default function App() {
     }
 
     if (!resolved) {
-      loadedTrackIdRef.current = null;
       usePlayerStore.getState().setIsPlaying(false);
       usePlayerStore.getState().setStatusMessage('当前曲目暂无可用音源，请检查插件配置');
       return;
     }
 
+    loadedTrackIdRef.current = track.id;
     await audioEngine.loadAndPlay(track, resolved);
   }, []);
 
   const handlePlayCard = useCallback(
     (card: AlbumCard) => {
+      if (!card.tracks || card.tracks.length === 0) {
+        playCardInPlace(card);
+        return;
+      }
+
       const player = usePlayerStore.getState();
       if (player.currentCardId === card.id && player.currentTrack) {
         const willPlay = !player.isPlaying;
@@ -145,9 +151,9 @@ export default function App() {
       }
 
       playCardInPlace(card);
-      const nextTrackItem = usePlayerStore.getState().currentTrack;
-      if (nextTrackItem) {
-        void resolveAndPlayTrack(nextTrackItem);
+      const nextState = usePlayerStore.getState();
+      if (nextState.currentCardId === card.id && nextState.currentTrack) {
+        void resolveAndPlayTrack(nextState.currentTrack);
       }
     },
     [playCardInPlace, resolveAndPlayTrack, togglePlay],
@@ -225,10 +231,14 @@ export default function App() {
         spinTimerRef.current = window.setTimeout(tick, 95);
       } else {
         spinTimerRef.current = null;
+        if (!chosenCard.tracks || chosenCard.tracks.length === 0) {
+          playCardInPlace(chosenCard);
+          return;
+        }
         playCardInPlace(chosenCard);
-        const nextItem = usePlayerStore.getState().currentTrack;
-        if (nextItem) {
-          void resolveAndPlayTrack(nextItem);
+        const nextState = usePlayerStore.getState();
+        if (nextState.currentCardId === chosenCard.id && nextState.currentTrack) {
+          void resolveAndPlayTrack(nextState.currentTrack);
         }
       }
     };
@@ -321,7 +331,10 @@ export default function App() {
   }, [lyricsOpen, safeIndex, setActiveIndex]);
 
   return (
-    <main className="relative h-full w-full overflow-hidden bg-[#050507] text-[#f5f5f7]">
+    <main
+      data-palette-open={activeTab === 'palette' ? 'true' : 'false'}
+      className="relative h-full w-full overflow-hidden bg-[#050507] text-[#f5f5f7]"
+    >
       <AmbientBackdrop dominantColor={dominantColor} />
 
       <TopHudBar

@@ -87,14 +87,7 @@ export function BottomLiquidDock({
         : '顺序播放';
 
   return (
-    <footer
-      className="hud-bottom-pad pointer-events-none fixed inset-x-0 bottom-0 z-50 px-5 pb-4 sm:px-7"
-      style={{
-        paddingBottom: 'max(0.85rem, var(--safe-bottom))',
-        paddingLeft: 'max(1.25rem, var(--safe-left))',
-        paddingRight: 'max(1.25rem, var(--safe-right))',
-      }}
-    >
+    <footer className="hud-bottom-pad pointer-events-none fixed inset-x-0 bottom-0 z-50">
       <div className="bottom-hud-grid flex items-center justify-between gap-4">
         {/* Bottom-left source / platform selector pill */}
         <div className="bottom-hud-source pointer-events-auto flex items-center">

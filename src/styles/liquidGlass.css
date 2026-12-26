@@ -320,20 +320,74 @@
   }
 }
 
+/* Safe-area-aware HUD paddings (no inline style overrides) */
+.hud-top-pad {
+  padding-top: max(0.85rem, var(--safe-top));
+  padding-left: max(1.25rem, var(--safe-left));
+  padding-right: max(1.25rem, var(--safe-right));
+}
+
+.hud-bottom-pad {
+  padding-bottom: max(0.85rem, var(--safe-bottom));
+  padding-left: max(1.25rem, var(--safe-left));
+  padding-right: max(1.25rem, var(--safe-right));
+}
+
+.top-hud-nav {
+  gap: 0.5rem;
+}
+
+@media (min-width: 640px) {
+  .hud-top-pad {
+    padding-left: max(1.75rem, var(--safe-left));
+    padding-right: max(1.75rem, var(--safe-right));
+  }
+
+  .hud-bottom-pad {
+    padding-left: max(1.75rem, var(--safe-left));
+    padding-right: max(1.75rem, var(--safe-right));
+  }
+}
+
 /* Compact landscape mobile viewport (e.g., 844x390) */
 @media (max-height: 460px) {
   :root {
-    --card-size: clamp(142px, 39vh, 170px);
-    --stage-shift-y: 8%;
-    --shelf-bottom-y: calc(50% + var(--card-size) * 0.58);
+    --card-size: clamp(138px, 37vh, 162px);
+    --stage-offset-y: 18px;
+    --title-gap: 10px;
+  }
+
+  main[data-palette-open='true'] {
+    --card-size: clamp(128px, 34vh, 148px);
+    --stage-offset-y: 34px;
+    --title-gap: 8px;
+    --shelf-bottom-y: calc(50% + var(--card-size) * 0.5 + var(--stage-offset-y));
   }
 
   .hud-top-pad {
-    padding-top: max(0.5rem, var(--safe-top));
+    padding-top: max(0.45rem, var(--safe-top));
   }
 
   .hud-bottom-pad {
     padding-bottom: max(0.45rem, var(--safe-bottom));
+  }
+
+  .top-hud-nav {
+    gap: 0.3125rem;
+  }
+
+  .top-hud-tabs {
+    padding: 0.1875rem;
+  }
+
+  .top-hud-tab-btn {
+    padding: 0.1875rem 0.75rem;
+    font-size: 11px;
+  }
+
+  .top-hud-subpill {
+    padding: 0.1875rem 0.625rem;
+    font-size: 10.5px;
   }
 
   .apple-liquid-dock {

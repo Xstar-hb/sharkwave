@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useState } from 'react';
 
 interface AmbientBackdropProps {
   dominantColor: string;
@@ -8,6 +8,12 @@ interface RgbColor {
   r: number;
   g: number;
   b: number;
+}
+
+interface GradientLayer {
+  color: string;
+  spotlightBg: string;
+  floorGlowBg: string;
 }
 
 const DEFAULT_SPOTLIGHT: RgbColor = { r: 106, g: 82, b: 64 };
@@ -36,12 +42,35 @@ function parseHexToRestrainedRgb(hex: string): RgbColor {
   };
 }
 
+function buildGradientLayer(dominantColor: string): GradientLayer {
+  const { r, g, b } = parseHexToRestrainedRgb(dominantColor);
+  return {
+    color: dominantColor,
+    spotlightBg: `radial-gradient(ellipse 68% 58% at 50% 44%, rgba(${r}, ${g}, ${b}, 0.44) 0%, rgba(${r}, ${g}, ${b}, 0.24) 34%, rgba(${r}, ${g}, ${b}, 0.08) 60%, rgba(5, 5, 7, 0) 82%)`,
+    floorGlowBg: `radial-gradient(ellipse 52% 24% at 50% var(--shelf-bottom-y), rgba(${r}, ${g}, ${b}, 0.14) 0%, rgba(5, 5, 7, 0) 76%)`,
+  };
+}
+
 export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
-  const { spotlightBg, floorGlowBg } = useMemo(() => {
-    const { r, g, b } = parseHexToRestrainedRgb(dominantColor);
-    const spotlight = `radial-gradient(ellipse 68% 58% at 50% 44%, rgba(${r}, ${g}, ${b}, 0.44) 0%, rgba(${r}, ${g}, ${b}, 0.24) 34%, rgba(${r}, ${g}, ${b}, 0.08) 60%, rgba(5, 5, 7, 0) 82%)`;
-    const floorGlow = `radial-gradient(ellipse 52% 24% at 50% var(--shelf-bottom-y), rgba(${r}, ${g}, ${b}, 0.14) 0%, rgba(5, 5, 7, 0) 76%)`;
-    return { spotlightBg: spotlight, floorGlowBg: floorGlow };
+  const [layerState, setLayerState] = useState<{
+    slots: [GradientLayer, GradientLayer];
+    front: 0 | 1;
+  }>(() => {
+    const initial = buildGradientLayer(dominantColor);
+    return { slots: [initial, initial], front: 0 };
+  });
+
+  useEffect(() => {
+    setLayerState((prev) => {
+      if (prev.slots[prev.front].color === dominantColor) {
+        return prev;
+      }
+      const nextFront: 0 | 1 = prev.front === 0 ? 1 : 0;
+      const nextLayer = buildGradientLayer(dominantColor);
+      const nextSlots: [GradientLayer, GradientLayer] =
+        nextFront === 0 ? [nextLayer, prev.slots[1]] : [prev.slots[0], nextLayer];
+      return { slots: nextSlots, front: nextFront };
+    });
   }, [dominantColor]);
 
   return (
@@ -49,11 +78,18 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#050507]"
     >
-      {/* Wide, restrained dome spotlight matching reference-vinyl-coverflow.jpg */}
-      <div
-        className="absolute inset-0 transition-[background] duration-700 ease-out"
-        style={{ background: spotlightBg }}
-      />
+      {/* Two-layer opacity cross-fade so dominantColor radial spotlight transitions smoothly over 700ms */}
+      {layerState.slots.map((layer, slotIdx) => (
+        <div
+          key={slotIdx}
+          data-testid={`ambient-spotlight-layer-${slotIdx}`}
+          className="absolute inset-0 transition-opacity duration-700 ease-out"
+          style={{
+            background: layer.spotlightBg,
+            opacity: layerState.front === slotIdx ? 1 : 0,
+          }}
+        />
+      ))}
 
       {/* Soft glossy obsidian floor separation locked to album shelf plane */}
       <div
@@ -65,11 +101,17 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
         }}
       />
 
-      {/* Faint specular bounce light across the floor plane */}
-      <div
-        className="absolute inset-0 transition-[background] duration-700 ease-out"
-        style={{ background: floorGlowBg }}
-      />
+      {/* Two-layer opacity cross-fade for specular floor bounce light */}
+      {layerState.slots.map((layer, slotIdx) => (
+        <div
+          key={`floor-${slotIdx}`}
+          className="absolute inset-0 transition-opacity duration-700 ease-out"
+          style={{
+            background: layer.floorGlowBg,
+            opacity: layerState.front === slotIdx ? 1 : 0,
+          }}
+        />
+      ))}
 
       {/* Ultra-fine horizon crease right where sleeves rest */}
       <div

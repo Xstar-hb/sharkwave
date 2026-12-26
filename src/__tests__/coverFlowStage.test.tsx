@@ -1,10 +1,13 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
+import { PluginManager } from '../plugins/pluginManager';
+import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import type { AlbumCard } from '../types/music';
 
 function resetStores() {
   useLibraryStore.setState({
@@ -164,5 +167,138 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     });
     expect(screen.getByTestId('dock-index-readout')).toHaveTextContent('01 / 01');
     expect(document.body.textContent).not.toContain('NaN');
+  });
+
+  it('clicking an empty-tracks card does not restart the previously playing track', () => {
+    const emptyCard: AlbumCard = {
+      id: 'empty-playlist',
+      title: '空歌单',
+      subtitle: '暂无歌曲',
+      artwork: '',
+      dominantColor: '#3A3E47',
+      colorBucket: 'obsidian',
+      platform: 'local',
+      kind: 'playlist',
+      tracks: [],
+    };
+    act(() => {
+      useLibraryStore.setState({ albums: [DEMO_ALBUMS[0], emptyCard], activeIndex: 0 });
+    });
+
+    render(<App />);
+
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
+
+    // Move to the empty card and click it
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(screen.getByTestId('coverflow-active-title')).toHaveTextContent('空歌单');
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+
+    expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().statusMessage).toBe('当前卡片暂无可播放曲目');
+    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+  });
+
+  it('pausing during in-flight plugin resolution clears stale loadedTrackId and resumes cleanly', async () => {
+    const resolvers: Array<(value: ResolvedMediaSource | null) => void> = [];
+    const resolveSpy = vi
+      .spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback')
+      .mockImplementation(
+        () =>
+          new Promise<ResolvedMediaSource | null>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      );
+
+    const remoteCard: AlbumCard = {
+      id: 'remote-album',
+      title: '云端唱片',
+      subtitle: 'REMOTE TEST',
+      artwork: '',
+      dominantColor: '#0E78A8',
+      colorBucket: 'ocean',
+      platform: 'netease',
+      kind: 'album',
+      tracks: [
+        {
+          id: 'netease:track-1',
+          title: '远方信号',
+          artist: 'Signal',
+          album: '云端唱片',
+          artwork: '',
+          duration: 180,
+          platform: 'netease',
+        },
+      ],
+    };
+
+    act(() => {
+      useLibraryStore.setState({ albums: [remoteCard], activeIndex: 0 });
+    });
+
+    render(<App />);
+
+    // Start playing remote track -> enters async plugin resolution
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+    // Pause before resolution completes
+    fireEvent.click(screen.getByRole('button', { name: '暂停' }));
+    expect(usePlayerStore.getState().isPlaying).toBe(false);
+    expect(audioEngine.pause).toHaveBeenCalledTimes(1);
+
+    // First (stale) resolution completes -> must NOT start audio playback
+    await act(async () => {
+      resolvers[0]({ url: 'https://example.com/stale.mp3', quality: 'high' });
+    });
+    expect(audioEngine.loadAndPlay).not.toHaveBeenCalled();
+
+    // Resume via dock Play button -> must re-resolve & loadAndPlay rather than calling audioEngine.play()
+    fireEvent.click(screen.getByRole('button', { name: '播放' }));
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(audioEngine.play).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolvers[1]({ url: 'https://example.com/fresh.mp3', quality: 'high' });
+    });
+    await waitFor(() => {
+      expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
+    });
+    expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(
+      remoteCard.tracks[0],
+      expect.objectContaining({ url: 'https://example.com/fresh.mp3' }),
+    );
+  });
+
+  it('all transport buttons in dock stopPropagation without opening lyrics and HUD omits inline padding', () => {
+    render(<App />);
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+
+    const transportNames = ['切换播放模式', '上一首', '暂停', '播放', '下一首', '打开播放队列'];
+    for (const name of transportNames) {
+      const btn = screen.getByRole('button', { name });
+      fireEvent.click(btn);
+      expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+    }
+
+    // Ensure TopHudBar / BottomLiquidDock rely on CSS classes instead of overriding inline padding styles
+    const header = document.querySelector('header.hud-top-pad') as HTMLElement;
+    const footer = document.querySelector('footer.hud-bottom-pad') as HTMLElement;
+    expect(header.style.paddingTop).toBe('');
+    expect(footer.style.paddingBottom).toBe('');
+
+    // Ensure AmbientBackdrop renders dual opacity layers for smooth radial cross-fade
+    const layer0 = screen.getByTestId('ambient-spotlight-layer-0');
+    const layer1 = screen.getByTestId('ambient-spotlight-layer-1');
+    expect(layer0).toHaveStyle({ opacity: '1' });
+    expect(layer1).toHaveStyle({ opacity: '0' });
+
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(layer0).toHaveStyle({ opacity: '0' });
+    expect(layer1).toHaveStyle({ opacity: '1' });
   });
 });
