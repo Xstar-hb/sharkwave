@@ -1,0 +1,576 @@
+import type { PluginListenerHandle } from '@capacitor/core';
+import { MEDIA_ALLOWED_HEADER_NAMES, sanitizeHeaders } from '../lib/proxyUtils';
+import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
+import type { Track } from '../types/music';
+import {
+  LocalAudio,
+  VinylAudio,
+  buildMediaProxyUrl,
+  isNativeAndroid,
+  type LocalAudioNativePlugin,
+  type VinylAudioNativePlugin,
+} from './nativeBridge';
+
+export interface TimeUpdatePayload {
+  currentTime: number;
+  duration: number;
+}
+
+export interface AudioEngineOptions {
+  isNative?: () => boolean;
+  vinylAudio?: VinylAudioNativePlugin;
+  localAudio?: LocalAudioNativePlugin;
+  createAudio?: () => HTMLAudioElement;
+}
+
+const AUDIO_EXTENSIONS = new Set([
+  '.mp3',
+  '.flac',
+  '.wav',
+  '.m4a',
+  '.aac',
+  '.ogg',
+  '.opus',
+  '.webm',
+]);
+
+function isHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
+function getFileExtension(filename: string): string {
+  const idx = filename.lastIndexOf('.');
+  return idx >= 0 ? filename.slice(idx).toLowerCase() : '';
+}
+
+function stripExtension(filename: string): string {
+  const idx = filename.lastIndexOf('.');
+  return idx > 0 ? filename.slice(0, idx) : filename;
+}
+
+function hashKey(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function parseTrackMetaFromName(baseName: string): { artist: string; title: string } {
+  const cleaned = baseName.trim();
+  const sepIdx = cleaned.indexOf(' - ');
+  if (sepIdx > 0) {
+    const artist = cleaned.slice(0, sepIdx).trim();
+    const title = cleaned.slice(sepIdx + 3).trim();
+    if (artist && title) {
+      return { artist, title };
+    }
+  }
+  return { artist: '本地音乐', title: cleaned || '未命名曲目' };
+}
+
+function readFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read file text'));
+    reader.readAsText(file, 'utf-8');
+  });
+}
+
+function mergeMediaHeaders(
+  track: Track,
+  resolved?: ResolvedMediaSource | null,
+): Record<string, string> {
+  const merged: Record<string, string> = {
+    ...(track.headers ?? {}),
+    ...(resolved?.headers ?? {}),
+  };
+
+  if (resolved?.userAgent && resolved.userAgent.trim()) {
+    const hasUserAgent = Object.keys(merged).some(
+      (key) => key.toLowerCase() === 'user-agent',
+    );
+    if (!hasUserAgent) {
+      merged['User-Agent'] = resolved.userAgent.trim();
+    }
+  }
+
+  return sanitizeHeaders(merged, { allowedNames: MEDIA_ALLOWED_HEADER_NAMES });
+}
+
+function getWebAudioErrorMessage(el: HTMLAudioElement): string {
+  const code = el.error?.code;
+  switch (code) {
+    case 1:
+      return '音频加载已中止';
+    case 2:
+      return '网络错误，音频流读取失败';
+    case 3:
+      return '音频解码失败';
+    case 4:
+      return '不支持的音频格式或音源无法访问';
+    default:
+      return '音频播放失败';
+  }
+}
+
+export class AudioEngine {
+  private readonly checkNative: () => boolean;
+  private readonly vinylAudio: VinylAudioNativePlugin;
+  private readonly localAudio: LocalAudioNativePlugin;
+  private readonly createAudio: () => HTMLAudioElement;
+
+  private audioEl: HTMLAudioElement | null = null;
+  private audioEventCleanup: (() => void) | null = null;
+  private currentWebSrc = '';
+  private currentTrack: Track | null = null;
+  private lastKnownDuration = 0;
+
+  private nativeListenersPromise: Promise<void> | null = null;
+  private nativeHandles: PluginListenerHandle[] = [];
+
+  private readonly timeListeners = new Set<(payload: TimeUpdatePayload) => void>();
+  private readonly stateListeners = new Set<(isPlaying: boolean) => void>();
+  private readonly endedListeners = new Set<() => void>();
+  private readonly errorListeners = new Set<(message: string) => void>();
+
+  constructor(options: AudioEngineOptions = {}) {
+    this.checkNative = options.isNative ?? isNativeAndroid;
+    this.vinylAudio = options.vinylAudio ?? VinylAudio;
+    this.localAudio = options.localAudio ?? LocalAudio;
+    this.createAudio =
+      options.createAudio ?? (() => new Audio());
+  }
+
+  private emitTime(payload: TimeUpdatePayload): void {
+    const currentTime =
+      Number.isFinite(payload.currentTime) && payload.currentTime >= 0
+        ? payload.currentTime
+        : 0;
+    const duration =
+      Number.isFinite(payload.duration) && payload.duration >= 0
+        ? payload.duration
+        : this.lastKnownDuration;
+    if (duration > 0) {
+      this.lastKnownDuration = duration;
+    }
+    const safeTime = duration > 0 ? Math.min(currentTime, duration) : currentTime;
+    this.timeListeners.forEach((cb) => cb({ currentTime: safeTime, duration }));
+  }
+
+  private emitState(isPlaying: boolean): void {
+    this.stateListeners.forEach((cb) => cb(Boolean(isPlaying)));
+  }
+
+  private emitEnded(): void {
+    this.endedListeners.forEach((cb) => cb());
+  }
+
+  private emitError(message: string): void {
+    this.errorListeners.forEach((cb) => cb(message));
+  }
+
+  private ensureWebAudio(): HTMLAudioElement {
+    if (this.audioEl) {
+      return this.audioEl;
+    }
+    const el = this.createAudio();
+    el.preload = 'metadata';
+
+    const onPlay = () => this.emitState(true);
+    const onPause = () => this.emitState(false);
+    const onTime = () => {
+      const duration =
+        Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : this.currentTrack?.duration || 0;
+      this.emitTime({
+        currentTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+        duration,
+      });
+    };
+    const onEnded = () => {
+      this.emitState(false);
+      this.emitEnded();
+    };
+    const onError = () => {
+      this.emitState(false);
+      this.emitError(getWebAudioErrorMessage(el));
+    };
+
+    el.addEventListener('play', onPlay);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('timeupdate', onTime);
+    el.addEventListener('loadedmetadata', onTime);
+    el.addEventListener('durationchange', onTime);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
+
+    this.audioEventCleanup = () => {
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('timeupdate', onTime);
+      el.removeEventListener('loadedmetadata', onTime);
+      el.removeEventListener('durationchange', onTime);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
+    };
+
+    this.audioEl = el;
+    return el;
+  }
+
+  private async ensureNativeListeners(): Promise<void> {
+    if (this.nativeListenersPromise) {
+      return this.nativeListenersPromise;
+    }
+
+    this.nativeListenersPromise = Promise.all([
+      this.vinylAudio.addListener('stateChange', (data) => {
+        this.emitState(Boolean(data?.isPlaying));
+      }),
+      this.vinylAudio.addListener('timeUpdate', (data) => {
+        this.emitTime({
+          currentTime: data?.currentTime ?? 0,
+          duration: data?.duration ?? 0,
+        });
+      }),
+      this.vinylAudio.addListener('ended', () => {
+        this.emitState(false);
+        this.emitEnded();
+      }),
+      this.vinylAudio.addListener('error', (data) => {
+        this.emitState(false);
+        this.emitError(data?.message || '原生音频播放失败');
+      }),
+    ])
+      .then((handles) => {
+        this.nativeHandles = handles;
+      })
+      .catch((err) => {
+        this.nativeListenersPromise = null;
+        throw err;
+      });
+
+    return this.nativeListenersPromise;
+  }
+
+  private updateWebMediaSession(track: Track): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+    const session = navigator.mediaSession;
+    try {
+      if (typeof MediaMetadata !== 'undefined') {
+        const artwork = track.artwork
+          ? [{ src: track.artwork, sizes: '512x512' }]
+          : [];
+        session.metadata = new MediaMetadata({
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artwork,
+        });
+      }
+      session.setActionHandler('play', () => {
+        void this.play();
+      });
+      session.setActionHandler('pause', () => {
+        void this.pause();
+      });
+      session.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime === 'number') {
+          void this.seek(details.seekTime);
+        }
+      });
+    } catch {
+      // Some WebViews restrict MediaSession handlers; ignore gracefully.
+    }
+  }
+
+  async loadAndPlay(
+    track: Track,
+    resolved?: ResolvedMediaSource | null,
+  ): Promise<void> {
+    const rawUrl = (resolved?.url || track.url || track.localUri || '').trim();
+    if (!rawUrl) {
+      this.emitState(false);
+      this.emitError('当前曲目缺少可播放的音频地址');
+      return;
+    }
+
+    const headers = mergeMediaHeaders(track, resolved);
+    this.currentTrack = track;
+    this.lastKnownDuration =
+      Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
+
+    if (this.checkNative()) {
+      try {
+        await this.ensureNativeListeners();
+        await this.vinylAudio.play({
+          url: rawUrl,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artwork: track.artwork || undefined,
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '原生播放器启动失败';
+        this.emitState(false);
+        this.emitError(msg);
+      }
+      return;
+    }
+
+    const playbackUrl =
+      isHttpUrl(rawUrl) && Object.keys(headers).length > 0
+        ? buildMediaProxyUrl(rawUrl, headers)
+        : rawUrl;
+
+    const el = this.ensureWebAudio();
+    if (this.currentWebSrc !== playbackUrl) {
+      this.currentWebSrc = playbackUrl;
+      el.src = playbackUrl;
+    }
+
+    try {
+      el.currentTime = 0;
+    } catch {
+      // Ignore InvalidStateError before metadata is ready.
+    }
+
+    this.updateWebMediaSession(track);
+
+    try {
+      await el.play();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '浏览器阻止了自动播放，请点击播放';
+      this.emitState(false);
+      this.emitError(msg);
+    }
+  }
+
+  async play(): Promise<void> {
+    if (this.checkNative()) {
+      try {
+        await this.ensureNativeListeners();
+        await this.vinylAudio.resume();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '恢复播放失败';
+        this.emitError(msg);
+      }
+      return;
+    }
+
+    const el = this.ensureWebAudio();
+    if (!el.src && !this.currentWebSrc) {
+      return;
+    }
+    try {
+      await el.play();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '播放失败';
+      this.emitState(false);
+      this.emitError(msg);
+    }
+  }
+
+  async pause(): Promise<void> {
+    if (this.checkNative()) {
+      try {
+        await this.vinylAudio.pause();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '暂停失败';
+        this.emitError(msg);
+      }
+      return;
+    }
+
+    this.audioEl?.pause();
+  }
+
+  async seek(sec: number): Promise<void> {
+    const rawSec = Number.isFinite(sec) ? Math.max(0, sec) : 0;
+
+    if (this.checkNative()) {
+      const target =
+        this.lastKnownDuration > 0
+          ? Math.min(rawSec, this.lastKnownDuration)
+          : rawSec;
+      try {
+        await this.vinylAudio.seek({ positionSec: target });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '进度跳转失败';
+        this.emitError(msg);
+      }
+      return;
+    }
+
+    const el = this.ensureWebAudio();
+    const knownDuration =
+      Number.isFinite(el.duration) && el.duration > 0
+        ? el.duration
+        : this.lastKnownDuration;
+    const target = knownDuration > 0 ? Math.min(rawSec, knownDuration) : rawSec;
+
+    try {
+      el.currentTime = target;
+    } catch {
+      // Ignore InvalidStateError if media is not ready yet.
+    }
+    this.emitTime({ currentTime: target, duration: knownDuration });
+  }
+
+  async setOrientationLock(locked: boolean): Promise<void> {
+    if (this.checkNative()) {
+      try {
+        await this.vinylAudio.setOrientationLock({ locked });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '屏幕方向锁定失败';
+        this.emitError(msg);
+      }
+      return;
+    }
+
+    if (typeof screen !== 'undefined' && screen.orientation) {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (mode: string) => Promise<void>;
+        unlock?: () => void;
+      };
+      try {
+        if (locked && typeof orientation.lock === 'function') {
+          await orientation.lock('landscape');
+        } else if (!locked && typeof orientation.unlock === 'function') {
+          orientation.unlock();
+        }
+      } catch {
+        // Orientation lock API is unsupported on desktop browsers / non-fullscreen pages.
+      }
+    }
+  }
+
+  async scanLocalAudio(): Promise<{ tracks: Track[]; granted: boolean }> {
+    if (!this.checkNative()) {
+      return { tracks: [], granted: true };
+    }
+    return this.localAudio.scanMediaStore();
+  }
+
+  async importLocalWebFiles(files: FileList | File[]): Promise<Track[]> {
+    const fileList = Array.from(files);
+    const lrcByBaseName = new Map<string, File>();
+    const audioFiles: File[] = [];
+
+    for (const file of fileList) {
+      const ext = getFileExtension(file.name);
+      if (ext === '.lrc') {
+        const key = stripExtension(file.name).trim().toLowerCase();
+        if (key) {
+          lrcByBaseName.set(key, file);
+        }
+        continue;
+      }
+
+      const isAudioExt =
+        AUDIO_EXTENSIONS.has(ext) && !(ext === '.webm' && file.type.startsWith('video/'));
+      const isAudioMime = file.type.startsWith('audio/');
+      if (isAudioExt || isAudioMime) {
+        audioFiles.push(file);
+      }
+    }
+
+    const tracks: Track[] = [];
+    for (let i = 0; i < audioFiles.length; i += 1) {
+      const file = audioFiles[i];
+      const baseName = stripExtension(file.name);
+      const key = baseName.trim().toLowerCase();
+      const { artist, title } = parseTrackMetaFromName(baseName);
+      const objectUrl = URL.createObjectURL(file);
+
+      let rawLrc: string | undefined;
+      const pairedLrc = lrcByBaseName.get(key);
+      if (pairedLrc) {
+        try {
+          const text = await readFileText(pairedLrc);
+          if (text.trim()) {
+            rawLrc = text;
+          }
+        } catch {
+          rawLrc = undefined;
+        }
+      }
+
+      const id = `local-web-${hashKey(`${file.name}:${file.size}:${file.lastModified}:${i}`)}`;
+      tracks.push({
+        id,
+        title,
+        artist,
+        album: '本地文件',
+        artwork: '',
+        duration: 0,
+        platform: 'local',
+        url: objectUrl,
+        localUri: objectUrl,
+        rawLrc,
+        dominantColor: '#3a4654',
+      });
+    }
+
+    return tracks;
+  }
+
+  onTimeUpdate(cb: (payload: TimeUpdatePayload) => void): () => void {
+    this.timeListeners.add(cb);
+    return () => {
+      this.timeListeners.delete(cb);
+    };
+  }
+
+  onStateChange(cb: (isPlaying: boolean) => void): () => void {
+    this.stateListeners.add(cb);
+    return () => {
+      this.stateListeners.delete(cb);
+    };
+  }
+
+  onEnded(cb: () => void): () => void {
+    this.endedListeners.add(cb);
+    return () => {
+      this.endedListeners.delete(cb);
+    };
+  }
+
+  onError(cb: (message: string) => void): () => void {
+    this.errorListeners.add(cb);
+    return () => {
+      this.errorListeners.delete(cb);
+    };
+  }
+
+  dispose(): void {
+    this.audioEventCleanup?.();
+    this.audioEventCleanup = null;
+    this.audioEl?.pause();
+    this.audioEl = null;
+    this.currentWebSrc = '';
+
+    for (const handle of this.nativeHandles) {
+      void handle.remove();
+    }
+    this.nativeHandles = [];
+    this.nativeListenersPromise = null;
+
+    this.timeListeners.clear();
+    this.stateListeners.clear();
+    this.endedListeners.clear();
+    this.errorListeners.clear();
+  }
+}
+
+export const audioEngine = new AudioEngine();

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VinylStage</string>
+    <string name="title_activity_main">VinylStage</string>
+    <string name="package_name">com.vinylstage.app</string>
+    <string name="custom_url_scheme">com.vinylstage.app</string>
+</resources>
