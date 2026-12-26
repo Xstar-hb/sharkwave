@@ -10,10 +10,6 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
-  --card-size: clamp(160px, 44vh, 300px);
-  --stage-offset-y: -12px;
-  --title-gap: 14px;
-  --shelf-bottom-y: calc(50% + var(--card-size) * 0.5 + var(--stage-offset-y));
 }
 
 html,

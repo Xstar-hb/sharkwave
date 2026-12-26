@@ -5,6 +5,10 @@
   --apple-glass-ink: rgba(245, 245, 247, 0.94);
   --apple-glass-muted: rgba(235, 235, 245, 0.56);
   --apple-glass-subtle: rgba(235, 235, 245, 0.36);
+  --card-size: clamp(160px, 44vh, 300px);
+  --stage-offset-y: -12px;
+  --title-gap: 14px;
+  --shelf-bottom-y: calc(50% + var(--card-size) * 0.5 + var(--stage-offset-y));
 }
 
 /* Primary frosted pill for top navigation, search, source switcher, and index slider */
