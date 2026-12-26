@@ -404,8 +404,258 @@
   .apple-glass-chip,
   .apple-liquid-dock,
   .apple-dock-btn,
-  .vinyl-eq-bar {
+  .vinyl-eq-bar,
+  .vinyl-disc-rotor,
+  .acrylic-aurora-blob,
+  .stage-reveal-up,
+  .modal-pop-in,
+  .drawer-slide-in {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* Task 6: Full-screen acrylic vinyl stage, spatial lyrics & glass drawers */
+:root {
+  --acrylic-disc-size: clamp(196px, 50vh, 336px);
+}
+
+@media (max-height: 460px) {
+  :root {
+    --acrylic-disc-size: clamp(168px, 54vh, 212px);
+  }
+}
+
+/* Subtle glass panel surface for modals, search overlay & queue drawer */
+.apple-glass-panel {
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  background: linear-gradient(
+    180deg,
+    rgba(36, 36, 44, 0.78) 0%,
+    rgba(16, 16, 22, 0.84) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 32px 72px -18px rgba(0, 0, 0, 0.86);
+}
+
+/* Slim dark-glass scrollbar for internal modal/drawer/lyric scroll regions */
+.glass-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.glass-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.glass-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.glass-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.glass-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+@keyframes vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vinyl-disc-rotor {
+  animation: vinyl-spin 22s linear infinite;
+  will-change: transform;
+}
+
+@keyframes aurora-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(3%, -2%, 0) scale(1.06);
+  }
+}
+
+.acrylic-aurora-blob {
+  animation: aurora-drift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes stage-reveal-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.stage-reveal-up {
+  animation: stage-reveal-up 380ms var(--apple-spring) both;
+}
+
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.modal-pop-in {
+  animation: modal-pop-in 260ms var(--apple-spring) both;
+}
+
+@keyframes drawer-slide-in {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.drawer-slide-in {
+  animation: drawer-slide-in 280ms var(--apple-spring) both;
+}
+
+/* Transparent crystal-acrylic platter with micro-grooves & subtle optical rim */
+.acrylic-platter-surface {
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 255, 255, 0.04) 0%,
+      rgba(255, 255, 255, 0.02) 34%,
+      rgba(218, 232, 255, 0.07) 58%,
+      rgba(255, 255, 255, 0.05) 88%,
+      rgba(255, 255, 255, 0.24) 99.2%,
+      rgba(255, 255, 255, 0.44) 100%
+    ),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 1px,
+      rgba(12, 14, 20, 0.14) 1.5px,
+      rgba(12, 14, 20, 0.14) 3.4px
+    );
+  backdrop-filter: blur(8px) saturate(140%);
+  -webkit-backdrop-filter: blur(8px) saturate(140%);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.34),
+    inset 0 0 28px rgba(255, 255, 255, 0.1),
+    0 24px 56px -18px rgba(0, 0, 0, 0.78),
+    0 0 36px -10px rgba(255, 255, 255, 0.12);
+}
+
+/* Delicate prism caustic rim sheen on acrylic edge */
+.acrylic-prism-rim {
+  background: conic-gradient(
+    from 28deg,
+    rgba(255, 255, 255, 0.36) 0deg,
+    rgba(186, 230, 253, 0.24) 44deg,
+    rgba(255, 255, 255, 0.04) 95deg,
+    rgba(244, 198, 255, 0.22) 152deg,
+    rgba(255, 255, 255, 0.42) 205deg,
+    rgba(167, 243, 208, 0.18) 262deg,
+    rgba(255, 255, 255, 0.05) 318deg,
+    rgba(255, 255, 255, 0.36) 360deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #fff calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #fff calc(100% - 3px));
+}
+
+/* Fullscreen stage dock shape: rounded capsule on wide/landscape, soft pill card on narrow portrait */
+.fullscreen-liquid-dock {
+  border-radius: 28px;
+}
+
+@media (min-width: 640px) {
+  .fullscreen-liquid-dock {
+    border-radius: 9999px;
+  }
+}
+
+/* Soft vertical edge fade for spatial lyrics list */
+.lyrics-fade-mask {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    #000 14%,
+    #000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    #000 14%,
+    #000 84%,
+    transparent 100%
+  );
+}
+
+/* Fullscreen scrub slider inside liquid glass dock */
+.apple-scrub-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.apple-scrub-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 9999px;
+  background: transparent;
+}
+
+.apple-scrub-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.65);
+  transition: transform 160ms var(--apple-spring);
+}
+
+.apple-scrub-range:hover::-webkit-slider-thumb {
+  transform: scale(1.22);
+}
+
+.apple-scrub-range::-moz-range-track {
+  height: 3px;
+  border-radius: 9999px;
+  background: transparent;
+}
+
+.apple-scrub-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.65);
 }

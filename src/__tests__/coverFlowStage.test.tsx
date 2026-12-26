@@ -297,6 +297,10 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(layer0).toHaveStyle({ opacity: '1' });
     expect(layer1).toHaveStyle({ opacity: '0' });
 
+    // Dismiss QueueDrawer (mounted as aria-modal in Task 6) before verifying background ArrowRight cross-fade
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useLibraryStore.getState().queueOpen).toBe(false);
+
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(layer0).toHaveStyle({ opacity: '0' });
     expect(layer1).toHaveStyle({ opacity: '1' });

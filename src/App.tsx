@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
+import { PluginSyncModal } from './components/drawers/PluginSyncModal';
+import { QueueDrawer } from './components/drawers/QueueDrawer';
+import { SearchOverlay } from './components/drawers/SearchOverlay';
 import { BottomLiquidDock } from './components/hud/BottomLiquidDock';
 import { TopHudBar } from './components/hud/TopHudBar';
+import { FullScreenStage } from './components/lyrics/FullScreenStage';
 import { AlbumWallView } from './components/stage/AlbumWallView';
 import { AmbientBackdrop } from './components/stage/AmbientBackdrop';
 import { CoverFlowStage } from './components/stage/CoverFlowStage';
-import { PluginManager } from './plugins/pluginManager';
+import { getQualityLabel } from './lib/platformMeta';
+import { sharedPluginManager } from './plugins/runtime';
 import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
-import type { AlbumCard, Track } from './types/music';
-
-const sharedPluginManager = new PluginManager();
+import type { AlbumCard, AudioQuality, Track } from './types/music';
 
 export default function App() {
   const albums = useLibraryStore((s) => s.albums);
@@ -22,31 +25,50 @@ export default function App() {
   const sourceScope = useLibraryStore((s) => s.sourceScope);
   const colorFilter = useLibraryStore((s) => s.colorFilter);
   const activeIndex = useLibraryStore((s) => s.activeIndex);
+  const orientationLocked = useLibraryStore((s) => s.orientationLocked);
+  const searchOpen = useLibraryStore((s) => s.searchOpen);
+  const pluginModalOpen = useLibraryStore((s) => s.pluginModalOpen);
+  const queueOpen = useLibraryStore((s) => s.queueOpen);
   const getVisibleCards = useLibraryStore((s) => s.getVisibleCards);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
   const setWallView = useLibraryStore((s) => s.setWallView);
+  const setSourceScope = useLibraryStore((s) => s.setSourceScope);
   const setColorFilter = useLibraryStore((s) => s.setColorFilter);
   const setActiveIndex = useLibraryStore((s) => s.setActiveIndex);
+  const addOrUpdatePlaylist = useLibraryStore((s) => s.addOrUpdatePlaylist);
+  const bookmarkTrack = useLibraryStore((s) => s.bookmarkTrack);
+  const setLocalTracks = useLibraryStore((s) => s.setLocalTracks);
   const setExploreCards = useLibraryStore((s) => s.setExploreCards);
+  const setPlugins = useLibraryStore((s) => s.setPlugins);
+  const setOrientationLocked = useLibraryStore((s) => s.setOrientationLocked);
   const setSearchOpen = useLibraryStore((s) => s.setSearchOpen);
   const setPluginModalOpen = useLibraryStore((s) => s.setPluginModalOpen);
   const setQueueOpen = useLibraryStore((s) => s.setQueueOpen);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const currentCardId = usePlayerStore((s) => s.currentCardId);
+  const queue = usePlayerStore((s) => s.queue);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const currentTime = usePlayerStore((s) => s.currentTime);
   const duration = usePlayerStore((s) => s.duration);
   const playMode = usePlayerStore((s) => s.playMode);
+  const quality = usePlayerStore((s) => s.quality);
   const lyricsOpen = usePlayerStore((s) => s.lyricsOpen);
+  const vinylMode = usePlayerStore((s) => s.vinylMode);
   const statusMessage = usePlayerStore((s) => s.statusMessage);
   const playCardInPlace = usePlayerStore((s) => s.playCardInPlace);
+  const playTrack = usePlayerStore((s) => s.playTrack);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
   const nextTrack = usePlayerStore((s) => s.nextTrack);
   const prevTrack = usePlayerStore((s) => s.prevTrack);
   const cyclePlayMode = usePlayerStore((s) => s.cyclePlayMode);
+  const setQuality = usePlayerStore((s) => s.setQuality);
   const setLyricsOpen = usePlayerStore((s) => s.setLyricsOpen);
+  const toggleVinylMode = usePlayerStore((s) => s.toggleVinylMode);
   const setStatusMessage = usePlayerStore((s) => s.setStatusMessage);
+
+  const [hydratedLyrics, setHydratedLyrics] = useState<Record<string, string>>({});
+  const [lyricsLoadingId, setLyricsLoadingId] = useState<string | null>(null);
 
   const playRequestIdRef = useRef(0);
   const loadedTrackIdRef = useRef<string | null>(null);
@@ -64,12 +86,43 @@ export default function App() {
       : 0;
   const activeCard = visibleCards[safeIndex] ?? null;
 
+  const currentCard = useMemo(() => {
+    if (!currentCardId) {
+      return activeCard;
+    }
+    return (
+      albums.find((c) => c.id === currentCardId) ??
+      playlists.find((c) => c.id === currentCardId) ??
+      exploreCards.find((c) => c.id === currentCardId) ??
+      activeCard
+    );
+  }, [activeCard, albums, currentCardId, exploreCards, playlists]);
+
+  const localTracks = useMemo(
+    () => albums.find((c) => c.id === 'local-library')?.tracks ?? [],
+    [albums],
+  );
+
+  const likedTrackIds = useMemo(() => {
+    const likedCard = playlists.find((c) => c.id === 'liked-collection');
+    return new Set(likedCard?.tracks.map((t) => t.id) ?? []);
+  }, [playlists]);
+
+  const activeRawLrc = useMemo(() => {
+    if (!currentTrack) {
+      return undefined;
+    }
+    return currentTrack.rawLrc || hydratedLyrics[currentTrack.id];
+  }, [currentTrack, hydratedLyrics]);
+
   const totalTrackCount = useMemo(
     () => visibleCards.reduce((sum, card) => sum + card.tracks.length, 0),
     [visibleCards],
   );
 
   const dominantColor = activeCard?.dominantColor ?? '#4a3d34';
+  const stageDominantColor =
+    currentTrack?.dominantColor ?? currentCard?.dominantColor ?? dominantColor;
 
   const sourceInfo = useMemo(() => {
     if (sourceScope === 'local') {
@@ -250,12 +303,145 @@ export default function App() {
       void sharedPluginManager.getExploreSheets(sourceScope).then((cards) => {
         if (cards.length > 0) {
           setExploreCards(cards);
+          setStatusMessage(`已更新 ${cards.length} 个探索歌单`);
+        } else {
+          setStatusMessage('当前无可用探索数据，请检查插件配置');
         }
       });
     } else {
       setStatusMessage('已同步当前曲库视图');
     }
   }, [activeTab, setExploreCards, setStatusMessage, sourceScope]);
+
+  const handleSeek = useCallback(
+    (timeSec: number) => {
+      const store = usePlayerStore.getState();
+      const targetDuration = store.duration > 0 ? store.duration : currentTrack?.duration ?? 0;
+      const clamped = targetDuration > 0 ? Math.min(Math.max(0, timeSec), targetDuration) : Math.max(0, timeSec);
+      store.setProgress(clamped, targetDuration);
+      void audioEngine.seek(clamped);
+    },
+    [currentTrack],
+  );
+
+  const handleSelectQueueTrack = useCallback(
+    (track: Track, list: Track[], _index: number) => {
+      playTrack(track, list);
+      void resolveAndPlayTrack(track);
+    },
+    [playTrack, resolveAndPlayTrack],
+  );
+
+  const handleAddToQueue = useCallback(
+    (track: Track) => {
+      const store = usePlayerStore.getState();
+      if (store.queue.some((item) => item.id === track.id)) {
+        setStatusMessage(`「${track.title}」已在播放队列中`);
+        return;
+      }
+      usePlayerStore.setState({ queue: [...store.queue, track] });
+      setStatusMessage(`已将「${track.title}」加入播放队列`);
+    },
+    [setStatusMessage],
+  );
+
+  const handleBookmarkTrack = useCallback(
+    (track: Track) => {
+      bookmarkTrack(track);
+      setStatusMessage(`已收藏「${track.title}」到书架`);
+    },
+    [bookmarkTrack, setStatusMessage],
+  );
+
+  const handleSyncedPlaylist = useCallback(
+    (card: AlbumCard) => {
+      addOrUpdatePlaylist(card);
+      setActiveTab('playlists');
+      setActiveIndex(0);
+    },
+    [addOrUpdatePlaylist, setActiveIndex, setActiveTab],
+  );
+
+  const handleResyncedPlaylist = useCallback(
+    (card: AlbumCard) => {
+      addOrUpdatePlaylist(card);
+      if (usePlayerStore.getState().currentCardId === card.id) {
+        const current = usePlayerStore.getState().currentTrack;
+        const nextIdx = current
+          ? card.tracks.findIndex((item) => item.id === current.id)
+          : -1;
+        usePlayerStore.setState({
+          queue: [...card.tracks],
+          queueIndex: nextIdx >= 0 ? nextIdx : 0,
+        });
+      }
+    },
+    [addOrUpdatePlaylist],
+  );
+
+  const handleChangeQuality = useCallback(
+    (nextQuality: AudioQuality) => {
+      setQuality(nextQuality);
+      setStatusMessage(`已切换至${getQualityLabel(nextQuality)}（下一首或重新播放生效）`);
+    },
+    [setQuality, setStatusMessage],
+  );
+
+  const handleSetVinylMode = useCallback(
+    (vinyl: boolean) => {
+      if (vinyl !== usePlayerStore.getState().vinylMode) {
+        toggleVinylMode();
+      }
+    },
+    [toggleVinylMode],
+  );
+
+  // Hydrate Explore cards automatically when entering Explore tab with enabled plugins.
+  useEffect(() => {
+    if (activeTab !== 'explore' || exploreCards.length > 0) {
+      return;
+    }
+    if (!plugins.some((p) => p.enabled)) {
+      return;
+    }
+    let cancelled = false;
+    void sharedPluginManager.getExploreSheets(sourceScope).then((cards) => {
+      if (!cancelled && cards.length > 0) {
+        setExploreCards(cards);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, exploreCards.length, plugins, setExploreCards, sourceScope]);
+
+  // Hydrate remote track lyrics when full-screen lyrics opens on a track lacking rawLrc.
+  useEffect(() => {
+    if (!lyricsOpen || !currentTrack || currentTrack.rawLrc) {
+      return;
+    }
+    if (hydratedLyrics[currentTrack.id]) {
+      return;
+    }
+    const targetTrack = currentTrack;
+    let cancelled = false;
+    setLyricsLoadingId(targetTrack.id);
+    void sharedPluginManager
+      .getLyric(targetTrack)
+      .then((lrc) => {
+        if (!cancelled && lrc && lrc.trim()) {
+          setHydratedLyrics((prev) => ({ ...prev, [targetTrack.id]: lrc }));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLyricsLoadingId((prev) => (prev === targetTrack.id ? null : prev));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack, hydratedLyrics, lyricsOpen]);
 
   // Sync audioEngine events into Zustand player store.
   useEffect(() => {
@@ -303,10 +489,33 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [setStatusMessage, statusMessage]);
 
-  // Keyboard Left/Right card browsing (ignored when focus is inside inputs).
+  // Keyboard Left/Right browsing & stacked Escape dismissal across overlays.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (lyricsOpen) {
+      if (e.key === 'Escape') {
+        if (pluginModalOpen) {
+          e.preventDefault();
+          setPluginModalOpen(false);
+          return;
+        }
+        if (searchOpen) {
+          e.preventDefault();
+          setSearchOpen(false);
+          return;
+        }
+        if (queueOpen) {
+          e.preventDefault();
+          setQueueOpen(false);
+          return;
+        }
+        if (lyricsOpen) {
+          e.preventDefault();
+          setLyricsOpen(false);
+          return;
+        }
+      }
+
+      if (lyricsOpen || pluginModalOpen || searchOpen || queueOpen) {
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -328,7 +537,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lyricsOpen, safeIndex, setActiveIndex]);
+  }, [
+    lyricsOpen,
+    pluginModalOpen,
+    queueOpen,
+    safeIndex,
+    searchOpen,
+    setActiveIndex,
+    setLyricsOpen,
+    setPluginModalOpen,
+    setQueueOpen,
+    setSearchOpen,
+  ]);
 
   return (
     <main
@@ -396,17 +616,80 @@ export default function App() {
         onScrubIndex={setActiveIndex}
       />
 
+      <FullScreenStage
+        open={lyricsOpen}
+        track={currentTrack}
+        dominantColor={stageDominantColor}
+        rawLrc={activeRawLrc}
+        lyricsLoading={Boolean(currentTrack && lyricsLoadingId === currentTrack.id)}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        playMode={playMode}
+        quality={quality}
+        vinylMode={vinylMode}
+        isBookmarked={Boolean(currentTrack && likedTrackIds.has(currentTrack.id))}
+        onClose={() => setLyricsOpen(false)}
+        onTogglePlay={handleDockTogglePlay}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onCyclePlayMode={cyclePlayMode}
+        onSeek={handleSeek}
+        onSetVinylMode={handleSetVinylMode}
+        onChangeQuality={handleChangeQuality}
+        onBookmarkTrack={handleBookmarkTrack}
+        onOpenQueue={() => setQueueOpen(true)}
+      />
+
+      <QueueDrawer
+        open={queueOpen}
+        card={currentCard}
+        queue={queue}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        onClose={() => setQueueOpen(false)}
+        onSelectTrack={handleSelectQueueTrack}
+        onResyncedPlaylist={handleResyncedPlaylist}
+        onStatusMessage={setStatusMessage}
+      />
+
+      <SearchOverlay
+        open={searchOpen}
+        albums={albums}
+        playlists={playlists}
+        exploreCards={exploreCards}
+        sourceScope={sourceScope}
+        likedTrackIds={likedTrackIds}
+        onClose={() => setSearchOpen(false)}
+        onPlayTrack={(track, list) => handleSelectQueueTrack(track, list, list.indexOf(track))}
+        onAddToQueue={handleAddToQueue}
+        onBookmarkTrack={handleBookmarkTrack}
+      />
+
+      <PluginSyncModal
+        open={pluginModalOpen}
+        playlists={playlists}
+        plugins={plugins}
+        sourceScope={sourceScope}
+        localTracks={localTracks}
+        orientationLocked={orientationLocked}
+        onClose={() => setPluginModalOpen(false)}
+        onSyncedPlaylist={handleSyncedPlaylist}
+        onSetSourceScope={setSourceScope}
+        onSetPlugins={setPlugins}
+        onSetLocalTracks={setLocalTracks}
+        onSetOrientationLocked={setOrientationLocked}
+        onStatusMessage={setStatusMessage}
+      />
+
       {statusMessage && (
         <div
           role="status"
-          className="apple-glass-pill pointer-events-none fixed left-1/2 bottom-20 z-50 -translate-x-1/2 rounded-full px-4 py-1.5 text-[12px] text-white/88"
+          className="apple-glass-pill pointer-events-none fixed left-1/2 bottom-20 z-[95] -translate-x-1/2 rounded-full px-4 py-1.5 text-[12px] text-white/88"
         >
           {statusMessage}
         </div>
       )}
-
-      {/* Task 6 mount slots: FullScreenStage, SearchDrawer, QueueDrawer, PluginModal */}
-      <div data-slot="task-6-overlays" className="contents" />
     </main>
   );
 }
