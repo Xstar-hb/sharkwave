@@ -199,7 +199,7 @@ describe('syncExternalPlaylist & resyncPlaylist', () => {
     );
 
     expect(mockFn).toHaveBeenCalledTimes(1);
-    expect(mockFn.mock.calls[0][0].url).toContain('music.163.com/api/v6/playlist/detail');
+    expect(mockFn.mock.calls[0][0].url).toContain('music.163.com/weapi/v6/playlist/detail');
     expect(card.title).toBe('深夜电台');
     expect(card.platform).toBe('netease');
     expect(card.kind).toBe('playlist');

@@ -26,6 +26,8 @@ interface HttpProxyPayload {
   method?: unknown;
   headers?: unknown;
   body?: unknown;
+  responseType?: unknown;
+  followRedirects?: unknown;
 }
 
 class PayloadTooLargeError extends Error {
@@ -103,29 +105,49 @@ async function handleHttpProxy(
   const body =
     canHaveBody && typeof payload.body === 'string' ? payload.body : undefined;
 
+  const wantBase64 = payload.responseType === 'base64';
+  const redirectMode: RequestRedirect =
+    payload.followRedirects === false ? 'manual' : 'follow';
+
   try {
     const upstream = await fetch(payload.url, {
       method,
       headers,
       body,
-      redirect: 'follow',
+      redirect: redirectMode,
       signal: AbortSignal.timeout(HTTP_PROXY_TIMEOUT_MS),
     });
 
-    const text = await upstream.text();
-    const contentType = upstream.headers.get('content-type') ?? '';
-    let data: unknown = text;
-    if (contentType.toLowerCase().includes('application/json') && text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = text;
+    const getSetCookie = (
+      upstream.headers as Headers & { getSetCookie?: () => string[] }
+    ).getSetCookie;
+    const setCookies =
+      typeof getSetCookie === 'function'
+        ? getSetCookie.call(upstream.headers)
+        : upstream.headers.get('set-cookie')
+          ? [upstream.headers.get('set-cookie') as string]
+          : [];
+
+    let data: unknown;
+    if (wantBase64) {
+      data = Buffer.from(await upstream.arrayBuffer()).toString('base64');
+    } else {
+      const text = await upstream.text();
+      const contentType = upstream.headers.get('content-type') ?? '';
+      data = text;
+      if (contentType.toLowerCase().includes('application/json') && text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
       }
     }
 
     sendJson(res, 200, {
       status: upstream.status,
       headers: headersToRecord(upstream.headers),
+      setCookies,
       data,
     });
   } catch (err) {

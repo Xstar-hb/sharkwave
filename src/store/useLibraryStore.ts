@@ -14,6 +14,7 @@ import type {
 
 const STORAGE_KEYS = {
   playlists: 'vinyl-stage:playlists',
+  syncedAlbums: 'sonra:synced-albums',
   plugins: 'vinyl-stage:plugins',
   orientationLocked: 'vinyl-stage:orientationLocked',
 } as const;
@@ -108,6 +109,8 @@ export interface LibraryState {
   setActiveIndex: (index: number) => void;
   pickRandomCard: () => number;
   addOrUpdatePlaylist: (card: AlbumCard) => void;
+  syncPlatformLibrary: (platform: string, playlists: AlbumCard[], albums: AlbumCard[]) => void;
+  removePlatformLibrary: (platform: string) => void;
   bookmarkTrack: (track: Track) => void;
   setLocalTracks: (tracks: Track[]) => void;
   setExploreCards: (cards: AlbumCard[]) => void;
@@ -119,8 +122,13 @@ export interface LibraryState {
   getVisibleCards: () => AlbumCard[];
 }
 
+function loadInitialAlbums(): AlbumCard[] {
+  const synced = loadJson<AlbumCard[]>(STORAGE_KEYS.syncedAlbums, []);
+  return synced.length > 0 ? synced : DEMO_ALBUMS;
+}
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
-  albums: DEMO_ALBUMS,
+  albums: loadInitialAlbums(),
   playlists: loadJson<AlbumCard[]>(STORAGE_KEYS.playlists, []),
   exploreCards: [],
   plugins: loadJson<PluginMeta[]>(STORAGE_KEYS.plugins, []),
@@ -196,6 +204,68 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         activeIndex: clampCardIndex(
           state.activeIndex,
           selectVisibleCards({ ...state, playlists }).length,
+        ),
+      };
+    }),
+
+  syncPlatformLibrary: (platform, newPlaylists, newAlbums) =>
+    set((state) => {
+      const retainedPlaylists = state.playlists.filter(
+        (item) => !(item.platform === platform && item.id.startsWith(`synced:${platform}:`)),
+      );
+      const playlists = [...newPlaylists, ...retainedPlaylists];
+      saveJson(STORAGE_KEYS.playlists, playlists);
+
+      const retainedSyncedAlbums = state.albums.filter(
+        (item) =>
+          item.platform !== 'demo' &&
+          item.id !== LOCAL_LIBRARY_ID &&
+          item.platform !== platform,
+      );
+      const localCard = state.albums.find((item) => item.id === LOCAL_LIBRARY_ID);
+      const mergedSynced = [...newAlbums, ...retainedSyncedAlbums];
+      saveJson(STORAGE_KEYS.syncedAlbums, mergedSynced);
+
+      const albums = [
+        ...(localCard ? [localCard] : []),
+        ...(mergedSynced.length > 0 ? mergedSynced : DEMO_ALBUMS),
+      ];
+
+      return {
+        playlists,
+        albums,
+        activeIndex: clampCardIndex(
+          0,
+          selectVisibleCards({ ...state, playlists, albums }).length,
+        ),
+      };
+    }),
+
+  removePlatformLibrary: (platform) =>
+    set((state) => {
+      const playlists = state.playlists.filter(
+        (item) => !(item.platform === platform && item.id.startsWith(`synced:${platform}:`)),
+      );
+      saveJson(STORAGE_KEYS.playlists, playlists);
+
+      const retainedSynced = state.albums.filter(
+        (item) =>
+          item.platform !== 'demo' &&
+          item.id !== LOCAL_LIBRARY_ID &&
+          item.platform !== platform,
+      );
+      const localCard = state.albums.find((item) => item.id === LOCAL_LIBRARY_ID);
+      saveJson(STORAGE_KEYS.syncedAlbums, retainedSynced);
+      const albums = [
+        ...(localCard ? [localCard] : []),
+        ...(retainedSynced.length > 0 ? retainedSynced : DEMO_ALBUMS),
+      ];
+      return {
+        playlists,
+        albums,
+        activeIndex: clampCardIndex(
+          state.activeIndex,
+          selectVisibleCards({ ...state, playlists, albums }).length,
         ),
       };
     }),

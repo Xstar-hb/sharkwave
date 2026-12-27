@@ -16,6 +16,7 @@ import type { AlbumCard, PlayMode, Track } from '../../types/music';
 interface BottomLiquidDockProps {
   sourceLabel: string;
   sourceSublabel: string;
+  sourceAvatarUrl?: string;
   activeCard: AlbumCard | null;
   currentTrack: Track | null;
   isPlaying: boolean;
@@ -44,6 +45,7 @@ function formatPaddedIndex(value: number): string {
 export function BottomLiquidDock({
   sourceLabel,
   sourceSublabel,
+  sourceAvatarUrl,
   activeCard,
   currentTrack,
   isPlaying,
@@ -97,8 +99,16 @@ export function BottomLiquidDock({
             onClick={onOpenSources}
             className="apple-glass-pill flex h-11 items-center gap-2.5 rounded-full px-3 pr-3.5 text-left"
           >
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white/82">
-              <Disc3 className="h-3.5 w-3.5" strokeWidth={1.7} />
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/10 text-white/82">
+              {sourceAvatarUrl ? (
+                <img
+                  src={sourceAvatarUrl}
+                  alt={sourceLabel}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <Disc3 className="h-3.5 w-3.5" strokeWidth={1.7} />
+              )}
             </span>
             <span className="hidden flex-col leading-tight sm:flex">
               <span className="max-w-[92px] truncate text-[11.5px] font-medium text-white/90">

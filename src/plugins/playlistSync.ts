@@ -1,4 +1,8 @@
 import { classifyColorBucket } from '../lib/colorPalette';
+import {
+  fetchNeteasePlaylistCard,
+  fetchQQPlaylistCard,
+} from '../services/platforms';
 import type { AlbumCard, Track } from '../types/music';
 import { httpRequest, type HttpRequester } from './httpBridge';
 import type { PluginManager } from './pluginManager';
@@ -205,6 +209,17 @@ async function fetchNetEaseFallback(
   sourceUrl: string,
   requester: HttpRequester,
 ): Promise<AlbumCard | null> {
+  if (/^\d+$/.test(ref.id)) {
+    try {
+      const weapiCard = await fetchNeteasePlaylistCard(ref.id, undefined, requester);
+      if (weapiCard.tracks.length > 0) {
+        return { ...weapiCard, sourceUrl };
+      }
+    } catch {
+      // Fall through to legacy GET endpoint (also used by mock tests)
+    }
+  }
+
   const res = await requester<{
     playlist?: {
       name?: string;
@@ -256,6 +271,17 @@ async function fetchQQFallback(
   sourceUrl: string,
   requester: HttpRequester,
 ): Promise<AlbumCard | null> {
+  if (/^\d+$/.test(ref.id)) {
+    try {
+      const musicuCard = await fetchQQPlaylistCard(ref.id, undefined, requester);
+      if (musicuCard.tracks.length > 0) {
+        return { ...musicuCard, sourceUrl };
+      }
+    } catch {
+      // Fall through to legacy endpoint
+    }
+  }
+
   const res = await requester<{
     cdlist?: Array<{
       dissname?: string;

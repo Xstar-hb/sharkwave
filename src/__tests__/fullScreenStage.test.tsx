@@ -169,6 +169,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     render(<App />);
 
     expect(screen.getByRole('dialog', { name: '音源与歌单同步' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '歌单同步' }));
 
     const input = screen.getByPlaceholderText(/网易云/);
     fireEvent.change(input, {
@@ -492,6 +493,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     });
 
     render(<App />);
+    fireEvent.click(screen.getByRole('tab', { name: '歌单同步' }));
 
     // Resync the second playlist -> refreshes active queue without jumping activeIndex to 0
     const resyncButtons = screen.getAllByRole('button', { name: '重新同步' });

@@ -9,12 +9,14 @@ export interface HttpRequestConfig {
   params?: Record<string, unknown>;
   data?: unknown;
   timeout?: number;
-  responseType?: 'json' | 'text' | 'arraybuffer';
+  responseType?: 'json' | 'text' | 'arraybuffer' | 'base64';
+  followRedirects?: boolean;
 }
 
 export interface HttpResponse<T = unknown> {
   status: number;
   headers: Record<string, string>;
+  setCookies?: string[];
   data: T;
 }
 
@@ -183,6 +185,76 @@ function resolveWithBaseUrl(url: string, baseURL?: string): string {
   return `${trimmedBase}${trimmedPath}`;
 }
 
+const COOKIE_ATTR_NAMES = new Set([
+  'path',
+  'domain',
+  'expires',
+  'max-age',
+  'samesite',
+  'secure',
+  'httponly',
+  'priority',
+]);
+
+export function parseCookiePairs(raw: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!raw) return result;
+  for (const segment of raw.split(';')) {
+    const trimmed = segment.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim();
+    if (!key || COOKIE_ATTR_NAMES.has(key.toLowerCase())) continue;
+    result[key] = val;
+  }
+  return result;
+}
+
+export function extractCookiesFromResponse(
+  res: Pick<HttpResponse, 'headers' | 'setCookies'>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const sources: string[] = [];
+  if (Array.isArray(res.setCookies) && res.setCookies.length > 0) {
+    sources.push(...res.setCookies);
+  } else if (res.headers?.['set-cookie']) {
+    // Split combined Set-Cookie headers while preserving Expires=Wed, 01 Jan ... commas
+    const combined = res.headers['set-cookie'];
+    sources.push(...combined.split(/,(?=\s*[^;=,\s]+=)/));
+  }
+  for (const entry of sources) {
+    const firstPart = entry.split(';')[0]?.trim();
+    if (!firstPart) continue;
+    const eq = firstPart.indexOf('=');
+    if (eq <= 0) continue;
+    const name = firstPart.slice(0, eq).trim();
+    const value = firstPart.slice(eq + 1).trim();
+    if (name && !COOKIE_ATTR_NAMES.has(name.toLowerCase())) {
+      out[name] = value;
+    }
+  }
+  return out;
+}
+
+export function mergeCookieHeader(
+  existing: string,
+  updates: Record<string, string>,
+): string {
+  const merged: Record<string, string> = {
+    ...parseCookiePairs(existing),
+  };
+  for (const [key, value] of Object.entries(updates)) {
+    if (key && value !== undefined && value !== '') {
+      merged[key] = value;
+    }
+  }
+  return Object.entries(merged)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
 export async function httpRequest<T = unknown>(
   config: HttpRequestConfig,
   fetchImpl?: typeof fetch,
@@ -193,6 +265,8 @@ export async function httpRequest<T = unknown>(
   const { body, headers } = serializeRequestBody(config.data, sanitized, method);
 
   if (!fetchImpl && Capacitor.isNativePlatform()) {
+    const nativeResponseType =
+      config.responseType === 'base64' ? 'blob' : config.responseType;
     const nativeOptions: Parameters<typeof CapacitorHttp.request>[0] = {
       url: targetUrl,
       method,
@@ -200,12 +274,18 @@ export async function httpRequest<T = unknown>(
       data: body,
       connectTimeout: config.timeout,
       readTimeout: config.timeout,
-      ...(config.responseType ? { responseType: config.responseType } : {}),
+      ...(nativeResponseType ? { responseType: nativeResponseType } : {}),
+      ...(config.followRedirects === false ? { disableRedirects: true } : {}),
     };
     const nativeRes = await CapacitorHttp.request(nativeOptions);
+    const normHeaders = lowerCaseHeaderKeys(nativeRes.headers);
+    const rawSetCookie = normHeaders['set-cookie'];
     return {
       status: nativeRes.status,
-      headers: lowerCaseHeaderKeys(nativeRes.headers),
+      headers: normHeaders,
+      setCookies: rawSetCookie
+        ? rawSetCookie.split(/,(?=\s*[^;=,\s]+=)/)
+        : [],
       data: normalizeResponseData<T>(nativeRes.data, config.responseType),
     };
   }
@@ -215,15 +295,23 @@ export async function httpRequest<T = unknown>(
     throw new Error('HTTP proxy fetch implementation is unavailable');
   }
 
+  const proxyBody: Record<string, unknown> = {
+    url: targetUrl,
+    method,
+    headers,
+    body,
+  };
+  if (config.responseType === 'base64') {
+    proxyBody.responseType = 'base64';
+  }
+  if (config.followRedirects === false) {
+    proxyBody.followRedirects = false;
+  }
+
   const init: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      url: targetUrl,
-      method,
-      headers,
-      body,
-    }),
+    body: JSON.stringify(proxyBody),
   };
 
   if (typeof config.timeout === 'number' && config.timeout > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
@@ -234,6 +322,7 @@ export async function httpRequest<T = unknown>(
   const rawPayload = (await response.json().catch(() => null)) as {
     status?: number;
     headers?: Record<string, string>;
+    setCookies?: string[];
     data?: unknown;
     error?: string;
   } | null;
@@ -247,6 +336,7 @@ export async function httpRequest<T = unknown>(
   return {
     status: rawPayload.status ?? response.status,
     headers: lowerCaseHeaderKeys(rawPayload.headers),
+    setCookies: Array.isArray(rawPayload.setCookies) ? rawPayload.setCookies : undefined,
     data: normalizeResponseData<T>(rawPayload.data, config.responseType),
   };
 }

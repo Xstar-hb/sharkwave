@@ -1,0 +1,471 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  KeyRound,
+  LogOut,
+  QrCode,
+  RefreshCw,
+  UserRound,
+} from 'lucide-react';
+import {
+  createPlatformQr,
+  loginPlatformWithCookie,
+  lookupPlatformByUid,
+  pollPlatformQr,
+  syncPlatformAccount,
+  type CloudPlatformId,
+  type PlatformAccount,
+  type PlatformSyncResult,
+  type QrSession,
+} from '../../services/platforms';
+
+type ConnectMode = 'qr' | 'cookie' | 'uid';
+
+export interface PlatformVisualMeta {
+  id: CloudPlatformId;
+  name: string;
+  enSubtitle: string;
+  emblem: string;
+  badgeBg: string;
+  glowRgba: string;
+  supportsUid: boolean;
+  uidPlaceholder: string;
+  cookiePlaceholder: string;
+}
+
+export const CLOUD_PLATFORMS: Record<CloudPlatformId, PlatformVisualMeta> = {
+  qq: {
+    id: 'qq',
+    name: 'QQ音乐',
+    enSubtitle: 'QQ MUSIC',
+    emblem: 'Q',
+    badgeBg: 'bg-emerald-500 text-white',
+    glowRgba: 'rgba(16, 185, 129, 0.24)',
+    supportsUid: true,
+    uidPlaceholder: '输入 QQ 号码（同步公开歌单）',
+    cookiePlaceholder: '粘贴 QQ 音乐 Cookie（含 uin= 与 qqmusic_key= 或 qm_keyst=）',
+  },
+  netease: {
+    id: 'netease',
+    name: '网易云',
+    enSubtitle: 'CLOUD MUSIC',
+    emblem: '云',
+    badgeBg: 'bg-rose-600 text-white',
+    glowRgba: 'rgba(225, 29, 72, 0.28)',
+    supportsUid: true,
+    uidPlaceholder: '输入网易云数字 UID（如 645769173）',
+    cookiePlaceholder: '粘贴网易云 Cookie（含 MUSIC_U=...）或直接粘贴 MUSIC_U 值',
+  },
+  kugou: {
+    id: 'kugou',
+    name: '酷狗',
+    enSubtitle: 'KUGOU MUSIC',
+    emblem: 'K',
+    badgeBg: 'bg-blue-600 text-white',
+    glowRgba: 'rgba(37, 99, 235, 0.26)',
+    supportsUid: false,
+    uidPlaceholder: '',
+    cookiePlaceholder: '粘贴酷狗凭据（含 token=...; userid=...）',
+  },
+};
+
+interface PlatformConnectPaneProps {
+  platform: CloudPlatformId;
+  account: PlatformAccount | undefined;
+  isActiveScope: boolean;
+  onAccountConnected: (account: PlatformAccount, syncResult?: PlatformSyncResult) => void;
+  onAccountSynced: (result: PlatformSyncResult) => void;
+  onAccountLogout: (platform: CloudPlatformId) => void;
+  onSelectScope: (scope: string) => void;
+  onStatusMessage: (msg: string) => void;
+}
+
+export function PlatformConnectPane({
+  platform,
+  account,
+  isActiveScope,
+  onAccountConnected,
+  onAccountSynced,
+  onAccountLogout,
+  onSelectScope,
+  onStatusMessage,
+}: PlatformConnectPaneProps) {
+  const meta = CLOUD_PLATFORMS[platform];
+  const [mode, setMode] = useState<ConnectMode>('qr');
+  const [qrSession, setQrSession] = useState<QrSession | null>(null);
+  const [qrStatus, setQrStatus] = useState('正在生成官方登录二维码...');
+  const [qrLoading, setQrLoading] = useState(false);
+  const [cookieInput, setCookieInput] = useState('');
+  const [uidInput, setUidInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const loadQr = useCallback(async () => {
+    stopPolling();
+    setQrLoading(true);
+    setErrorMsg(null);
+    setQrStatus('正在获取二维码...');
+    try {
+      const session = await createPlatformQr(platform);
+      setQrSession(session);
+      setQrStatus(`请使用 ${meta.name} App 扫码登录`);
+    } catch (err) {
+      setQrSession(null);
+      setErrorMsg(err instanceof Error ? err.message : '二维码获取失败，可切换 Cookie 或 UID 同步');
+    } finally {
+      setQrLoading(false);
+    }
+  }, [meta.name, platform, stopPolling]);
+
+  useEffect(() => {
+    setErrorMsg(null);
+    setQrSession(null);
+    if (!meta.supportsUid && mode === 'uid') {
+      setMode('qr');
+    }
+  }, [meta.supportsUid, mode, platform]);
+
+  useEffect(() => {
+    if (account || mode !== 'qr') {
+      stopPolling();
+      return;
+    }
+    void loadQr();
+    return () => stopPolling();
+  }, [account, loadQr, mode, stopPolling]);
+
+  useEffect(() => {
+    if (account || mode !== 'qr' || !qrSession) {
+      stopPolling();
+      return;
+    }
+    let cancelled = false;
+    pollTimerRef.current = window.setInterval(() => {
+      void pollPlatformQr(platform, qrSession.token)
+        .then(async (res) => {
+          if (cancelled) return;
+          setQrStatus(res.message);
+          if (res.status === 'expired') {
+            stopPolling();
+          } else if (res.status === 'confirmed' && res.account) {
+            stopPolling();
+            onAccountConnected(res.account);
+            onStatusMessage(`已连接 ${meta.name} · ${res.account.nickname}，正在同步歌单...`);
+            try {
+              const synced = await syncPlatformAccount(res.account);
+              onAccountSynced(synced);
+            } catch (syncErr) {
+              onStatusMessage(
+                syncErr instanceof Error ? syncErr.message : '账号已连接，请点击「同步数据」重试',
+              );
+            }
+          }
+        })
+        .catch(() => {
+          /* ignore transient poll error */
+        });
+    }, 2600);
+    return () => {
+      cancelled = true;
+      stopPolling();
+    };
+  }, [account, meta.name, mode, onAccountConnected, onAccountSynced, onStatusMessage, platform, qrSession, stopPolling]);
+
+  const handleSaveQr = () => {
+    if (!qrSession?.qrImageDataUrl) return;
+    const link = document.createElement('a');
+    link.href = qrSession.qrImageDataUrl;
+    link.download = `sonra-${platform}-qr.png`;
+    link.click();
+    onStatusMessage(`已保存 ${meta.name} 登录二维码，可在对应 App 扫一扫选择相册图片`);
+  };
+
+  const handleSyncNow = async () => {
+    if (!account || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const result = await syncPlatformAccount(account);
+      onAccountSynced(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '同步失败，请稍后重试';
+      setErrorMsg(message);
+      onStatusMessage(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCookieConnect = async () => {
+    if (!cookieInput.trim() || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const acc = await loginPlatformWithCookie(platform, cookieInput);
+      const synced = await syncPlatformAccount(acc).catch(() => undefined);
+      onAccountConnected(synced?.account ?? acc, synced);
+      setCookieInput('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Cookie 登录失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUidConnect = async () => {
+    if (!uidInput.trim() || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const acc = await lookupPlatformByUid(platform, uidInput);
+      const synced = await syncPlatformAccount(acc);
+      onAccountConnected(synced.account, synced);
+      setUidInput('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'UID 同步失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (account) {
+    return (
+      <div className="flex h-full flex-col justify-between gap-4">
+        <div className="flex flex-col items-center gap-5 py-2 sm:flex-row sm:items-center sm:gap-6">
+          {/* VinylAUDIO-inspired mini vinyl disc framing user avatar */}
+          <div className="relative flex h-28 w-28 shrink-0 items-center justify-center rounded-[22px] border border-white/10 bg-black/35 shadow-xl sm:h-32 sm:w-32">
+            <div className="relative flex h-22 w-22 items-center justify-center rounded-full border border-white/10 bg-[radial-gradient(circle,#1e1f26_0%,#0c0d11_64%,#191a20_100%)] shadow-inner sm:h-24 sm:w-24">
+              {account.avatarUrl ? (
+                <img
+                  src={account.avatarUrl}
+                  alt={account.nickname}
+                  className="h-12 w-12 rounded-full border border-white/20 object-cover sm:h-14 sm:w-14"
+                />
+              ) : (
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/12 text-[15px] font-semibold text-white">
+                  {account.nickname.slice(0, 1)}
+                </span>
+              )}
+              <span
+                className={`absolute right-0.5 bottom-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#121318] text-[10px] font-bold ${meta.badgeBg}`}
+              >
+                {meta.emblem}
+              </span>
+            </div>
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-2.5 text-center sm:text-left">
+            <div className="flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/28 bg-emerald-500/14 px-2.5 py-0.5 text-[10.5px] font-medium text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                已连接 · 个人云端曲库
+              </span>
+              {account.vip && (
+                <span className="rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                  VIP
+                </span>
+              )}
+            </div>
+
+            <div>
+              <h3 className="truncate text-[18px] font-semibold tracking-tight text-white">
+                {account.nickname}
+              </h3>
+              <p className="mt-0.5 text-[11.5px] text-white/55">
+                {meta.name} · UID {account.uid}
+                {account.syncedPlaylistCount
+                  ? ` · ${account.syncedPlaylistCount} 歌单 / ${account.syncedTrackCount ?? 0} 首`
+                  : ''}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 sm:justify-start">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleSyncNow()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+                {busy ? '同步中...' : '同步数据'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectScope(isActiveScope ? 'all' : platform)}
+                className={`apple-glass-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium ${
+                  isActiveScope ? 'text-white' : 'text-white/75 hover:text-white'
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {isActiveScope ? '已设为当前源' : '只看该平台'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onAccountLogout(platform)}
+                className="apple-glass-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium text-white/70 hover:text-rose-200"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                退出登录
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {errorMsg && (
+          <p role="alert" className="rounded-xl border border-rose-400/28 bg-rose-500/12 px-3 py-2 text-[11.5px] text-rose-200">
+            {errorMsg}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* Mineradio-inspired QR / Cookie / UID selector */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setMode('qr')}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+            mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+          }`}
+        >
+          <QrCode className="h-3.5 w-3.5" />
+          扫码登录
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('cookie')}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+            mode === 'cookie' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+          }`}
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          Cookie
+        </button>
+        {meta.supportsUid && (
+          <button
+            type="button"
+            onClick={() => setMode('uid')}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+              mode === 'uid' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+            }`}
+          >
+            <UserRound className="h-3.5 w-3.5" />
+            UID 免登同步
+          </button>
+        )}
+      </div>
+
+      {mode === 'qr' && (
+        <div className="flex flex-col items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 sm:flex-row">
+          <div className="flex h-32 w-32 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white p-2 shadow-lg">
+            {qrSession?.qrImageDataUrl ? (
+              <img
+                src={qrSession.qrImageDataUrl}
+                alt={`${meta.name} 登录二维码`}
+                className="h-full w-full object-contain"
+              />
+            ) : (
+              <span className="text-center text-[11px] text-neutral-500">
+                {qrLoading ? '加载中...' : '未生成'}
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
+            <p className="text-[12.5px] font-medium text-white/90">{qrStatus}</p>
+            <p className="text-[11px] leading-relaxed text-white/50">
+              同一台手机可先点「保存二维码」，再打开 {meta.name} App 扫一扫选择相册图片即可授权。
+            </p>
+            <div className="flex flex-wrap justify-center gap-2 pt-0.5 sm:justify-start">
+              <button
+                type="button"
+                disabled={!qrSession}
+                onClick={handleSaveQr}
+                className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11.5px] text-white/90 disabled:opacity-45"
+              >
+                <Download className="h-3.5 w-3.5" />
+                保存二维码
+              </button>
+              <button
+                type="button"
+                disabled={qrLoading}
+                onClick={() => void loadQr()}
+                className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11.5px] text-white/75 hover:text-white"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${qrLoading ? 'animate-spin' : ''}`} />
+                刷新二维码
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === 'cookie' && (
+        <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+          <textarea
+            rows={2}
+            value={cookieInput}
+            onChange={(e) => setCookieInput(e.target.value)}
+            placeholder={meta.cookiePlaceholder}
+            className="w-full resize-none rounded-xl border border-white/12 bg-black/30 px-3 py-2 font-mono text-[11.5px] text-white/90 placeholder:text-white/35 focus:border-white/30 focus:outline-none"
+          />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={busy || !cookieInput.trim()}
+              onClick={() => void handleCookieConnect()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111115] disabled:opacity-45"
+            >
+              {busy ? '验证并同步中...' : `连接并同步 ${meta.name}`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mode === 'uid' && meta.supportsUid && (
+        <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
+          <p className="text-[11.5px] text-white/60">
+            无需扫码与 Cookie，输入你的公开数字 UID 即可一键同步歌单与专辑到 3D 唱片架。
+          </p>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={uidInput}
+              onChange={(e) => setUidInput(e.target.value)}
+              placeholder={meta.uidPlaceholder}
+              className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-1.5 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={busy || !uidInput.trim()}
+              onClick={() => void handleUidConnect()}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111115] disabled:opacity-45"
+            >
+              {busy ? '同步中...' : '一键同步'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {errorMsg && (
+        <p role="alert" className="rounded-xl border border-rose-400/28 bg-rose-500/12 px-3 py-2 text-[11.5px] text-rose-200">
+          {errorMsg}
+        </p>
+      )}
+    </div>
+  );
+}

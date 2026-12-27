@@ -11,6 +11,14 @@ import { AmbientBackdrop } from './components/stage/AmbientBackdrop';
 import { CoverFlowStage } from './components/stage/CoverFlowStage';
 import { getQualityLabel } from './lib/platformMeta';
 import { sharedPluginManager } from './plugins/runtime';
+import {
+  fetchDirectPlatformLyric,
+  resolveDirectPlatformTrack,
+  type CloudPlatformId,
+  type PlatformAccount,
+  type PlatformSyncResult,
+} from './services/platforms';
+import { useAccountStore } from './store/useAccountStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
 import type { AlbumCard, AudioQuality, Track } from './types/music';
@@ -36,7 +44,13 @@ export default function App() {
   const setColorFilter = useLibraryStore((s) => s.setColorFilter);
   const setActiveIndex = useLibraryStore((s) => s.setActiveIndex);
   const addOrUpdatePlaylist = useLibraryStore((s) => s.addOrUpdatePlaylist);
+  const syncPlatformLibrary = useLibraryStore((s) => s.syncPlatformLibrary);
+  const removePlatformLibrary = useLibraryStore((s) => s.removePlatformLibrary);
   const bookmarkTrack = useLibraryStore((s) => s.bookmarkTrack);
+
+  const accounts = useAccountStore((s) => s.accounts);
+  const setAccount = useAccountStore((s) => s.setAccount);
+  const removeAccount = useAccountStore((s) => s.removeAccount);
   const setLocalTracks = useLibraryStore((s) => s.setLocalTracks);
   const setExploreCards = useLibraryStore((s) => s.setExploreCards);
   const setPlugins = useLibraryStore((s) => s.setPlugins);
@@ -127,8 +141,21 @@ export default function App() {
     currentTrack?.dominantColor ?? currentCard?.dominantColor ?? dominantColor;
 
   const sourceInfo = useMemo(() => {
+    const platformLabelMap: Record<CloudPlatformId, string> = {
+      netease: '网易云',
+      qq: 'QQ音乐',
+      kugou: '酷狗',
+    };
     if (sourceScope === 'local') {
-      return { label: '本地曲库', sublabel: '离线音频' };
+      return { label: '本地曲库', sublabel: '离线音频', avatarUrl: undefined as string | undefined };
+    }
+    if (sourceScope === 'netease' || sourceScope === 'qq' || sourceScope === 'kugou') {
+      const acc = accounts[sourceScope];
+      return {
+        label: platformLabelMap[sourceScope],
+        sublabel: acc?.nickname || '未连接账号',
+        avatarUrl: acc?.avatarUrl,
+      };
     }
     if (sourceScope !== 'all') {
       const matched = plugins.find(
@@ -137,14 +164,24 @@ export default function App() {
       return {
         label: matched?.name || sourceScope,
         sublabel: matched?.platform || '自定义音源',
+        avatarUrl: undefined as string | undefined,
+      };
+    }
+    const primaryAcc = accounts.netease ?? accounts.qq ?? accounts.kugou;
+    if (primaryAcc) {
+      return {
+        label: platformLabelMap[primaryAcc.platform],
+        sublabel: primaryAcc.nickname,
+        avatarUrl: primaryAcc.avatarUrl,
       };
     }
     const enabledCount = plugins.filter((p) => p.enabled).length;
     return {
       label: '聚合音源',
-      sublabel: enabledCount > 0 ? `已启用 ${enabledCount} 源` : '演示与本地',
+      sublabel: enabledCount > 0 ? `已启用 ${enabledCount} 源` : '点击登录平台',
+      avatarUrl: undefined as string | undefined,
     };
-  }, [plugins, sourceScope]);
+  }, [accounts, plugins, sourceScope]);
 
   const enabledPluginKey = useMemo(
     () => plugins.filter((p) => p.enabled).map((p) => p.id).sort().join(','),
@@ -183,6 +220,28 @@ export default function App() {
     }
 
     const quality = usePlayerStore.getState().quality;
+    const isDirectNeteaseTrack =
+      track.platform === 'netease' && /^\d+$/.test(track.id.replace(/^netease:/, ''));
+    if (isDirectNeteaseTrack) {
+      const direct = await resolveDirectPlatformTrack(
+        track,
+        useAccountStore.getState().accounts,
+        quality,
+      ).catch(() => null);
+      if (playRequestIdRef.current !== requestId) {
+        return;
+      }
+      if (direct?.url) {
+        loadedTrackIdRef.current = track.id;
+        await audioEngine.loadAndPlay(track, {
+          url: direct.url,
+          headers: direct.headers,
+          quality,
+        });
+        return;
+      }
+    }
+
     const resolved = await sharedPluginManager.resolveMediaSourceWithFallback(
       track,
       quality,
@@ -193,7 +252,7 @@ export default function App() {
 
     if (!resolved) {
       usePlayerStore.getState().setIsPlaying(false);
-      usePlayerStore.getState().setStatusMessage('当前曲目暂无可用音源，请检查插件配置');
+      usePlayerStore.getState().setStatusMessage('当前曲目需要登录账号或启用对应音源插件播放');
       return;
     }
 
@@ -484,8 +543,16 @@ export default function App() {
     const targetTrack = currentTrack;
     let cancelled = false;
     setLyricsLoadingId(targetTrack.id);
-    void sharedPluginManager
-      .getLyric(targetTrack)
+    void (async () => {
+      const directLrc = await fetchDirectPlatformLyric(
+        targetTrack,
+        useAccountStore.getState().accounts,
+      ).catch(() => null);
+      if (directLrc && directLrc.trim()) {
+        return directLrc;
+      }
+      return sharedPluginManager.getLyric(targetTrack).catch(() => null);
+    })()
       .then((lrc) => {
         if (!cancelled && lrc && lrc.trim()) {
           setHydratedLyrics((prev) => ({ ...prev, [targetTrack.id]: lrc }));
@@ -657,6 +724,7 @@ export default function App() {
       <BottomLiquidDock
         sourceLabel={sourceInfo.label}
         sourceSublabel={sourceInfo.sublabel}
+        sourceAvatarUrl={sourceInfo.avatarUrl}
         activeCard={activeCard}
         currentTrack={currentTrack}
         isPlaying={isPlaying}
@@ -729,12 +797,42 @@ export default function App() {
 
       <PluginSyncModal
         open={pluginModalOpen}
+        accounts={accounts}
         playlists={playlists}
         plugins={plugins}
         sourceScope={sourceScope}
         localTracks={localTracks}
         orientationLocked={orientationLocked}
         onClose={() => setPluginModalOpen(false)}
+        onAccountConnected={(account: PlatformAccount, syncResult?: PlatformSyncResult) => {
+          setAccount(syncResult?.account ?? account);
+          if (syncResult) {
+            syncPlatformLibrary(account.platform, syncResult.playlists, syncResult.albums);
+            setActiveTab('albums');
+            setStatusMessage(
+              `已同步 ${account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+            );
+          } else {
+            setStatusMessage(`已连接 ${account.nickname}`);
+          }
+        }}
+        onAccountSynced={(syncResult: PlatformSyncResult) => {
+          setAccount(syncResult.account);
+          syncPlatformLibrary(
+            syncResult.account.platform,
+            syncResult.playlists,
+            syncResult.albums,
+          );
+          setStatusMessage(
+            `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+          );
+        }}
+        onAccountLogout={(platform: CloudPlatformId) => {
+          removeAccount(platform);
+          removePlatformLibrary(platform);
+          if (sourceScope === platform) setSourceScope('all');
+          setStatusMessage('已退出该平台账号并清理同步数据');
+        }}
         onSyncedPlaylist={handleSyncedPlaylist}
         onResyncedPlaylist={handleResyncedPlaylist}
         onSetSourceScope={setSourceScope}
