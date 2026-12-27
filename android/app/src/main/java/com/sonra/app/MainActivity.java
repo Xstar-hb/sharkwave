@@ -3,6 +3,7 @@ package com.sonra.app;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.Window;
 import android.view.WindowManager;
 
@@ -19,6 +20,13 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalAudioPlugin.class);
         super.onCreate(savedInstanceState);
         applyImmersiveFullscreen();
+        applyHighRefreshRate();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        applyHighRefreshRate();
     }
 
     @Override
@@ -26,6 +34,54 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             applyImmersiveFullscreen();
+            applyHighRefreshRate();
+        }
+    }
+
+    private void applyHighRefreshRate() {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        try {
+            Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? getDisplay()
+                : getWindowManager().getDefaultDisplay();
+            if (display == null) {
+                return;
+            }
+            Display.Mode currentMode = display.getMode();
+            Display.Mode[] modes = display.getSupportedModes();
+            Display.Mode bestMode = currentMode;
+
+            for (Display.Mode mode : modes) {
+                boolean sameResolution =
+                    mode.getPhysicalWidth() == currentMode.getPhysicalWidth() &&
+                    mode.getPhysicalHeight() == currentMode.getPhysicalHeight();
+                if (sameResolution && mode.getRefreshRate() > bestMode.getRefreshRate()) {
+                    bestMode = mode;
+                }
+            }
+
+            WindowManager.LayoutParams lp = window.getAttributes();
+            boolean changed = false;
+            if (lp.preferredDisplayModeId != bestMode.getModeId()) {
+                lp.preferredDisplayModeId = bestMode.getModeId();
+                changed = true;
+            }
+            if (Math.abs(lp.preferredRefreshRate - bestMode.getRefreshRate()) > 0.5f) {
+                lp.preferredRefreshRate = bestMode.getRefreshRate();
+                changed = true;
+            }
+            if (changed) {
+                window.setAttributes(lp);
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                window.setFrameRateBoostOnTouchEnabled(true);
+            }
+        } catch (Throwable ignored) {
+            // Gracefully fall back if a device ROM restricts display mode switching
         }
     }
 

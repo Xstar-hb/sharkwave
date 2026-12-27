@@ -104,9 +104,17 @@ function getCardGeometry(effectiveOffset: number, cardCount = 20): CardGeometry 
   return { tx, rotateY, scale, opacity, dim, zIndex, visible: opacity > 0.01 };
 }
 
-function buildCardTransform(geometry: { tx: number; rotateY: number; scale: number }): string {
-  // Align every flanking sleeve bottom flush with the obsidian reflection plane.
-  return `perspective(1280px) translate3d(calc(-50% + ${geometry.tx.toFixed(4)} * var(--card-size)), calc((1 - ${geometry.scale.toFixed(4)}) * 0.5 * var(--card-size)), 0px) rotateY(${geometry.rotateY.toFixed(2)}deg) scale(${geometry.scale.toFixed(4)})`;
+function buildCardTransform(
+  geometry: { tx: number; rotateY: number; scale: number },
+  cardSizePx = 0,
+): string {
+  // Prefer pure numeric pixel transforms (zero CSS calc()/var() parsing per frame at 120Hz/144Hz).
+  if (cardSizePx > 0) {
+    const txPx = geometry.tx * cardSizePx;
+    const tyPx = (1 - geometry.scale) * 0.5 * cardSizePx;
+    return `perspective(1280px) translate3d(${txPx.toFixed(2)}px, ${tyPx.toFixed(2)}px, 0px) rotateY(${geometry.rotateY.toFixed(2)}deg) scale(${geometry.scale.toFixed(4)})`;
+  }
+  return `perspective(1280px) translate3d(calc(${geometry.tx.toFixed(4)} * var(--card-size)), calc((1 - ${geometry.scale.toFixed(4)}) * 0.5 * var(--card-size)), 0px) rotateY(${geometry.rotateY.toFixed(2)}deg) scale(${geometry.scale.toFixed(4)})`;
 }
 
 function CardSurface({ card, isHero }: { card: AlbumCard; isHero: boolean }) {
@@ -153,6 +161,8 @@ export function CoverFlowStage({
   const activeCard = cards[safeIndex] ?? null;
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const cardSizePxRef = useRef(0);
+  const dragRafRef = useRef<number | null>(null);
   const cardNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const dimNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const reflectNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -215,15 +225,18 @@ export function CoverFlowStage({
       const minBound = count >= 9 ? -MOUNT_BUFFER_OFFSET : Math.max(0, centerSlot - MOUNT_BUFFER_OFFSET);
       const maxBound = count >= 9 ? MOUNT_BUFFER_OFFSET : Math.min(count - 1, centerSlot + MOUNT_BUFFER_OFFSET);
 
+      const cardSizePx = cardSizePxRef.current;
+
       const updateSlot = (idx: number) => {
         const card = list[idx];
         if (!card) return;
         const offset = wrapCardOffset(idx - pos, count);
         const geo = getCardGeometry(offset, count);
+        const transformStr = buildCardTransform(geo, cardSizePx);
 
         const el = cardNodeMapRef.current.get(card.id);
         if (el) {
-          el.style.transform = buildCardTransform(geo);
+          el.style.transform = transformStr;
           el.style.opacity = geo.visible ? geo.opacity.toFixed(3) : '0';
           el.style.zIndex = String(geo.zIndex);
           el.style.pointerEvents = geo.visible ? 'auto' : 'none';
@@ -236,7 +249,7 @@ export function CoverFlowStage({
         const relEl = reflectNodeMapRef.current.get(card.id);
         if (relEl) {
           const reflectVisible = geo.visible && Math.abs(offset) <= MAX_REFLECT_OFFSET + 0.45;
-          relEl.style.transform = buildCardTransform(geo);
+          relEl.style.transform = transformStr;
           relEl.style.opacity = reflectVisible ? geo.opacity.toFixed(3) : '0';
           relEl.style.zIndex = String(geo.zIndex);
         }
@@ -269,6 +282,10 @@ export function CoverFlowStage({
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
   }, []);
 
   const startPhysics = useCallback(
@@ -285,7 +302,8 @@ export function CoverFlowStage({
       pendingAutoPlayIdxRef.current = triggerAutoPlay ? finalWrapped : null;
 
       const step = (now: number) => {
-        const dt = Math.min(0.032, Math.max(0.006, (now - lastFrameAtRef.current) / 1000));
+        // Support exact frame deltas up to 240Hz (120Hz = 8.33ms, 144Hz = 6.94ms)
+        const dt = Math.min(0.032, Math.max(0.002, (now - lastFrameAtRef.current) / 1000));
         lastFrameAtRef.current = now;
 
         if (phase === 'coast') {
@@ -436,9 +454,23 @@ export function CoverFlowStage({
     }
   }, [cards.length, isDragging, onHapticTick, safeIndex, startPhysics, wrapIndex]);
 
-  // Ensure freshly mounted cards in the buffer window receive exact inline geometry before paint
+  // Cache measured card pixel size via ResizeObserver so 120Hz/144Hz RAF frames write pure numeric px transforms
   useLayoutEffect(() => {
-    applyVisualPositionToDom(visualPosRef.current);
+    const stageEl = stageRef.current;
+    const syncSize = () => {
+      const h = stageRef.current?.clientHeight ?? 0;
+      if (h > 40) {
+        cardSizePxRef.current = h;
+      }
+      applyVisualPositionToDom(visualPosRef.current);
+    };
+    syncSize();
+    if (!stageEl || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(stageEl);
+    return () => ro.disconnect();
   }, [applyVisualPositionToDom, renderCenter, cards]);
 
   useEffect(() => {
@@ -470,7 +502,8 @@ export function CoverFlowStage({
     gravityLastFrameRef.current = performance.now();
 
     const tickGravity = (now: number) => {
-      const dt = Math.min(0.032, Math.max(0.008, (now - gravityLastFrameRef.current) / 1000));
+      // Exact delta floor down to 2ms so 120Hz/144Hz/240Hz displays pace without micro-stutter
+      const dt = Math.min(0.032, Math.max(0.002, (now - gravityLastFrameRef.current) / 1000));
       gravityLastFrameRef.current = now;
 
       const targetVel = gravityVelocityRef.current;
@@ -668,7 +701,13 @@ export function CoverFlowStage({
       }
 
       visualPosRef.current = nextPos;
-      applyVisualPositionToDom(nextPos);
+      // Coalesce high-rate touch digitizer events (240-360Hz) cleanly onto the display's 120Hz/144Hz VSync
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          applyVisualPositionToDom(visualPosRef.current);
+        });
+      }
 
       if (cards.length > 1) {
         const crossedSlot = wrapIndex(Math.round(nextPos));
@@ -946,9 +985,10 @@ export function CoverFlowStage({
                 style={{
                   width: 'var(--card-size)',
                   height: 'var(--card-size)',
+                  marginLeft: 'calc(var(--card-size) * -0.5)',
                   opacity: initialGeo.visible ? initialGeo.opacity : 0,
                   zIndex: initialGeo.zIndex,
-                  transform: buildCardTransform(initialGeo),
+                  transform: buildCardTransform(initialGeo, cardSizePxRef.current),
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
                   boxShadow: isHero
@@ -1069,9 +1109,10 @@ export function CoverFlowStage({
                   style={{
                     width: 'var(--card-size)',
                     height: 'var(--card-size)',
+                    marginLeft: 'calc(var(--card-size) * -0.5)',
                     opacity: reflectVisible ? initialGeo.opacity : 0,
                     zIndex: initialGeo.zIndex,
-                    transform: buildCardTransform(initialGeo),
+                    transform: buildCardTransform(initialGeo, cardSizePxRef.current),
                     backfaceVisibility: 'hidden',
                     WebkitBackfaceVisibility: 'hidden',
                   }}

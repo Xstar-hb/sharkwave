@@ -402,7 +402,7 @@ class VinylAudioPlugin : Plugin() {
             override fun onSensorChanged(event: SensorEvent) {
                 if (destroyed || gravityListener !== this || event.values.size < 3) return
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastGravityEmitMs < 20L) return
+                if (now - lastGravityEmitMs < 8L) return
                 lastGravityEmitMs = now
 
                 val gx = event.values[0]
@@ -427,7 +427,7 @@ class VinylAudioPlugin : Plugin() {
                 }
                 val rawTiltDeg = Math.toDegrees(atan2(lateral, perp.coerceAtLeast(1.0)))
                 smoothedTiltDeg = if (hasSmoothed) {
-                    smoothedTiltDeg + 0.32 * (rawTiltDeg - smoothedTiltDeg)
+                    smoothedTiltDeg + 0.22 * (rawTiltDeg - smoothedTiltDeg)
                 } else {
                     hasSmoothed = true
                     rawTiltDeg
@@ -438,7 +438,7 @@ class VinylAudioPlugin : Plugin() {
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        val registered = mgr.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        val registered = mgr.registerListener(listener, sensor, 8_000)
         if (!registered) {
             return false
         }
