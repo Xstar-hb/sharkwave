@@ -130,6 +130,9 @@ export class AudioEngine {
   private currentWebSrc = '';
   private currentTrack: Track | null = null;
   private lastKnownDuration = 0;
+  private acceptingPlaybackEvents = true;
+  private playbackEpoch = 0;
+  private lastHapticAt = 0;
 
   private nativeListenersPromise: Promise<void> | null = null;
   private nativeHandles: PluginListenerHandle[] = [];
@@ -182,9 +185,16 @@ export class AudioEngine {
     const el = this.createAudio();
     el.preload = 'metadata';
 
-    const onPlay = () => this.emitState(true);
-    const onPause = () => this.emitState(false);
+    const onPlay = () => {
+      if (!this.acceptingPlaybackEvents) return;
+      this.emitState(true);
+    };
+    const onPause = () => {
+      if (!this.acceptingPlaybackEvents) return;
+      this.emitState(false);
+    };
     const onTime = () => {
+      if (!this.acceptingPlaybackEvents) return;
       const duration =
         Number.isFinite(el.duration) && el.duration > 0
           ? el.duration
@@ -195,10 +205,12 @@ export class AudioEngine {
       });
     };
     const onEnded = () => {
+      if (!this.acceptingPlaybackEvents) return;
       this.emitState(false);
       this.emitEnded();
     };
     const onError = () => {
+      if (!this.acceptingPlaybackEvents) return;
       this.emitState(false);
       this.emitError(getWebAudioErrorMessage(el));
     };
@@ -232,19 +244,23 @@ export class AudioEngine {
 
     this.nativeListenersPromise = Promise.all([
       this.vinylAudio.addListener('stateChange', (data) => {
+        if (!this.acceptingPlaybackEvents) return;
         this.emitState(Boolean(data?.isPlaying));
       }),
       this.vinylAudio.addListener('timeUpdate', (data) => {
+        if (!this.acceptingPlaybackEvents) return;
         this.emitTime({
           currentTime: data?.currentTime ?? 0,
           duration: data?.duration ?? 0,
         });
       }),
       this.vinylAudio.addListener('ended', () => {
+        if (!this.acceptingPlaybackEvents) return;
         this.emitState(false);
         this.emitEnded();
       }),
       this.vinylAudio.addListener('error', (data) => {
+        if (!this.acceptingPlaybackEvents) return;
         this.emitState(false);
         this.emitError(data?.message || '原生音频播放失败');
       }),
@@ -293,17 +309,37 @@ export class AudioEngine {
     }
   }
 
+  stopForSwitch(): void {
+    this.playbackEpoch += 1;
+    this.acceptingPlaybackEvents = false;
+    this.currentTrack = null;
+    this.lastKnownDuration = 0;
+
+    if (this.checkNative()) {
+      void this.vinylAudio.pause().catch(() => {
+        // Ignore pause error if controller wasn't bound yet.
+      });
+      return;
+    }
+
+    if (this.audioEl) {
+      this.audioEl.pause();
+    }
+  }
+
   async loadAndPlay(
     track: Track,
     resolved?: ResolvedMediaSource | null,
   ): Promise<void> {
     const rawUrl = (resolved?.url || track.url || track.localUri || '').trim();
     if (!rawUrl) {
+      this.stopForSwitch();
       this.emitState(false);
       this.emitError('当前曲目缺少可播放的音频地址');
       return;
     }
 
+    const epoch = ++this.playbackEpoch;
     const headers = mergeMediaHeaders(track, resolved);
     this.currentTrack = track;
     this.lastKnownDuration =
@@ -312,6 +348,10 @@ export class AudioEngine {
     if (this.checkNative()) {
       try {
         await this.ensureNativeListeners();
+        if (this.playbackEpoch !== epoch) {
+          return;
+        }
+        this.acceptingPlaybackEvents = true;
         await this.vinylAudio.play({
           url: rawUrl,
           title: track.title,
@@ -321,6 +361,9 @@ export class AudioEngine {
           headers: Object.keys(headers).length > 0 ? headers : undefined,
         });
       } catch (err) {
+        if (this.playbackEpoch !== epoch) {
+          return;
+        }
         const msg = err instanceof Error ? err.message : '原生播放器启动失败';
         this.emitState(false);
         this.emitError(msg);
@@ -334,6 +377,7 @@ export class AudioEngine {
         : rawUrl;
 
     const el = this.ensureWebAudio();
+    this.acceptingPlaybackEvents = true;
     if (this.currentWebSrc !== playbackUrl) {
       this.currentWebSrc = playbackUrl;
       el.src = playbackUrl;
@@ -350,6 +394,9 @@ export class AudioEngine {
     try {
       await el.play();
     } catch (err) {
+      if (this.playbackEpoch !== epoch) {
+        return;
+      }
       const msg = err instanceof Error ? err.message : '浏览器阻止了自动播放，请点击播放';
       this.emitState(false);
       this.emitError(msg);
@@ -357,6 +404,7 @@ export class AudioEngine {
   }
 
   async play(): Promise<void> {
+    this.acceptingPlaybackEvents = true;
     if (this.checkNative()) {
       try {
         await this.ensureNativeListeners();
@@ -453,6 +501,42 @@ export class AudioEngine {
         // Orientation lock API is unsupported on desktop browsers / non-fullscreen pages.
       }
     }
+  }
+
+  hapticTick(): void {
+    const now = Date.now();
+    if (now - this.lastHapticAt < 28) {
+      return;
+    }
+    this.lastHapticAt = now;
+
+    if (this.checkNative() && typeof this.vinylAudio.hapticTick === 'function') {
+      void this.vinylAudio.hapticTick().catch(() => {});
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(8);
+      } catch {
+        // Ignore browser vibration permissions
+      }
+    }
+  }
+
+  async saveImageToGallery(dataUrl: string, fileName: string): Promise<boolean> {
+    if (
+      this.checkNative() &&
+      typeof this.vinylAudio.saveImageToGallery === 'function'
+    ) {
+      await this.vinylAudio.saveImageToGallery({ dataUrl, fileName });
+      return true;
+    }
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = fileName;
+    link.click();
+    return true;
   }
 
   async scanLocalAudio(): Promise<{ tracks: Track[]; granted: boolean }> {

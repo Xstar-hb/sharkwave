@@ -1,5 +1,5 @@
 import { Disc3, Pause, Play } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AlbumCard } from '../../types/music';
 
 interface CoverFlowStageProps {
@@ -9,6 +9,7 @@ interface CoverFlowStageProps {
   isPlaying: boolean;
   onIndexChange: (index: number) => void;
   onPlayCard: (card: AlbumCard) => void;
+  onHapticTick?: () => void;
   onOpenSources?: () => void;
 }
 
@@ -24,9 +25,9 @@ const OFFSET_SLOTS = [
 ] as const;
 
 function getCardGeometry(offset: number, dragShift: number) {
-  const effective = offset + dragShift;
+  const effective = offset + (Number.isFinite(dragShift) ? dragShift : 0);
   const abs = Math.abs(effective);
-  if (abs > MAX_VISIBLE_OFFSET + 0.65) {
+  if (!Number.isFinite(abs) || abs > MAX_VISIBLE_OFFSET + 0.65) {
     return null;
   }
 
@@ -86,6 +87,7 @@ export function CoverFlowStage({
   isPlaying,
   onIndexChange,
   onPlayCard,
+  onHapticTick,
   onOpenSources,
 }: CoverFlowStageProps) {
   const safeIndex =
@@ -95,31 +97,82 @@ export function CoverFlowStage({
   const pointerStartXRef = useRef<number | null>(null);
   const hasDraggedRef = useRef(false);
   const lastWheelAtRef = useRef(0);
+  const lastHapticSlotRef = useRef(safeIndex);
+  const prevSettledIndexRef = useRef(safeIndex);
+  const settleTimerRef = useRef<number | null>(null);
   const [dragOffsetPx, setDragOffsetPx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [isSettling, setIsSettling] = useState(false);
 
-  const dragShift = Math.max(-1.2, Math.min(1.2, dragOffsetPx / 180));
+  const dragShift = Math.max(-2.4, Math.min(2.4, dragOffsetPx / 135));
 
-  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') {
-      return;
+  // Hide center play disc while switching cards and float it in once the card settles at center.
+  useEffect(() => {
+    if (prevSettledIndexRef.current !== safeIndex) {
+      const previouslyTicked = lastHapticSlotRef.current === safeIndex;
+      prevSettledIndexRef.current = safeIndex;
+      lastHapticSlotRef.current = safeIndex;
+      if (!previouslyTicked) {
+        onHapticTick?.();
+      }
+      setIsSettling(true);
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = null;
+        setIsSettling(false);
+      }, 300);
     }
-    pointerStartXRef.current = e.clientX;
-    hasDraggedRef.current = false;
-    setIsDragging(true);
-    setDragOffsetPx(0);
+  }, [onHapticTick, safeIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current);
+      }
+    };
   }, []);
 
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if (pointerStartXRef.current === null) {
-      return;
-    }
-    const delta = e.clientX - pointerStartXRef.current;
-    if (Math.abs(delta) > 8) {
-      hasDraggedRef.current = true;
-    }
-    setDragOffsetPx(delta);
-  }, []);
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if ((e.button !== 0 && e.pointerType === 'mouse') || !Number.isFinite(e.clientX)) {
+        return;
+      }
+      pointerStartXRef.current = e.clientX;
+      hasDraggedRef.current = false;
+      lastHapticSlotRef.current = safeIndex;
+      setIsDragging(true);
+      setDragOffsetPx(0);
+    },
+    [safeIndex],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (pointerStartXRef.current === null || !Number.isFinite(e.clientX)) {
+        return;
+      }
+      const delta = e.clientX - pointerStartXRef.current;
+      if (Math.abs(delta) > 8) {
+        hasDraggedRef.current = true;
+      }
+      setDragOffsetPx(delta);
+
+      if (cards.length > 1) {
+        const nextShift = Math.max(-2.4, Math.min(2.4, delta / 135));
+        const crossedSlot = Math.min(
+          Math.max(0, Math.round(safeIndex - nextShift)),
+          cards.length - 1,
+        );
+        if (crossedSlot !== lastHapticSlotRef.current) {
+          lastHapticSlotRef.current = crossedSlot;
+          onHapticTick?.();
+        }
+      }
+    },
+    [cards.length, onHapticTick, safeIndex],
+  );
 
   const finishDrag = useCallback(
     (endClientX?: number) => {
@@ -127,7 +180,7 @@ export function CoverFlowStage({
         return;
       }
       const delta =
-        typeof endClientX === 'number'
+        typeof endClientX === 'number' && Number.isFinite(endClientX)
           ? endClientX - pointerStartXRef.current
           : dragOffsetPx;
       pointerStartXRef.current = null;
@@ -137,7 +190,7 @@ export function CoverFlowStage({
       if (cards.length <= 1 || Math.abs(delta) < 42) {
         return;
       }
-      const steps = Math.round(-delta / 110);
+      const steps = Math.round(-delta / 135);
       const step = steps === 0 ? (delta < 0 ? 1 : -1) : steps;
       const next = Math.min(Math.max(0, safeIndex + step), cards.length - 1);
       if (next !== safeIndex) {
@@ -203,6 +256,8 @@ export function CoverFlowStage({
   }
 
   const isHeroPlaying = currentCardId === activeCard.id && isPlaying;
+  const isMoving = (isDragging && Math.abs(dragOffsetPx) > 4) || isSettling;
+  const showPlayControl = !isMoving;
   const heroArtist = activeCard.tracks[0]?.artist || activeCard.subtitle;
   const visibleItems = cards
     .map((card, index) => {
@@ -319,10 +374,11 @@ export function CoverFlowStage({
           })}
         </div>
 
-        {/* Independent flat overlay for hero click-to-play & glass play/pause disc */}
+        {/* Independent flat overlay for hero click-to-play; play disc hides during slide and floats in once centered */}
         <button
           type="button"
           data-testid="coverflow-active-card"
+          data-play-visible={showPlayControl ? 'true' : 'false'}
           aria-label={`${isHeroPlaying ? '暂停' : '播放'} ${activeCard.title}`}
           onClick={(e) => {
             if (hasDraggedRef.current) {
@@ -339,11 +395,14 @@ export function CoverFlowStage({
           }}
         >
           <span
+            data-testid="coverflow-play-disc"
             className={[
               'flex h-12 w-12 items-center justify-center rounded-full border border-white/40 bg-black/38 text-white shadow-[0_10px_28px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.34)] backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              isHeroPlaying
-                ? 'scale-100 bg-black/48 ring-4 ring-white/10 group-hover:scale-108'
-                : 'scale-95 group-hover:scale-108 group-hover:bg-black/48',
+              showPlayControl
+                ? isHeroPlaying
+                  ? 'opacity-100 translate-y-0 scale-100 bg-black/48 ring-4 ring-white/10 group-hover:scale-108'
+                  : 'opacity-100 translate-y-0 scale-95 group-hover:scale-108 group-hover:bg-black/48'
+                : 'pointer-events-none opacity-0 translate-y-2.5 scale-75',
             ].join(' ')}
           >
             {isHeroPlaying ? (

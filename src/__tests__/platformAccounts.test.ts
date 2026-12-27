@@ -7,11 +7,21 @@ import {
 import { buildAlbumsFromPlaylists, encryptWeapi } from '../lib/neteaseWeapi';
 import {
   createNeteaseQr,
+  fetchNeteaseSongUrl,
   pollNeteaseQr,
   syncNeteaseAccount,
 } from '../services/platforms/neteaseService';
-import { computePtQrToken, pollQQQr } from '../services/platforms/qqService';
-import { createKuGouQr, pollKuGouQr } from '../services/platforms/kugouService';
+import {
+  computePtQrToken,
+  fetchQQLyric,
+  fetchQQSongUrl,
+  pollQQQr,
+} from '../services/platforms/qqService';
+import {
+  createKuGouQr,
+  fetchKuGouSongUrl,
+  pollKuGouQr,
+} from '../services/platforms/kugouService';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 
@@ -182,5 +192,60 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
     const kgPoll = await pollKuGouQr(kgQr.token, kgReq);
     expect(kgPoll.status).toBe('confirmed');
     expect(kgPoll.account?.uid).toBe('8888');
+  });
+
+  it('resolves NetEase audio via eapi with X-Real-IP + quality downgrade, plus QQ & KuGou direct URLs', async () => {
+    const neteaseReq: HttpRequester = vi.fn(async (cfg) => {
+      expect(cfg.headers?.['X-Real-IP']).toBeTruthy();
+      expect(cfg.headers?.Cookie).toContain('os=pc');
+      if (cfg.url.includes('/eapi/song/enhance/player/url/v1')) {
+        // Simulate first level (exhigh) returning empty, second (standard) returning playable trial stream
+        const callCount = (neteaseReq as ReturnType<typeof vi.fn>).mock.calls.length;
+        if (callCount === 1) {
+          return { status: 200, headers: {}, data: { data: [{ url: null }] } as never };
+        }
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            data: [{ url: 'http://m7.music.126.net/test.mp3', freeTrialInfo: { start: 0, end: 30 } }],
+          } as never,
+        };
+      }
+      return { status: 200, headers: {}, data: {} as never };
+    });
+
+    const neteaseUrl = await fetchNeteaseSongUrl('netease:472045267', undefined, 'high', neteaseReq);
+    expect(neteaseUrl?.url).toBe('https://m7.music.126.net/test.mp3');
+    expect(neteaseUrl?.isTrial).toBe(true);
+
+    const qqReq: HttpRequester = vi.fn(async (cfg) => {
+      if (cfg.url.includes('musicu.fcg')) {
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            req_0: {
+              data: {
+                sip: ['http://ws.stream.qqmusic.qq.com/'],
+                midurlinfo: [{ purl: 'M500test.mp3?vkey=abc' }],
+              },
+            },
+          } as never,
+        };
+      }
+      return { status: 200, headers: {}, data: { lyric: '[00:01.00]Hello QQ' } as never };
+    });
+    const qqUrl = await fetchQQSongUrl('qq:001Qu4I30eVFYb', 'uin=12345', qqReq);
+    expect(qqUrl?.url).toBe('https://ws.stream.qqmusic.qq.com/M500test.mp3?vkey=abc');
+    const qqLrc = await fetchQQLyric('qq:001Qu4I30eVFYb', undefined, qqReq);
+    expect(qqLrc).toContain('Hello QQ');
+
+    const kgUrl = await fetchKuGouSongUrl('kugou:ABCDEF1234567890', undefined, vi.fn(async () => ({
+      status: 200,
+      headers: {},
+      data: { url: 'http://fs.ios.kugou.com/demo.mp3' } as never,
+    })));
+    expect(kgUrl?.url).toBe('https://fs.ios.kugou.com/demo.mp3');
   });
 });

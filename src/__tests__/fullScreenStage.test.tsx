@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
+import { PlatformConnectPane } from '../components/drawers/PlatformConnectPane';
 import { PluginsTab, mergePlugins } from '../components/drawers/PluginsTab';
+import * as platformServices from '../services/platforms';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 import * as playlistSync from '../plugins/playlistSync';
 import { PluginManager } from '../plugins/pluginManager';
@@ -581,5 +583,69 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     expect(tokenInput).toHaveAttribute('type', 'password');
     expect(tokenInput).toHaveAttribute('autocomplete', 'off');
     expect(regionInput).toHaveAttribute('type', 'text');
+  });
+
+  it('PlatformConnectPane keeps QR polling uninterrupted across frequent parent callback changes and polls on window focus', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(platformServices, 'createPlatformQr').mockResolvedValue({
+        platform: 'netease',
+        token: 'qr-tok-stable',
+        qrImageDataUrl: 'data:image/png;base64,AAAA',
+      });
+      const pollSpy = vi
+        .spyOn(platformServices, 'pollPlatformQr')
+        .mockResolvedValue({ status: 'waiting', message: '等待扫码...' });
+
+      const { rerender } = render(
+        <PlatformConnectPane
+          platform="netease"
+          account={undefined}
+          isActiveScope={false}
+          onAccountConnected={() => {}}
+          onAccountSynced={() => {}}
+          onAccountLogout={() => {}}
+          onSelectScope={() => {}}
+          onStatusMessage={() => {}}
+        />,
+      );
+
+      // Flush QR generation promise
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // Simulate App re-rendering every 250ms during audio playback with fresh inline callbacks
+      for (let i = 0; i < 10; i += 1) {
+        rerender(
+          <PlatformConnectPane
+            platform="netease"
+            account={undefined}
+            isActiveScope={false}
+            onAccountConnected={() => {}}
+            onAccountSynced={() => {}}
+            onAccountLogout={() => {}}
+            onSelectScope={() => {}}
+            onStatusMessage={() => {}}
+          />,
+        );
+        await act(async () => {
+          vi.advanceTimersByTime(250);
+          await Promise.resolve();
+        });
+      }
+
+      // 2500ms elapsed -> interval (2200ms) MUST have fired without being reset by parent re-renders
+      expect(pollSpy).toHaveBeenCalledTimes(1);
+
+      // Returning from NetEase App triggers window focus -> immediate extra poll
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await Promise.resolve();
+      });
+      expect(pollSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

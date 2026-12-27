@@ -311,3 +311,91 @@ export async function syncQQAccount(
     trackCount: uniqueIds.size,
   };
 }
+
+export async function fetchQQSongUrl(
+  songMid: string,
+  cookie?: string,
+  requester: HttpRequester = httpRequest,
+): Promise<{ url: string; headers?: Record<string, string> } | null> {
+  const mid = songMid.replace(/^qq:/, '').trim();
+  if (!mid) return null;
+  const pairs = parseCookiePairs(cookie || '');
+  const uin = (pairs.uin || pairs.p_uin || '0').replace(/^o0*/i, '') || '0';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Referer: 'https://y.qq.com/',
+    'User-Agent': QQ_UA,
+  };
+  if (cookie) headers.Cookie = cookie;
+
+  const filenames = [`M800${mid}.mp3`, `M500${mid}.mp3`, `C400${mid}.m4a`];
+  for (const filename of filenames) {
+    const res = await requester<{
+      req_0?: {
+        data?: {
+          sip?: string[];
+          midurlinfo?: Array<{ purl?: string }>;
+        };
+      };
+    }>({
+      url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+      method: 'POST',
+      headers,
+      data: {
+        comm: { ct: 24, cv: 0, uin, format: 'json' },
+        req_0: {
+          module: 'vkey.GetVkeyServer',
+          method: 'CgiGetVkey',
+          param: {
+            guid: '10000',
+            songmid: [mid],
+            songtype: [0],
+            filename: [filename],
+            uin,
+            loginflag: 1,
+            platform: '20',
+          },
+        },
+      },
+      responseType: 'json',
+      timeout: 12_000,
+    }).catch(() => null);
+
+    const data = res?.data?.req_0?.data;
+    const purl = data?.midurlinfo?.[0]?.purl?.trim();
+    if (purl) {
+      const host = (data?.sip?.find((s) => s.startsWith('http')) || 'https://ws.stream.qqmusic.qq.com/')
+        .replace(/^http:\/\//i, 'https://');
+      return {
+        url: `${host}${purl}`,
+        headers: { Referer: 'https://y.qq.com/', 'User-Agent': QQ_UA },
+      };
+    }
+  }
+  return null;
+}
+
+export async function fetchQQLyric(
+  songMid: string,
+  cookie?: string,
+  requester: HttpRequester = httpRequest,
+): Promise<string | null> {
+  const mid = songMid.replace(/^qq:/, '').trim();
+  if (!mid) return null;
+  const headers: Record<string, string> = {
+    Referer: 'https://y.qq.com/',
+    'User-Agent': QQ_UA,
+  };
+  if (cookie) headers.Cookie = cookie;
+  const res = await requester<{ lyric?: string; trans?: string }>({
+    url: `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${encodeURIComponent(mid)}&format=json&nobase64=1`,
+    method: 'GET',
+    headers,
+    responseType: 'json',
+    timeout: 12_000,
+  }).catch(() => null);
+  const main = res?.data?.lyric?.trim() || '';
+  const trans = res?.data?.trans?.trim() || '';
+  if (!main) return null;
+  return trans ? `${main}\n${trans}` : main;
+}

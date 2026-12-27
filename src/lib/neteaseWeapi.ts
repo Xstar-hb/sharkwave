@@ -59,6 +59,21 @@ export function encryptWeapi(payload: Record<string, unknown>): string {
   return new URLSearchParams({ params, encSecKey }).toString();
 }
 
+const EAPI_KEY = CryptoJS.enc.Utf8.parse('e82ckenh8dichen8');
+
+export function encryptEapi(urlPath: string, payload: Record<string, unknown>): string {
+  const text = JSON.stringify(payload);
+  const message = `nobody${urlPath}use${text}md5forencrypt`;
+  const digest = CryptoJS.MD5(message).toString(CryptoJS.enc.Hex);
+  const data = `${urlPath}-36cd479b6b5-${text}-36cd479b6b5-${digest}`;
+  const encrypted = CryptoJS.AES.encrypt(CryptoJS.enc.Utf8.parse(data), EAPI_KEY, {
+    mode: CryptoJS.mode.ECB,
+    padding: CryptoJS.pad.Pkcs7,
+  });
+  const params = encrypted.ciphertext.toString(CryptoJS.enc.Hex).toUpperCase();
+  return new URLSearchParams({ params }).toString();
+}
+
 const PALETTE_SWATCHES = [
   '#C97A42',
   '#B84255',

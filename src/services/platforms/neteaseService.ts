@@ -8,6 +8,7 @@ import {
 import { classifyColorBucket } from '../../lib/colorPalette';
 import {
   buildAlbumsFromPlaylists,
+  encryptEapi,
   encryptWeapi,
   pickColorForSeed,
 } from '../../lib/neteaseWeapi';
@@ -21,10 +22,19 @@ import type {
 
 const NETEASE_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const NETEASE_REAL_IP = '118.88.88.88';
+const NETEASE_BASE_COOKIE = 'os=pc; appver=2.9.7';
 
 function toHttpsUrl(url?: unknown): string {
   if (typeof url !== 'string' || !url.trim()) return '';
   return url.trim().replace(/^http:\/\//i, 'https://');
+}
+
+function withBaseNeteaseCookie(cookie?: string): string {
+  const trimmed = cookie?.trim() || '';
+  if (!trimmed) return NETEASE_BASE_COOKIE;
+  if (/\bos=/.test(trimmed)) return trimmed;
+  return `${trimmed}; ${NETEASE_BASE_COOKIE}`;
 }
 
 async function postWeapi<T = Record<string, unknown>>(
@@ -37,13 +47,46 @@ async function postWeapi<T = Record<string, unknown>>(
     'Content-Type': 'application/x-www-form-urlencoded',
     Referer: 'https://music.163.com',
     'User-Agent': NETEASE_UA,
+    'X-Real-IP': NETEASE_REAL_IP,
+    Cookie: withBaseNeteaseCookie(cookie),
   };
-  if (cookie) headers.Cookie = cookie;
   const res = await requester<T>({
     url: `https://music.163.com${path}`,
     method: 'POST',
     headers,
     data: encryptWeapi(payload),
+    responseType: 'json',
+    timeout: 15_000,
+  });
+  const data =
+    typeof res.data === 'string'
+      ? (JSON.parse(res.data) as T)
+      : (res.data as T);
+  return { ...res, data };
+}
+
+async function postEapi<T = Record<string, unknown>>(
+  apiPath: string,
+  urlPath: string,
+  payload: Record<string, unknown>,
+  cookie?: string,
+  requester: HttpRequester = httpRequest,
+) {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Referer: 'https://music.163.com',
+    'User-Agent': NETEASE_UA,
+    'X-Real-IP': NETEASE_REAL_IP,
+    Cookie: withBaseNeteaseCookie(cookie),
+  };
+  const res = await requester<T>({
+    url: `https://interface.music.163.com${apiPath}`,
+    method: 'POST',
+    headers,
+    data: encryptEapi(urlPath, {
+      ...payload,
+      header: JSON.stringify({ os: 'pc', appver: '2.9.7' }),
+    }),
     responseType: 'json',
     timeout: 15_000,
   });
@@ -306,21 +349,69 @@ export async function fetchNeteaseSongUrl(
   cookie?: string,
   quality: AudioQuality = 'high',
   requester: HttpRequester = httpRequest,
-): Promise<{ url: string; headers?: Record<string, string> } | null> {
+): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean } | null> {
   const cleanId = songId.replace(/^netease:/, '');
   if (!/^\d+$/.test(cleanId)) return null;
-  const res = await postWeapi<{ data?: Array<{ url?: string }> }>(
-    '/weapi/song/enhance/player/url/v1',
-    { ids: JSON.stringify([Number(cleanId)]), level: NETEASE_QUALITY_MAP[quality], encodeType: 'aac' },
-    cookie,
-    requester,
-  ).catch(() => null);
-  const rawUrl = res?.data?.data?.[0]?.url;
-  if (!rawUrl) return null;
-  return {
-    url: toHttpsUrl(rawUrl),
-    headers: { Referer: 'https://music.163.com', 'User-Agent': NETEASE_UA },
+
+  const preferredLevel = NETEASE_QUALITY_MAP[quality];
+  const levelsToTry =
+    preferredLevel === 'standard' ? ['standard'] : [preferredLevel, 'standard'];
+
+  const mediaHeaders: Record<string, string> = {
+    Referer: 'https://music.163.com',
+    'User-Agent': NETEASE_UA,
   };
+
+  // 1. Primary: EAPI player/url/v1 with X-Real-IP + os=pc (proven reliable even without MUSIC_U)
+  for (const level of levelsToTry) {
+    const eapiRes = await postEapi<{
+      data?: Array<{ url?: string; freeTrialInfo?: unknown }>;
+    }>(
+      '/eapi/song/enhance/player/url/v1',
+      '/api/song/enhance/player/url/v1',
+      {
+        ids: JSON.stringify([Number(cleanId)]),
+        level,
+        encodeType: level === 'lossless' ? 'flac' : 'mp3',
+      },
+      cookie,
+      requester,
+    ).catch(() => null);
+    const entry = eapiRes?.data?.data?.[0];
+    if (entry?.url) {
+      return {
+        url: toHttpsUrl(entry.url),
+        headers: mediaHeaders,
+        isTrial: Boolean(entry.freeTrialInfo),
+      };
+    }
+  }
+
+  // 2. Fallback: WEAPI player/url/v1
+  for (const level of levelsToTry) {
+    const weapiRes = await postWeapi<{
+      data?: Array<{ url?: string; freeTrialInfo?: unknown }>;
+    }>(
+      '/weapi/song/enhance/player/url/v1',
+      {
+        ids: JSON.stringify([Number(cleanId)]),
+        level,
+        encodeType: 'aac',
+      },
+      cookie,
+      requester,
+    ).catch(() => null);
+    const entry = weapiRes?.data?.data?.[0];
+    if (entry?.url) {
+      return {
+        url: toHttpsUrl(entry.url),
+        headers: mediaHeaders,
+        isTrial: Boolean(entry.freeTrialInfo),
+      };
+    }
+  }
+
+  return null;
 }
 
 export async function fetchNeteaseLyric(

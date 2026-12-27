@@ -414,4 +414,98 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       expect(getExploreSpy).toHaveBeenCalledWith('mock-1');
     });
   });
+
+  it('silences previous audio via stopForSwitch when switching to an unresolvable track', async () => {
+    const stopSpy = vi.spyOn(audioEngine, 'stopForSwitch');
+    vi.spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback').mockResolvedValue(null);
+
+    const brokenRemote: AlbumCard = {
+      id: 'broken-remote',
+      title: '无法解析专辑',
+      subtitle: 'Mock',
+      artwork: '',
+      dominantColor: '#3A3E47',
+      colorBucket: 'obsidian',
+      platform: 'MockSrc',
+      kind: 'album',
+      tracks: [
+        {
+          id: 'MockSrc:missing-1',
+          title: '缺失曲目',
+          artist: 'Unknown',
+          album: '无法解析专辑',
+          artwork: '',
+          duration: 210,
+          platform: 'MockSrc',
+        },
+      ],
+    };
+
+    act(() => {
+      useLibraryStore.setState({ albums: [DEMO_ALBUMS[0], brokenRemote], activeIndex: 0 });
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+    // Switch to the second card and attempt playback
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+
+    await waitFor(() => {
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+    });
+    expect(stopSpy).toHaveBeenCalled();
+    expect(usePlayerStore.getState().currentTime).toBe(0);
+  });
+
+  it('hides center play button during drag/settling, reveals after settle, and fires haptic ticks across notches', () => {
+    vi.useFakeTimers();
+    try {
+      const hapticSpy = vi.spyOn(audioEngine, 'hapticTick').mockImplementation(() => {});
+      render(<App />);
+
+      const stage = screen.getByLabelText('3D 唱片舞台');
+      const heroBtn = screen.getByTestId('coverflow-active-card');
+      expect(heroBtn).toHaveAttribute('data-play-visible', 'true');
+
+      // Drag left across 1+ card slot -> hides play disc and fires haptic tick
+      const dispatchPointer = (type: string, clientX: number) => {
+        const evt = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 });
+        Object.defineProperty(evt, 'pointerType', { value: 'touch' });
+        stage.dispatchEvent(evt);
+      };
+
+      act(() => {
+        dispatchPointer('pointerdown', 400);
+        dispatchPointer('pointermove', 250);
+      });
+      expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute(
+        'data-play-visible',
+        'false',
+      );
+      expect(hapticSpy).toHaveBeenCalled();
+
+      // Release drag -> index advances, stays hidden while gliding into center, then floats in
+      act(() => {
+        dispatchPointer('pointerup', 250);
+      });
+      expect(useLibraryStore.getState().activeIndex).toBe(1);
+      expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute(
+        'data-play-visible',
+        'false',
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(320);
+      });
+      expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute(
+        'data-play-visible',
+        'true',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

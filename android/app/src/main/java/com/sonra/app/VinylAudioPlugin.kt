@@ -1,10 +1,20 @@
 package com.sonra.app
 
 import android.content.ComponentName
+import android.content.ContentValues
+import android.content.Context
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.MediaStore
+import android.util.Base64
+import android.view.HapticFeedbackConstants
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
@@ -178,6 +188,125 @@ class VinylAudioPlugin : Plugin() {
                 ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
             call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun hapticTick(call: PluginCall) {
+        val hostActivity = activity
+        val runTick = {
+            var performed = false
+            try {
+                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    manager?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(VibrationEffect.createOneShot(8L, 120))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator.vibrate(8L)
+                    }
+                    performed = true
+                }
+            } catch (_: Exception) {
+                performed = false
+            }
+
+            if (!performed) {
+                try {
+                    bridge?.webView?.performHapticFeedback(
+                        HapticFeedbackConstants.CLOCK_TICK,
+                        HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING,
+                    )
+                } catch (_: Exception) {
+                    // Ignore if view feedback unavailable
+                }
+            }
+            call.resolve()
+        }
+
+        if (hostActivity != null) {
+            hostActivity.runOnUiThread(runTick)
+        } else {
+            runTick()
+        }
+    }
+
+    @PluginMethod
+    fun saveImageToGallery(call: PluginCall) {
+        val dataUrl = call.getString("dataUrl")?.trim().orEmpty()
+        val rawFileName = call.getString("fileName")?.trim().orEmpty()
+        if (dataUrl.isEmpty()) {
+            call.reject("Missing image data")
+            return
+        }
+        val cleanBase64 = dataUrl.substringAfter("base64,", dataUrl)
+        val fileName = if (rawFileName.endsWith(".png", ignoreCase = true)) {
+            rawFileName
+        } else {
+            "${rawFileName.ifBlank { "sonra-qr" }}.png"
+        }
+
+        try {
+            val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
+            if (bytes.isEmpty()) {
+                call.reject("Decoded image is empty")
+                return
+            }
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/Sonra",
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+
+            val uri = resolver.insert(collection, values)
+            if (uri == null) {
+                call.reject("无法写入系统相册，请手动截图保存二维码")
+                return
+            }
+
+            resolver.openOutputStream(uri)?.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            } ?: run {
+                resolver.delete(uri, null, null)
+                call.reject("无法打开相册输出流")
+                return
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val done = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+            }
+
+            val result = JSObject()
+            result.put("uri", uri.toString())
+            result.put("fileName", fileName)
+            call.resolve(result)
+        } catch (err: Exception) {
+            call.reject(err.localizedMessage ?: "保存二维码到相册失败")
         }
     }
 

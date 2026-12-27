@@ -2,6 +2,7 @@ import type { HttpRequester } from '../../plugins/httpBridge';
 import type { AudioQuality, Track } from '../../types/music';
 import {
   createKuGouQr,
+  fetchKuGouSongUrl,
   loginKuGouWithCookie,
   pollKuGouQr,
   syncKuGouAccount,
@@ -18,7 +19,9 @@ import {
 } from './neteaseService';
 import {
   createQQQr,
+  fetchQQLyric,
   fetchQQPlaylistCard,
+  fetchQQSongUrl,
   loginQQWithCookie,
   lookupQQByUin,
   pollQQQr,
@@ -88,9 +91,19 @@ export async function resolveDirectPlatformTrack(
   accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
   quality: AudioQuality = 'high',
   requester?: HttpRequester,
-): Promise<{ url: string; headers?: Record<string, string> } | null> {
+): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean } | null> {
   if (track.platform === 'netease') {
     return fetchNeteaseSongUrl(track.id, accounts.netease?.cookie, quality, requester);
+  }
+  if (track.platform === 'qq') {
+    const rawItem = track.rawPluginItem as { songmid?: string; mid?: string } | undefined;
+    const mid = rawItem?.songmid || rawItem?.mid || track.id;
+    return fetchQQSongUrl(mid, accounts.qq?.cookie, requester);
+  }
+  if (track.platform === 'kugou') {
+    const rawItem = track.rawPluginItem as { hash?: string } | undefined;
+    const hash = rawItem?.hash || track.id;
+    return fetchKuGouSongUrl(hash, accounts.kugou?.cookie, requester);
   }
   return null;
 }
@@ -102,6 +115,11 @@ export async function fetchDirectPlatformLyric(
 ): Promise<string | null> {
   if (track.platform === 'netease') {
     return fetchNeteaseLyric(track.id, accounts.netease?.cookie, requester);
+  }
+  if (track.platform === 'qq') {
+    const rawItem = track.rawPluginItem as { songmid?: string; mid?: string } | undefined;
+    const mid = rawItem?.songmid || rawItem?.mid || track.id;
+    return fetchQQLyric(mid, accounts.qq?.cookie, requester);
   }
   return null;
 }

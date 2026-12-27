@@ -23,6 +23,11 @@ export interface VinylAudioNativePlugin {
   resume(): Promise<void>;
   seek(opts: { positionSec: number }): Promise<void>;
   setOrientationLock(opts: { locked: boolean }): Promise<void>;
+  hapticTick?(): Promise<void>;
+  saveImageToGallery?(opts: {
+    dataUrl: string;
+    fileName?: string;
+  }): Promise<{ uri: string; fileName: string }>;
   getState?(): Promise<VinylAudioNativeState>;
   addListener(
     eventName: 'stateChange',

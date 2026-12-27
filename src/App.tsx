@@ -213,6 +213,9 @@ export default function App() {
     playRequestIdRef.current = requestId;
     loadedTrackIdRef.current = null;
 
+    // Immediately silence previous audio & drop stale native events before async resolution.
+    audioEngine.stopForSwitch();
+
     if (track.url || track.localUri) {
       loadedTrackIdRef.current = track.id;
       await audioEngine.loadAndPlay(track);
@@ -220,9 +223,18 @@ export default function App() {
     }
 
     const quality = usePlayerStore.getState().quality;
-    const isDirectNeteaseTrack =
-      track.platform === 'netease' && /^\d+$/.test(track.id.replace(/^netease:/, ''));
-    if (isDirectNeteaseTrack) {
+    const rawItem = track.rawPluginItem as
+      | { songmid?: string; mid?: string; hash?: string }
+      | undefined;
+    const canResolveDirect =
+      (track.platform === 'netease' && /^\d+$/.test(track.id.replace(/^netease:/, ''))) ||
+      (track.platform === 'qq' &&
+        (Boolean(rawItem?.songmid || rawItem?.mid) ||
+          /^qq:[A-Za-z0-9]{10,}$/.test(track.id))) ||
+      (track.platform === 'kugou' &&
+        (Boolean(rawItem?.hash) || /^kugou:[A-Fa-f0-9]{16,}$/.test(track.id)));
+
+    if (canResolveDirect) {
       const direct = await resolveDirectPlatformTrack(
         track,
         useAccountStore.getState().accounts,
@@ -233,6 +245,11 @@ export default function App() {
       }
       if (direct?.url) {
         loadedTrackIdRef.current = track.id;
+        if (direct.isTrial) {
+          usePlayerStore
+            .getState()
+            .setStatusMessage('当前为试听片段，扫码登录 VIP 账号可畅听完整版');
+        }
         await audioEngine.loadAndPlay(track, {
           url: direct.url,
           headers: direct.headers,
@@ -251,8 +268,12 @@ export default function App() {
     }
 
     if (!resolved) {
+      audioEngine.stopForSwitch();
       usePlayerStore.getState().setIsPlaying(false);
-      usePlayerStore.getState().setStatusMessage('当前曲目需要登录账号或启用对应音源插件播放');
+      usePlayerStore.getState().setProgress(0, track.duration || 0);
+      usePlayerStore
+        .getState()
+        .setStatusMessage('未能获取该曲目音频流，请扫码登录对应平台或启用音源插件');
       return;
     }
 
@@ -490,6 +511,81 @@ export default function App() {
     [addOrUpdatePlaylist],
   );
 
+  const handleHapticTick = useCallback(() => {
+    audioEngine.hapticTick();
+  }, []);
+
+  const handleAccountConnected = useCallback(
+    (account: PlatformAccount, syncResult?: PlatformSyncResult) => {
+      setAccount(syncResult?.account ?? account);
+      if (syncResult) {
+        if (usePlayerStore.getState().currentTrack?.platform === 'demo') {
+          playRequestIdRef.current += 1;
+          loadedTrackIdRef.current = null;
+          void audioEngine.stopForSwitch();
+          usePlayerStore.setState({
+            currentTrack: null,
+            currentCardId: null,
+            queue: [],
+            queueIndex: -1,
+            isPlaying: false,
+            currentTime: 0,
+            duration: 0,
+          });
+        }
+        syncPlatformLibrary(account.platform, syncResult.playlists, syncResult.albums);
+        setActiveTab('albums');
+        setStatusMessage(
+          `已同步 ${account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+        );
+      } else {
+        setStatusMessage(`已连接 ${account.nickname}`);
+      }
+    },
+    [setAccount, setActiveTab, setStatusMessage, syncPlatformLibrary],
+  );
+
+  const handleAccountSynced = useCallback(
+    (syncResult: PlatformSyncResult) => {
+      setAccount(syncResult.account);
+      if (usePlayerStore.getState().currentTrack?.platform === 'demo') {
+        playRequestIdRef.current += 1;
+        loadedTrackIdRef.current = null;
+        void audioEngine.stopForSwitch();
+        usePlayerStore.setState({
+          currentTrack: null,
+          currentCardId: null,
+          queue: [],
+          queueIndex: -1,
+          isPlaying: false,
+          currentTime: 0,
+          duration: 0,
+        });
+      }
+      syncPlatformLibrary(
+        syncResult.account.platform,
+        syncResult.playlists,
+        syncResult.albums,
+      );
+      setStatusMessage(
+        `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+      );
+    },
+    [setAccount, setStatusMessage, syncPlatformLibrary],
+  );
+
+  const handleAccountLogout = useCallback(
+    (platform: CloudPlatformId) => {
+      removeAccount(platform);
+      removePlatformLibrary(platform);
+      if (useLibraryStore.getState().sourceScope === platform) {
+        setSourceScope('all');
+      }
+      setStatusMessage('已退出该平台账号并清理同步数据');
+    },
+    [removeAccount, removePlatformLibrary, setSourceScope, setStatusMessage],
+  );
+
   const handleChangeQuality = useCallback(
     (nextQuality: AudioQuality) => {
       setQuality(nextQuality);
@@ -717,6 +813,7 @@ export default function App() {
           isPlaying={isPlaying}
           onIndexChange={setActiveIndex}
           onPlayCard={handlePlayCard}
+          onHapticTick={handleHapticTick}
           onOpenSources={() => setPluginModalOpen(true)}
         />
       )}
@@ -740,7 +837,12 @@ export default function App() {
         onTogglePlay={handleDockTogglePlay}
         onNext={handleNext}
         onOpenQueue={() => setQueueOpen(true)}
-        onScrubIndex={setActiveIndex}
+        onScrubIndex={(idx) => {
+          if (idx !== safeIndex) {
+            handleHapticTick();
+            setActiveIndex(idx);
+          }
+        }}
       />
 
       <FullScreenStage
@@ -804,35 +906,9 @@ export default function App() {
         localTracks={localTracks}
         orientationLocked={orientationLocked}
         onClose={() => setPluginModalOpen(false)}
-        onAccountConnected={(account: PlatformAccount, syncResult?: PlatformSyncResult) => {
-          setAccount(syncResult?.account ?? account);
-          if (syncResult) {
-            syncPlatformLibrary(account.platform, syncResult.playlists, syncResult.albums);
-            setActiveTab('albums');
-            setStatusMessage(
-              `已同步 ${account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
-            );
-          } else {
-            setStatusMessage(`已连接 ${account.nickname}`);
-          }
-        }}
-        onAccountSynced={(syncResult: PlatformSyncResult) => {
-          setAccount(syncResult.account);
-          syncPlatformLibrary(
-            syncResult.account.platform,
-            syncResult.playlists,
-            syncResult.albums,
-          );
-          setStatusMessage(
-            `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
-          );
-        }}
-        onAccountLogout={(platform: CloudPlatformId) => {
-          removeAccount(platform);
-          removePlatformLibrary(platform);
-          if (sourceScope === platform) setSourceScope('all');
-          setStatusMessage('已退出该平台账号并清理同步数据');
-        }}
+        onAccountConnected={handleAccountConnected}
+        onAccountSynced={handleAccountSynced}
+        onAccountLogout={handleAccountLogout}
         onSyncedPlaylist={handleSyncedPlaylist}
         onResyncedPlaylist={handleResyncedPlaylist}
         onSetSourceScope={setSourceScope}

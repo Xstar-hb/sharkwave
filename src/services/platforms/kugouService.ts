@@ -190,7 +190,7 @@ export async function syncKuGouAccount(
     const songRes = await requester<{
       list?: { list?: { info?: Array<{ hash?: string; filename?: string; duration?: number }> } };
     }>({
-      url: `https://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(id)}&page=1&pagesize=80&plat=0&version=9108`,
+      url: `http://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(id)}&page=1&pagesize=80&plat=0&version=9108`,
       method: 'GET',
       headers: { 'User-Agent': KUGOU_UA },
       responseType: 'json',
@@ -251,5 +251,31 @@ export async function syncKuGouAccount(
     playlists,
     albums,
     trackCount: uniqueIds.size,
+  };
+}
+
+export async function fetchKuGouSongUrl(
+  songHash: string,
+  cookie?: string,
+  requester: HttpRequester = httpRequest,
+): Promise<{ url: string; headers?: Record<string, string> } | null> {
+  const hash = songHash.replace(/^kugou:/, '').trim();
+  if (!hash) return null;
+  const headers: Record<string, string> = {
+    'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+  };
+  if (cookie) headers.Cookie = cookie;
+  const res = await requester<{ url?: string; backup_url?: string[] }>({
+    url: `https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${encodeURIComponent(hash)}`,
+    method: 'GET',
+    headers,
+    responseType: 'json',
+    timeout: 12_000,
+  }).catch(() => null);
+  const rawUrl = res?.data?.url || res?.data?.backup_url?.[0] || '';
+  if (!rawUrl.trim()) return null;
+  return {
+    url: rawUrl.trim().replace(/^http:\/\//i, 'https://'),
+    headers: { 'User-Agent': KUGOU_UA },
   };
 }

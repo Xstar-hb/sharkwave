@@ -8,6 +8,7 @@ import {
   RefreshCw,
   UserRound,
 } from 'lucide-react';
+import { audioEngine } from '../../audio/audioEngine';
 import {
   createPlatformQr,
   loginPlatformWithCookie,
@@ -99,8 +100,23 @@ export function PlatformConnectPane({
   const [cookieInput, setCookieInput] = useState('');
   const [uidInput, setUidInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checkingQr, setCheckingQr] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const pollInFlightRef = useRef(false);
+  const callbacksRef = useRef({
+    onAccountConnected,
+    onAccountSynced,
+    onStatusMessage,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onAccountConnected,
+      onAccountSynced,
+      onStatusMessage,
+    };
+  }, [onAccountConnected, onAccountSynced, onStatusMessage]);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -111,6 +127,7 @@ export function PlatformConnectPane({
 
   const loadQr = useCallback(async () => {
     stopPolling();
+    pollInFlightRef.current = false;
     setQrLoading(true);
     setErrorMsg(null);
     setQrStatus('正在获取二维码...');
@@ -125,6 +142,48 @@ export function PlatformConnectPane({
       setQrLoading(false);
     }
   }, [meta.name, platform, stopPolling]);
+
+  const pollOnce = useCallback(
+    async (session: QrSession, manual = false) => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      if (manual) {
+        setCheckingQr(true);
+        setErrorMsg(null);
+      }
+      try {
+        const res = await pollPlatformQr(platform, session.token);
+        setQrStatus(res.message);
+        if (res.status === 'expired') {
+          stopPolling();
+        } else if (res.status === 'confirmed' && res.account) {
+          stopPolling();
+          callbacksRef.current.onAccountConnected(res.account);
+          callbacksRef.current.onStatusMessage(
+            `已连接 ${meta.name} · ${res.account.nickname}，正在同步歌单...`,
+          );
+          try {
+            const synced = await syncPlatformAccount(res.account);
+            callbacksRef.current.onAccountSynced(synced);
+          } catch (syncErr) {
+            callbacksRef.current.onStatusMessage(
+              syncErr instanceof Error ? syncErr.message : '账号已连接，请点击「同步数据」重试',
+            );
+          }
+        }
+      } catch (err) {
+        if (manual) {
+          setErrorMsg(err instanceof Error ? err.message : '登录状态检测失败，请稍后重试');
+        }
+      } finally {
+        pollInFlightRef.current = false;
+        if (manual) {
+          setCheckingQr(false);
+        }
+      }
+    },
+    [meta.name, platform, stopPolling],
+  );
 
   useEffect(() => {
     setErrorMsg(null);
@@ -148,45 +207,38 @@ export function PlatformConnectPane({
       stopPolling();
       return;
     }
-    let cancelled = false;
     pollTimerRef.current = window.setInterval(() => {
-      void pollPlatformQr(platform, qrSession.token)
-        .then(async (res) => {
-          if (cancelled) return;
-          setQrStatus(res.message);
-          if (res.status === 'expired') {
-            stopPolling();
-          } else if (res.status === 'confirmed' && res.account) {
-            stopPolling();
-            onAccountConnected(res.account);
-            onStatusMessage(`已连接 ${meta.name} · ${res.account.nickname}，正在同步歌单...`);
-            try {
-              const synced = await syncPlatformAccount(res.account);
-              onAccountSynced(synced);
-            } catch (syncErr) {
-              onStatusMessage(
-                syncErr instanceof Error ? syncErr.message : '账号已连接，请点击「同步数据」重试',
-              );
-            }
-          }
-        })
-        .catch(() => {
-          /* ignore transient poll error */
-        });
-    }, 2600);
-    return () => {
-      cancelled = true;
-      stopPolling();
-    };
-  }, [account, meta.name, mode, onAccountConnected, onAccountSynced, onStatusMessage, platform, qrSession, stopPolling]);
+      void pollOnce(qrSession, false);
+    }, 2200);
 
-  const handleSaveQr = () => {
+    const handleResumeCheck = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void pollOnce(qrSession, false);
+      }
+    };
+    window.addEventListener('focus', handleResumeCheck);
+    document.addEventListener('visibilitychange', handleResumeCheck);
+
+    return () => {
+      stopPolling();
+      window.removeEventListener('focus', handleResumeCheck);
+      document.removeEventListener('visibilitychange', handleResumeCheck);
+    };
+  }, [account, mode, pollOnce, qrSession, stopPolling]);
+
+  const handleSaveQr = async () => {
     if (!qrSession?.qrImageDataUrl) return;
-    const link = document.createElement('a');
-    link.href = qrSession.qrImageDataUrl;
-    link.download = `sonra-${platform}-qr.png`;
-    link.click();
-    onStatusMessage(`已保存 ${meta.name} 登录二维码，可在对应 App 扫一扫选择相册图片`);
+    try {
+      await audioEngine.saveImageToGallery(
+        qrSession.qrImageDataUrl,
+        `sonra-${platform}-qr-${Date.now()}.png`,
+      );
+      callbacksRef.current.onStatusMessage(
+        `已保存 ${meta.name} 登录二维码到相册，请打开 ${meta.name} App 扫一扫识别后返回本页`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '保存二维码失败，请手动截图后扫码');
+    }
   };
 
   const handleSyncNow = async () => {
@@ -393,11 +445,20 @@ export function PlatformConnectPane({
               <button
                 type="button"
                 disabled={!qrSession}
-                onClick={handleSaveQr}
+                onClick={() => void handleSaveQr()}
                 className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11.5px] text-white/90 disabled:opacity-45"
               >
                 <Download className="h-3.5 w-3.5" />
                 保存二维码
+              </button>
+              <button
+                type="button"
+                disabled={!qrSession || checkingQr}
+                onClick={() => qrSession && void pollOnce(qrSession, true)}
+                className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11.5px] text-emerald-200/95 disabled:opacity-45"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {checkingQr ? '检测中...' : '我已扫码'}
               </button>
               <button
                 type="button"
