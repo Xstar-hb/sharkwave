@@ -1,9 +1,27 @@
+import { getOptimizedArtworkUrl } from './artworkUrl';
+
 const colorCache = new Map<string, string>();
+const MAX_COLOR_CACHE = 400;
+
+function setCachedColor(key: string, hex: string) {
+  if (colorCache.size >= MAX_COLOR_CACHE) {
+    const oldest = colorCache.keys().next().value;
+    if (oldest !== undefined) {
+      colorCache.delete(oldest);
+    }
+  }
+  colorCache.set(key, hex);
+}
 
 function toHex(n: number): string {
   return Math.max(0, Math.min(255, Math.round(n)))
     .toString(16)
     .padStart(2, '0');
+}
+
+export function getCachedArtworkDominantColor(artworkUrl: string | undefined): string | null {
+  if (!artworkUrl) return null;
+  return colorCache.get(artworkUrl) ?? null;
 }
 
 /**
@@ -21,6 +39,8 @@ export async function extractArtworkDominantColor(
   if (cached) {
     return cached;
   }
+
+  const sampleSrc = getOptimizedArtworkUrl(artworkUrl, 96);
 
   return new Promise<string>((resolve) => {
     const img = new Image();
@@ -72,7 +92,7 @@ export async function extractArtworkDominantColor(
           return;
         }
         const hex = `#${toHex(rSum / weightSum)}${toHex(gSum / weightSum)}${toHex(bSum / weightSum)}`;
-        colorCache.set(artworkUrl, hex);
+        setCachedColor(artworkUrl, hex);
         resolve(hex);
       } catch {
         resolve(fallbackColor);
@@ -84,6 +104,6 @@ export async function extractArtworkDominantColor(
       resolve(fallbackColor);
     };
 
-    img.src = artworkUrl;
+    img.src = sampleSrc;
   });
 }

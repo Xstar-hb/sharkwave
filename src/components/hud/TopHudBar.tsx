@@ -47,6 +47,7 @@ export function TopHudBar({
   return (
     <header
       data-immersive-hidden={immersiveHidden ? 'true' : 'false'}
+      style={{ transform: 'translateZ(0)' }}
       className={[
         'hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
         immersiveHidden ? '-translate-y-4 opacity-0' : 'translate-y-0 opacity-100',

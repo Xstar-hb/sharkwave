@@ -1,5 +1,13 @@
 import { Disc3, Pause, Play } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
+import {
+  COAST_HANDOFF_SPEED,
+  computeReleaseVelocity,
+  planFlickLanding,
+  type FlickPlan,
+  type PointerSample,
+} from '../../lib/coverFlowPhysics';
 import type { AlbumCard } from '../../types/music';
 
 interface CoverFlowStageProps {
@@ -15,6 +23,8 @@ interface CoverFlowStageProps {
 }
 
 const MAX_VISIBLE_OFFSET = 8;
+const MOUNT_BUFFER_OFFSET = MAX_VISIBLE_OFFSET + 3;
+const MAX_REFLECT_OFFSET = 4;
 
 const OFFSET_SLOTS = [
   { tx: 0, rotateY: 0, scale: 1, opacity: 1, dim: 0 },
@@ -28,8 +38,6 @@ const OFFSET_SLOTS = [
   { tx: 2.46, rotateY: -59, scale: 0.53, opacity: 0.2, dim: 0.67 },
 ] as const;
 
-const DRAG_PX_PER_CARD = 128;
-
 export function wrapCardOffset(rawOffset: number, count: number): number {
   if (count < 9) {
     return rawOffset;
@@ -42,10 +50,32 @@ export function wrapCardOffset(rawOffset: number, count: number): number {
   return wrapped;
 }
 
-function getCardGeometry(effectiveOffset: number) {
+interface CardGeometry {
+  tx: number;
+  rotateY: number;
+  scale: number;
+  opacity: number;
+  dim: number;
+  zIndex: number;
+  visible: boolean;
+}
+
+function getCardGeometry(effectiveOffset: number, cardCount = 20): CardGeometry {
   const abs = Math.abs(effectiveOffset);
-  if (!Number.isFinite(abs) || abs > MAX_VISIBLE_OFFSET + 0.65) {
-    return null;
+  // Prevent wrap-around seam teleportation when 9 <= cardCount <= 16 by fading out before half-deck
+  const maxVisibleRadius =
+    cardCount >= 9 ? Math.min(MAX_VISIBLE_OFFSET, cardCount / 2 - 0.55) : MAX_VISIBLE_OFFSET;
+  if (!Number.isFinite(abs) || abs > maxVisibleRadius + 0.45) {
+    const sign = effectiveOffset >= 0 ? 1 : -1;
+    return {
+      tx: sign * 2.7,
+      rotateY: sign * -60,
+      scale: 0.48,
+      opacity: 0,
+      dim: 0.7,
+      zIndex: 0,
+      visible: false,
+    };
   }
 
   const sign = effectiveOffset === 0 ? 0 : effectiveOffset > 0 ? 1 : -1;
@@ -61,25 +91,32 @@ function getCardGeometry(effectiveOffset: number) {
   const tx = sign * lerp(low.tx, high.tx);
   const rotateY = sign * lerp(low.rotateY, high.rotateY);
   const scale = lerp(low.scale, high.scale);
-  const opacity = lerp(low.opacity, high.opacity);
+  let opacity = lerp(low.opacity, high.opacity);
+  if (abs > maxVisibleRadius - 0.8) {
+    const fadeFactor = Math.max(0, Math.min(1, (maxVisibleRadius + 0.45 - abs) / 1.25));
+    opacity *= fadeFactor;
+  }
   const dim = lerp(low.dim, high.dim);
   const zIndex = Math.max(1, 40 - Math.round(abs * 4));
 
-  return { tx, rotateY, scale, opacity, dim, zIndex };
+  return { tx, rotateY, scale, opacity, dim, zIndex, visible: opacity > 0.01 };
 }
 
 function buildCardTransform(geometry: { tx: number; rotateY: number; scale: number }): string {
   // Align every flanking sleeve bottom flush with the obsidian reflection plane.
-  return `perspective(1280px) translateX(calc(-50% + ${geometry.tx} * var(--card-size))) translateY(calc((1 - ${geometry.scale}) * 0.5 * var(--card-size))) rotateY(${geometry.rotateY}deg) scale(${geometry.scale})`;
+  return `perspective(1280px) translate3d(calc(-50% + ${geometry.tx.toFixed(4)} * var(--card-size)), calc((1 - ${geometry.scale.toFixed(4)}) * 0.5 * var(--card-size)), 0px) rotateY(${geometry.rotateY.toFixed(2)}deg) scale(${geometry.scale.toFixed(4)})`;
 }
 
 function CardSurface({ card, isHero }: { card: AlbumCard; isHero: boolean }) {
-  if (card.artwork) {
+  const optimizedSrc = getOptimizedArtworkUrl(card.artwork, 360);
+  if (optimizedSrc) {
     return (
       <img
-        src={card.artwork}
+        src={optimizedSrc}
         alt={card.title}
         draggable={false}
+        decoding="async"
+        loading="eager"
         className="h-full w-full object-cover"
       />
     );
@@ -94,11 +131,6 @@ function CardSurface({ card, isHero }: { card: AlbumCard; isHero: boolean }) {
       <Disc3 className={isHero ? 'h-12 w-12' : 'h-8 w-8'} strokeWidth={1.3} />
     </div>
   );
-}
-
-interface PointerSample {
-  x: number;
-  t: number;
 }
 
 export function CoverFlowStage({
@@ -116,13 +148,24 @@ export function CoverFlowStage({
     cards.length > 0 ? Math.min(Math.max(0, activeIndex), cards.length - 1) : 0;
   const activeCard = cards[safeIndex] ?? null;
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const cardNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const dimNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const reflectNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const reflectDimNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
   const pointerStartXRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
+  const capturedPointerRef = useRef(false);
+  const wasMovingOnPointerDownRef = useRef(false);
   const dragStartPosRef = useRef(safeIndex);
+  const dragPxPerCardRef = useRef(114);
   const hasDraggedRef = useRef(false);
+  const resetDragFlagTimerRef = useRef<number | null>(null);
   const samplesRef = useRef<PointerSample[]>([]);
   const lastWheelAtRef = useRef(0);
 
-  // Continuous visual camera position in card-index coordinates for 60fps spring-inertia physics
+  // Continuous visual camera position in card-index coordinates (mutated directly in RAF)
   const visualPosRef = useRef(safeIndex);
   const velocityRef = useRef(0);
   const targetPosRef = useRef(safeIndex);
@@ -132,17 +175,16 @@ export function CoverFlowStage({
   const prevSettledIndexRef = useRef(safeIndex);
   const settleTimerRef = useRef<number | null>(null);
   const pendingAutoPlayIdxRef = useRef<number | null>(null);
+  const motionDrivenByUserRef = useRef(false);
 
-  const [visualPos, setVisualPos] = useState(safeIndex);
+  // React state only updates on integer slot crossings or interaction phase changes (zero 60fps reconciliation)
+  const [renderCenter, setRenderCenter] = useState(safeIndex);
   const [isDragging, setIsDragging] = useState(false);
+  const [hasMovedDuringDrag, setHasMovedDuringDrag] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
 
-  const stopSpring = useCallback(() => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-  }, []);
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
 
   const wrapIndex = useCallback(
     (idx: number) => {
@@ -155,38 +197,130 @@ export function CoverFlowStage({
     [cards.length],
   );
 
-  const startSpringTo = useCallback(
-    (targetIdx: number, initialVelocity = 0, triggerAutoPlay = false) => {
-      stopSpring();
-      targetPosRef.current = targetIdx;
-      velocityRef.current = initialVelocity;
+  // Apply 3D CoverFlow transforms directly to mounted DOM nodes without triggering React re-renders
+  const applyVisualPositionToDom = useCallback(
+    (pos: number) => {
+      const list = cardsRef.current;
+      const count = list.length;
+      if (count === 0) return;
+
+      const centerSlot = wrapIndex(Math.round(pos));
+      const minBound = count >= 9 ? -MOUNT_BUFFER_OFFSET : Math.max(0, centerSlot - MOUNT_BUFFER_OFFSET);
+      const maxBound = count >= 9 ? MOUNT_BUFFER_OFFSET : Math.min(count - 1, centerSlot + MOUNT_BUFFER_OFFSET);
+
+      const updateSlot = (idx: number) => {
+        const card = list[idx];
+        if (!card) return;
+        const offset = wrapCardOffset(idx - pos, count);
+        const geo = getCardGeometry(offset, count);
+
+        const el = cardNodeMapRef.current.get(card.id);
+        if (el) {
+          el.style.transform = buildCardTransform(geo);
+          el.style.opacity = geo.visible ? geo.opacity.toFixed(3) : '0';
+          el.style.zIndex = String(geo.zIndex);
+          el.style.pointerEvents = geo.visible ? 'auto' : 'none';
+        }
+        const dimEl = dimNodeMapRef.current.get(card.id);
+        if (dimEl) {
+          dimEl.style.opacity = geo.dim > 0.01 ? geo.dim.toFixed(3) : '0';
+        }
+
+        const relEl = reflectNodeMapRef.current.get(card.id);
+        if (relEl) {
+          const reflectVisible = geo.visible && Math.abs(offset) <= MAX_REFLECT_OFFSET + 0.45;
+          relEl.style.transform = buildCardTransform(geo);
+          relEl.style.opacity = reflectVisible ? geo.opacity.toFixed(3) : '0';
+          relEl.style.zIndex = String(geo.zIndex);
+        }
+        const relDimEl = reflectDimNodeMapRef.current.get(card.id);
+        if (relDimEl) {
+          relDimEl.style.opacity =
+            geo.dim > 0.01 ? Math.min(0.72, geo.dim + 0.08).toFixed(3) : '0';
+        }
+      };
+
+      if (count <= MOUNT_BUFFER_OFFSET * 2 + 1) {
+        for (let idx = 0; idx < count; idx += 1) {
+          updateSlot(idx);
+        }
+      } else if (count >= 9) {
+        for (let d = minBound; d <= maxBound; d += 1) {
+          updateSlot(((centerSlot + d) % count + count) % count);
+        }
+      } else {
+        for (let idx = minBound; idx <= maxBound; idx += 1) {
+          updateSlot(idx);
+        }
+      }
+    },
+    [wrapIndex],
+  );
+
+  const stopPhysics = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const startPhysics = useCallback(
+    (plan: FlickPlan, triggerAutoPlay: boolean, drivenByUser: boolean) => {
+      stopPhysics();
+      targetPosRef.current = plan.targetUnwrapped;
+      velocityRef.current = plan.initialVelocity;
       lastFrameAtRef.current = performance.now();
+      motionDrivenByUserRef.current = drivenByUser;
       setIsSettling(true);
 
-      const finalWrapped = wrapIndex(Math.round(targetIdx));
+      let phase: 'coast' | 'spring' = plan.useCoast ? 'coast' : 'spring';
+      const finalWrapped = wrapIndex(Math.round(plan.targetUnwrapped));
       pendingAutoPlayIdxRef.current = triggerAutoPlay ? finalWrapped : null;
 
       const step = (now: number) => {
-        const dt = Math.min(0.032, Math.max(0.008, (now - lastFrameAtRef.current) / 1000));
+        const dt = Math.min(0.032, Math.max(0.006, (now - lastFrameAtRef.current) / 1000));
         lastFrameAtRef.current = now;
 
-        // Under-damped Apple-style spring: responsive velocity tracking + subtle crisp bounce
-        const stiffness = 215;
-        const damping = 19.5;
-        const displacement = visualPosRef.current - targetPosRef.current;
-        const accel = -stiffness * displacement - damping * velocityRef.current;
+        if (phase === 'coast') {
+          // Phase 1: True velocity-proportional exponential deceleration (feels directly tied to flick speed)
+          visualPosRef.current += velocityRef.current * dt;
+          velocityRef.current *= Math.exp(-plan.coastFriction * dt);
 
-        velocityRef.current += accel * dt;
-        visualPosRef.current += velocityRef.current * dt;
+          const remaining = targetPosRef.current - visualPosRef.current;
+          const movingAwayOrPast =
+            Math.sign(remaining) !== Math.sign(velocityRef.current) &&
+            Math.abs(remaining) > 0.02;
+
+          if (
+            Math.abs(velocityRef.current) <= plan.handoffSpeed ||
+            Math.abs(remaining) <= 0.34 ||
+            movingAwayOrPast
+          ) {
+            phase = 'spring';
+          }
+        } else {
+          // Phase 2: Under-damped Apple magnetic spring for subtle crisp overshoot & elastic rebound
+          const stiffness = 205;
+          const damping = 16.5;
+          const displacement = visualPosRef.current - targetPosRef.current;
+          const accel = -stiffness * displacement - damping * velocityRef.current;
+
+          velocityRef.current += accel * dt;
+          visualPosRef.current += velocityRef.current * dt;
+        }
+
+        applyVisualPositionToDom(visualPosRef.current);
 
         const crossed = wrapIndex(Math.round(visualPosRef.current));
         if (crossed !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossed;
           onHapticTick?.();
+          setRenderCenter(crossed);
         }
 
         const settled =
-          Math.abs(visualPosRef.current - targetPosRef.current) < 0.006 &&
+          phase === 'spring' &&
+          Math.abs(visualPosRef.current - targetPosRef.current) < 0.005 &&
           Math.abs(velocityRef.current) < 0.04;
 
         if (settled) {
@@ -194,13 +328,15 @@ export function CoverFlowStage({
           targetPosRef.current = finalWrapped;
           velocityRef.current = 0;
           rafRef.current = null;
-          setVisualPos(finalWrapped);
+          motionDrivenByUserRef.current = false;
+          applyVisualPositionToDom(finalWrapped);
+          setRenderCenter(finalWrapped);
           setIsSettling(false);
 
           if (pendingAutoPlayIdxRef.current !== null) {
             const playIdx = pendingAutoPlayIdxRef.current;
             pendingAutoPlayIdxRef.current = null;
-            const settledCard = cards[playIdx];
+            const settledCard = cardsRef.current[playIdx];
             if (settledCard && settledCard.tracks.length > 0) {
               onAutoPlayCard?.(settledCard);
             }
@@ -208,48 +344,73 @@ export function CoverFlowStage({
           return;
         }
 
-        setVisualPos(visualPosRef.current);
         rafRef.current = window.requestAnimationFrame(step);
       };
 
       rafRef.current = window.requestAnimationFrame(step);
     },
-    [cards, onAutoPlayCard, onHapticTick, stopSpring, wrapIndex],
+    [applyVisualPositionToDom, onAutoPlayCard, onHapticTick, stopPhysics, wrapIndex],
   );
 
-  // Keep visualPos bounded if the visible card list length changes (e.g., switching tabs/filters)
-  const prevLenRef = useRef(cards.length);
+  // Preload optimized nearby artwork thumbnails into browser cache to prevent mid-flick decode pops
   useEffect(() => {
-    if (prevLenRef.current !== cards.length) {
-      prevLenRef.current = cards.length;
-      stopSpring();
+    if (typeof Image === 'undefined' || cards.length === 0) return;
+    const radius = Math.min(10, Math.floor(cards.length / 2));
+    for (let d = -radius; d <= radius; d += 1) {
+      const idx = wrapIndex(renderCenter + d);
+      const src = getOptimizedArtworkUrl(cards[idx]?.artwork, 360);
+      if (src && !src.startsWith('data:')) {
+        const pre = new Image();
+        pre.decoding = 'async';
+        pre.src = src;
+      }
+    }
+  }, [cards, renderCenter, wrapIndex]);
+
+  // Reset physics cleanly when the card deck changes (tab/filter/source switch)
+  const deckKey = `${cards.length}:${cards[0]?.id ?? ''}:${cards[cards.length - 1]?.id ?? ''}`;
+  const prevDeckKeyRef = useRef(deckKey);
+  useEffect(() => {
+    if (prevDeckKeyRef.current !== deckKey) {
+      prevDeckKeyRef.current = deckKey;
+      stopPhysics();
       pendingAutoPlayIdxRef.current = null;
+      motionDrivenByUserRef.current = false;
       visualPosRef.current = safeIndex;
       targetPosRef.current = safeIndex;
       prevSettledIndexRef.current = safeIndex;
       lastHapticSlotRef.current = safeIndex;
-      setVisualPos(safeIndex);
+      setRenderCenter(safeIndex);
       setIsSettling(false);
     }
-  }, [cards.length, safeIndex, stopSpring]);
+  }, [deckKey, safeIndex, stopPhysics]);
 
   // Sync external activeIndex changes (keyboard arrows, scrubber, random pick, gravity mode)
   useEffect(() => {
     if (prevSettledIndexRef.current !== safeIndex) {
-      const previouslyTicked = lastHapticSlotRef.current === safeIndex;
       prevSettledIndexRef.current = safeIndex;
 
       if (!isDragging) {
-        if (!previouslyTicked) {
-          lastHapticSlotRef.current = safeIndex;
-          onHapticTick?.();
-        }
-        // Only run spring animation if visualPos isn't already targeting safeIndex via flick
         const currentTargetWrapped = wrapIndex(Math.round(targetPosRef.current));
-        if (rafRef.current === null || currentTargetWrapped !== safeIndex) {
+        const isTrulyExternal = rafRef.current === null || currentTargetWrapped !== safeIndex;
+        if (isTrulyExternal) {
+          if (lastHapticSlotRef.current !== safeIndex) {
+            lastHapticSlotRef.current = safeIndex;
+            onHapticTick?.();
+          }
           const delta = wrapCardOffset(safeIndex - visualPosRef.current, cards.length);
-          targetPosRef.current = visualPosRef.current + delta;
-          startSpringTo(targetPosRef.current, velocityRef.current, false);
+          const nextTarget = visualPosRef.current + delta;
+          startPhysics(
+            {
+              targetUnwrapped: nextTarget,
+              initialVelocity: Math.max(-4, Math.min(4, velocityRef.current)),
+              useCoast: false,
+              coastFriction: 3.1,
+              handoffSpeed: COAST_HANDOFF_SPEED,
+            },
+            false,
+            false,
+          );
         }
       }
 
@@ -264,37 +425,66 @@ export function CoverFlowStage({
         }
       }, 300);
     }
-  }, [cards.length, isDragging, onHapticTick, safeIndex, startSpringTo, wrapIndex]);
+  }, [cards.length, isDragging, onHapticTick, safeIndex, startPhysics, wrapIndex]);
+
+  // Ensure freshly mounted cards in the buffer window receive exact inline geometry before paint
+  useLayoutEffect(() => {
+    applyVisualPositionToDom(visualPosRef.current);
+  }, [applyVisualPositionToDom, renderCenter, cards]);
 
   useEffect(() => {
     return () => {
-      stopSpring();
+      stopPhysics();
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
+      if (resetDragFlagTimerRef.current !== null) {
+        window.clearTimeout(resetDragFlagTimerRef.current);
+      }
     };
-  }, [stopSpring]);
+  }, [stopPhysics]);
+
+  const measurePxPerCard = useCallback(() => {
+    const stageH = stageRef.current?.clientHeight ?? 0;
+    if (stageH > 60) {
+      return Math.max(88, Math.min(132, stageH * 0.72));
+    }
+    return 112;
+  }, []);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
-      if ((e.button !== 0 && e.pointerType === 'mouse') || !Number.isFinite(e.clientX)) {
+      if (
+        pointerStartXRef.current !== null ||
+        (e.button !== 0 && e.pointerType === 'mouse') ||
+        !Number.isFinite(e.clientX)
+      ) {
         return;
       }
-      stopSpring();
+      wasMovingOnPointerDownRef.current = rafRef.current !== null;
+      stopPhysics();
       pendingAutoPlayIdxRef.current = null;
+      motionDrivenByUserRef.current = true;
+
       if (cards.length >= 9) {
         const normalized = ((visualPosRef.current % cards.length) + cards.length) % cards.length;
         visualPosRef.current = normalized;
-        setVisualPos(normalized);
+        applyVisualPositionToDom(normalized);
+        setRenderCenter(wrapIndex(Math.round(normalized)));
       }
+
+      dragPxPerCardRef.current = measurePxPerCard();
       pointerStartXRef.current = e.clientX;
+      activePointerIdRef.current = Number.isFinite(e.pointerId) ? e.pointerId : null;
+      capturedPointerRef.current = false;
       dragStartPosRef.current = visualPosRef.current;
       hasDraggedRef.current = false;
       samplesRef.current = [{ x: e.clientX, t: performance.now() }];
       lastHapticSlotRef.current = wrapIndex(Math.round(visualPosRef.current));
+      setHasMovedDuringDrag(false);
       setIsDragging(true);
     },
-    [cards.length, stopSpring, wrapIndex],
+    [applyVisualPositionToDom, cards.length, measurePxPerCard, stopPhysics, wrapIndex],
   );
 
   const handlePointerMove = useCallback(
@@ -302,116 +492,150 @@ export function CoverFlowStage({
       if (pointerStartXRef.current === null || !Number.isFinite(e.clientX)) {
         return;
       }
+      if (
+        activePointerIdRef.current !== null &&
+        Number.isFinite(e.pointerId) &&
+        e.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
       const now = performance.now();
       const deltaPx = e.clientX - pointerStartXRef.current;
-      if (Math.abs(deltaPx) > 6) {
-        hasDraggedRef.current = true;
+      if (Math.abs(deltaPx) > 5) {
+        if (!hasDraggedRef.current) {
+          hasDraggedRef.current = true;
+          setHasMovedDuringDrag(true);
+        }
+        // Only capture pointer once a genuine drag begins so normal child button clicks never get swallowed
+        if (
+          !capturedPointerRef.current &&
+          typeof e.currentTarget.setPointerCapture === 'function' &&
+          Number.isFinite(e.pointerId)
+        ) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            capturedPointerRef.current = true;
+          } catch {
+            // Ignore synthetic events without active pointer id
+          }
+        }
       }
 
       samplesRef.current.push({ x: e.clientX, t: now });
-      while (samplesRef.current.length > 6 && now - samplesRef.current[0].t > 100) {
+      while (samplesRef.current.length > 2 && now - samplesRef.current[0].t > 80) {
         samplesRef.current.shift();
       }
 
-      let nextPos = dragStartPosRef.current - deltaPx / DRAG_PX_PER_CARD;
+      const pxPerCard = dragPxPerCardRef.current;
+      let nextPos = dragStartPosRef.current - deltaPx / pxPerCard;
 
-      // Rubber-band edge bounce resistance when card count doesn't wrap
+      // Rubber-band edge resistance when card count doesn't wrap
       if (cards.length < 9 && cards.length > 0) {
         const maxIdx = cards.length - 1;
         if (nextPos < 0) {
-          nextPos = nextPos * 0.32;
+          nextPos = nextPos * 0.3;
         } else if (nextPos > maxIdx) {
-          nextPos = maxIdx + (nextPos - maxIdx) * 0.32;
+          nextPos = maxIdx + (nextPos - maxIdx) * 0.3;
         }
       }
 
       visualPosRef.current = nextPos;
-      setVisualPos(nextPos);
+      applyVisualPositionToDom(nextPos);
 
       if (cards.length > 1) {
         const crossedSlot = wrapIndex(Math.round(nextPos));
         if (crossedSlot !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossedSlot;
           onHapticTick?.();
+          setRenderCenter(crossedSlot);
         }
       }
     },
-    [cards.length, onHapticTick, wrapIndex],
+    [applyVisualPositionToDom, cards.length, onHapticTick, wrapIndex],
   );
 
   const finishDrag = useCallback(
-    (endClientX?: number) => {
+    (endClientX?: number, pointerId?: number) => {
       if (pointerStartXRef.current === null) {
         return;
       }
+      if (
+        activePointerIdRef.current !== null &&
+        typeof pointerId === 'number' &&
+        Number.isFinite(pointerId) &&
+        pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      const now = performance.now();
       const finalX =
         typeof endClientX === 'number' && Number.isFinite(endClientX)
           ? endClientX
           : samplesRef.current[samplesRef.current.length - 1]?.x ?? pointerStartXRef.current;
       const totalDeltaPx = finalX - pointerStartXRef.current;
-
-      // Estimate finger release velocity (cards per second) from recent pointer history
-      let velocityCardsPerSec = 0;
-      const samples = samplesRef.current;
-      if (samples.length >= 2) {
-        const first = samples[0];
-        const last = samples[samples.length - 1];
-        const elapsedMs = last.t - first.t;
-        const staleHoldMs = performance.now() - last.t;
-        if (elapsedMs >= 16 && staleHoldMs <= 90) {
-          const dtSec = elapsedMs / 1000;
-          const vxPxPerSec = (last.x - first.x) / dtSec;
-          velocityCardsPerSec = Math.max(-18, Math.min(18, -vxPxPerSec / DRAG_PX_PER_CARD));
-        }
-      }
+      const velocityCardsPerSec = computeReleaseVelocity(
+        samplesRef.current,
+        now,
+        dragPxPerCardRef.current,
+      );
 
       pointerStartXRef.current = null;
+      activePointerIdRef.current = null;
+      capturedPointerRef.current = false;
       samplesRef.current = [];
       setIsDragging(false);
+      setHasMovedDuringDrag(false);
+
+      // Clear drag-suppression flag right after the current click turn so keyboard Enter/Space stays active
+      if (resetDragFlagTimerRef.current !== null) {
+        window.clearTimeout(resetDragFlagTimerRef.current);
+      }
+      resetDragFlagTimerRef.current = window.setTimeout(() => {
+        resetDragFlagTimerRef.current = null;
+        hasDraggedRef.current = false;
+        wasMovingOnPointerDownRef.current = false;
+      }, 0);
 
       if (cards.length <= 1) {
-        startSpringTo(0, 0, false);
+        startPhysics(
+          {
+            targetUnwrapped: 0,
+            initialVelocity: 0,
+            useCoast: false,
+            coastFriction: 3.1,
+            handoffSpeed: COAST_HANDOFF_SPEED,
+          },
+          false,
+          false,
+        );
         return;
       }
 
       const dragBaseIndex = Math.round(dragStartPosRef.current);
+      const plan = planFlickLanding({
+        currentPos: visualPosRef.current,
+        dragBaseIndex,
+        totalDeltaPx,
+        velocityCardsPerSec,
+        cardCount: cards.length,
+      });
 
-      // Project velocity-proportional inertial landing slot (slow drag -> 1 card, fast flick -> 2-6 cards)
-      const momentumCards = velocityCardsPerSec * 0.16;
-      let projected = visualPosRef.current + momentumCards;
-
-      // Guarantee single-card advance on deliberate short swipe
-      if (Math.abs(totalDeltaPx) >= 40 && Math.round(projected) === dragBaseIndex) {
-        projected = dragBaseIndex + (totalDeltaPx < 0 ? 1 : -1);
-      }
-
-      let snappedUnwrapped = Math.round(projected);
-      if (cards.length < 9) {
-        snappedUnwrapped = Math.min(Math.max(0, snappedUnwrapped), cards.length - 1);
-      } else {
-        const maxJump = Math.min(cards.length - 1, 9);
-        const deltaJump = snappedUnwrapped - dragBaseIndex;
-        if (Math.abs(deltaJump) > maxJump) {
-          snappedUnwrapped = dragBaseIndex + Math.sign(deltaJump) * maxJump;
-        }
-      }
-
-      const wrappedTarget = wrapIndex(snappedUnwrapped);
+      const wrappedTarget = wrapIndex(plan.targetUnwrapped);
       const changed = wrappedTarget !== safeIndex;
 
       if (changed) {
         onIndexChange(wrappedTarget);
       }
-      startSpringTo(snappedUnwrapped, velocityCardsPerSec, changed);
+      startPhysics(plan, changed, true);
     },
-    [cards.length, onIndexChange, safeIndex, startSpringTo, wrapIndex],
+    [cards.length, onIndexChange, safeIndex, startPhysics, wrapIndex],
   );
 
-  // Guard against pointer releases occurring over z-50 HUD pills or outside the stage
+  // Guard against pointer releases occurring outside the stage
   useEffect(() => {
     if (!isDragging) return;
-    const onGlobalUp = (e: PointerEvent) => finishDrag(e.clientX);
-    const onGlobalCancel = () => finishDrag();
+    const onGlobalUp = (e: PointerEvent) => finishDrag(e.clientX, e.pointerId);
+    const onGlobalCancel = (e: PointerEvent) => finishDrag(undefined, e.pointerId);
     window.addEventListener('pointerup', onGlobalUp);
     window.addEventListener('pointercancel', onGlobalCancel);
     return () => {
@@ -438,10 +662,44 @@ export function CoverFlowStage({
       if (next !== safeIndex) {
         onIndexChange(next);
         const stepDelta = wrapCardOffset(next - visualPosRef.current, cards.length);
-        startSpringTo(visualPosRef.current + stepDelta, stepDelta * 3.5, true);
+        startPhysics(
+          {
+            targetUnwrapped: visualPosRef.current + stepDelta,
+            initialVelocity: stepDelta * 3.8,
+            useCoast: false,
+            coastFriction: 3.1,
+            handoffSpeed: COAST_HANDOFF_SPEED,
+          },
+          true,
+          true,
+        );
       }
     },
-    [cards.length, onIndexChange, safeIndex, startSpringTo, wrapIndex],
+    [cards.length, onIndexChange, safeIndex, startPhysics, wrapIndex],
+  );
+
+  // Buffered mounted window (recomputes ONLY when integer renderCenter changes, never at 60fps)
+  const mountedItems = useMemo(() => {
+    if (cards.length === 0) return [];
+    const seen = new Set<string>();
+    const out: Array<{ card: AlbumCard; index: number; approxOffset: number }> = [];
+    const radius = Math.min(MOUNT_BUFFER_OFFSET, cards.length - 1);
+    for (let d = -radius; d <= radius; d += 1) {
+      const idx = cards.length >= 9
+        ? ((renderCenter + d) % cards.length + cards.length) % cards.length
+        : renderCenter + d;
+      if (idx < 0 || idx >= cards.length) continue;
+      const card = cards[idx];
+      if (!card || seen.has(card.id)) continue;
+      seen.add(card.id);
+      out.push({ card, index: idx, approxOffset: d });
+    }
+    return out;
+  }, [cards, renderCenter]);
+
+  const reflectItems = useMemo(
+    () => mountedItems.filter((item) => Math.abs(item.approxOffset) <= MAX_REFLECT_OFFSET + 2),
+    [mountedItems],
   );
 
   if (!activeCard) {
@@ -474,34 +732,28 @@ export function CoverFlowStage({
     );
   }
 
-  const displayIdx = wrapIndex(Math.round(visualPos));
-  const displayCard = isDragging ? (cards[displayIdx] ?? activeCard) : activeCard;
+  const displayCard =
+    isDragging || (isSettling && motionDrivenByUserRef.current)
+      ? (cards[renderCenter] ?? activeCard)
+      : activeCard;
   const isHeroPlaying = currentCardId === activeCard.id && isPlaying;
-  const isMoving =
-    (isDragging && Math.abs(visualPos - dragStartPosRef.current) > 0.04) || isSettling;
+  const isMoving = hasMovedDuringDrag || isSettling;
   const showPlayControl = !isMoving;
   const heroArtist = displayCard.tracks[0]?.artist || displayCard.subtitle;
-
-  const visibleItems = cards
-    .map((card, index) => {
-      const effectiveOffset = wrapCardOffset(index - visualPos, cards.length);
-      const geometry = getCardGeometry(effectiveOffset);
-      return geometry ? { card, index, effectiveOffset, geometry } : null;
-    })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
   return (
     <section
       aria-label="3D 唱片舞台"
-      className="relative z-10 flex h-full w-full touch-pan-y items-center justify-center overflow-hidden"
+      className="relative z-10 flex h-full w-full touch-none select-none items-center justify-center overflow-hidden"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={(e) => finishDrag(e.clientX)}
-      onPointerCancel={() => finishDrag()}
+      onPointerUp={(e) => finishDrag(e.clientX, e.pointerId)}
+      onPointerCancel={(e) => finishDrag(undefined, e.pointerId)}
       onWheel={handleWheel}
     >
       {/* Centered stage geometry container */}
       <div
+        ref={stageRef}
         className="relative w-full"
         style={{
           height: 'var(--card-size)',
@@ -524,20 +776,29 @@ export function CoverFlowStage({
           </p>
         </div>
 
-        {/* Upper shelf cards (60fps spring-driven flat sibling transforms) */}
+        {/* Upper shelf cards (direct-DOM 60fps GPU transforms, zero mid-flick React re-renders) */}
         <div className="relative h-full w-full">
-          {visibleItems.map(({ card, index, effectiveOffset, geometry }) => {
-            const isHero = Math.abs(effectiveOffset) < 0.35;
+          {mountedItems.map(({ card, index, approxOffset }) => {
+            const isHero = approxOffset === 0;
+            const initialOffset = wrapCardOffset(index - visualPosRef.current, cards.length);
+            const initialGeo = getCardGeometry(initialOffset, cards.length);
 
             return (
               <div
                 key={card.id}
+                ref={(node) => {
+                  if (node) {
+                    cardNodeMapRef.current.set(card.id, node);
+                  } else {
+                    cardNodeMapRef.current.delete(card.id);
+                  }
+                }}
                 role={isHero ? undefined : 'button'}
                 aria-hidden={isHero ? true : undefined}
                 tabIndex={isHero ? -1 : 0}
                 aria-label={isHero ? undefined : `切换到 ${card.title}`}
                 onClick={(e) => {
-                  if (hasDraggedRef.current) {
+                  if (hasDraggedRef.current || wasMovingOnPointerDownRef.current) {
                     e.preventDefault();
                     return;
                   }
@@ -546,7 +807,22 @@ export function CoverFlowStage({
                   } else {
                     onIndexChange(index);
                     const stepDelta = wrapCardOffset(index - visualPosRef.current, cards.length);
-                    startSpringTo(visualPosRef.current + stepDelta, stepDelta * 3, true);
+                    const absStep = Math.abs(stepDelta);
+                    const clickVel = Math.sign(stepDelta) * Math.min(12, Math.max(3.2, absStep * 2.6));
+                    const useCoast = absStep >= 2;
+                    startPhysics(
+                      {
+                        targetUnwrapped: visualPosRef.current + stepDelta,
+                        initialVelocity: useCoast ? clickVel : Math.sign(stepDelta) * 3.2,
+                        useCoast,
+                        coastFriction: useCoast
+                          ? Math.max(2.2, (Math.abs(clickVel) - COAST_HANDOFF_SPEED) / Math.max(0.4, absStep - 0.3))
+                          : 3.1,
+                        handoffSpeed: COAST_HANDOFF_SPEED,
+                      },
+                      true,
+                      true,
+                    );
                   }
                 }}
                 onKeyDown={(e) => {
@@ -563,23 +839,29 @@ export function CoverFlowStage({
                 style={{
                   width: 'var(--card-size)',
                   height: 'var(--card-size)',
-                  opacity: geometry.opacity,
-                  zIndex: geometry.zIndex,
-                  transform: buildCardTransform(geometry),
+                  opacity: initialGeo.visible ? initialGeo.opacity : 0,
+                  zIndex: initialGeo.zIndex,
+                  transform: buildCardTransform(initialGeo),
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
                   boxShadow: isHero
-                    ? `0 26px 52px -12px rgba(0,0,0,0.88), 0 0 42px -10px ${card.dominantColor}88, 0 0 0 1px rgba(255,255,255,0.12)`
-                    : '0 18px 34px -10px rgba(0,0,0,0.78)',
-                  willChange: 'transform, opacity',
+                    ? `0 22px 44px -10px rgba(0,0,0,0.84), 0 0 34px -10px ${card.dominantColor}78`
+                    : '0 14px 26px -10px rgba(0,0,0,0.72)',
                 }}
               >
                 <CardSurface card={card} isHero={isHero} />
-                {geometry.dim > 0.01 && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-black"
-                    style={{ opacity: geometry.dim }}
-                  />
-                )}
+                <div
+                  ref={(node) => {
+                    if (node) {
+                      dimNodeMapRef.current.set(card.id, node);
+                    } else {
+                      dimNodeMapRef.current.delete(card.id);
+                    }
+                  }}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-black"
+                  style={{ opacity: initialGeo.dim > 0.01 ? initialGeo.dim : 0 }}
+                />
                 {/* Hairline specular edge glint */}
                 <div
                   aria-hidden="true"
@@ -602,7 +884,7 @@ export function CoverFlowStage({
           data-play-visible={showPlayControl ? 'true' : 'false'}
           aria-label={`${isHeroPlaying ? '暂停' : '播放'} ${activeCard.title}`}
           onClick={(e) => {
-            if (hasDraggedRef.current) {
+            if (hasDraggedRef.current || wasMovingOnPointerDownRef.current) {
               e.preventDefault();
               return;
             }
@@ -618,11 +900,11 @@ export function CoverFlowStage({
           <span
             data-testid="coverflow-play-disc"
             className={[
-              'flex h-12 w-12 items-center justify-center rounded-full border border-white/45 bg-black/38 text-white shadow-[0_10px_28px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.36)] backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'flex h-12 w-12 items-center justify-center rounded-full border border-white/45 bg-black/42 text-white shadow-[0_10px_28px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.36)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
               showPlayControl
                 ? isHeroPlaying
-                  ? 'opacity-100 translate-y-0 scale-100 bg-black/48 ring-4 ring-white/12 group-hover:scale-108'
-                  : 'opacity-100 translate-y-0 scale-95 group-hover:scale-108 group-hover:bg-black/48'
+                  ? 'opacity-100 translate-y-0 scale-100 backdrop-blur-md bg-black/48 ring-4 ring-white/12 group-hover:scale-108'
+                  : 'opacity-100 translate-y-0 scale-95 backdrop-blur-md group-hover:scale-108 group-hover:bg-black/48'
                 : 'pointer-events-none opacity-0 translate-y-2.5 scale-75',
             ].join(' ')}
           >
@@ -645,44 +927,66 @@ export function CoverFlowStage({
           {isHeroPlaying && <Pause className="sr-only" />}
         </button>
 
-        {/* Independent glossy obsidian mirror reflection layer (stronger specular bounce) */}
+        {/* Glossy obsidian mirror reflection layer (no offscreen filter:blur FBO -> zero WebView flicker) */}
         <div
           aria-hidden="true"
           className="coverflow-reflection-mask pointer-events-none absolute inset-x-0 overflow-hidden"
           style={{
             top: 'calc(100% + 2px)',
             height: 'var(--card-size)',
-            opacity: 0.96,
+            opacity: 0.88,
           }}
         >
           <div
             className="relative h-full w-full"
             style={{
-              transform: 'scaleY(-1)',
-              filter: 'blur(0.75px) saturate(1.18)',
+              transform: 'scaleY(-1) translateZ(0)',
             }}
           >
-            {visibleItems.map(({ card, effectiveOffset, geometry }) => (
-              <div
-                key={`reflect-${card.id}`}
-                className="absolute left-1/2 top-0 overflow-hidden rounded-[6px] bg-[#101116]"
-                style={{
-                  width: 'var(--card-size)',
-                  height: 'var(--card-size)',
-                  opacity: geometry.opacity,
-                  zIndex: geometry.zIndex,
-                  transform: buildCardTransform(geometry),
-                }}
-              >
-                <CardSurface card={card} isHero={Math.abs(effectiveOffset) < 0.35} />
-                {geometry.dim > 0.01 && (
+            {reflectItems.map(({ card, index, approxOffset }) => {
+              const initialOffset = wrapCardOffset(index - visualPosRef.current, cards.length);
+              const initialGeo = getCardGeometry(initialOffset, cards.length);
+              const reflectVisible =
+                initialGeo.visible && Math.abs(initialOffset) <= MAX_REFLECT_OFFSET + 0.45;
+              return (
+                <div
+                  key={`reflect-${card.id}`}
+                  ref={(node) => {
+                    if (node) {
+                      reflectNodeMapRef.current.set(card.id, node);
+                    } else {
+                      reflectNodeMapRef.current.delete(card.id);
+                    }
+                  }}
+                  className="absolute left-1/2 top-0 overflow-hidden rounded-[6px] bg-[#101116]"
+                  style={{
+                    width: 'var(--card-size)',
+                    height: 'var(--card-size)',
+                    opacity: reflectVisible ? initialGeo.opacity : 0,
+                    zIndex: initialGeo.zIndex,
+                    transform: buildCardTransform(initialGeo),
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
+                  }}
+                >
+                  <CardSurface card={card} isHero={approxOffset === 0} />
                   <div
+                    ref={(node) => {
+                      if (node) {
+                        reflectDimNodeMapRef.current.set(card.id, node);
+                      } else {
+                        reflectDimNodeMapRef.current.delete(card.id);
+                      }
+                    }}
                     className="absolute inset-0 bg-black"
-                    style={{ opacity: Math.min(0.72, geometry.dim + 0.08) }}
+                    style={{
+                      opacity:
+                        initialGeo.dim > 0.01 ? Math.min(0.72, initialGeo.dim + 0.08) : 0,
+                    }}
                   />
-                )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

@@ -1,14 +1,18 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  Bookmark,
+  ChevronLeft,
   Disc3,
+  FileText,
+  Heart,
   Maximize2,
   Pause,
   Play,
+  Search,
   Shuffle,
   SkipBack,
   SkipForward,
 } from 'lucide-react';
+import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime } from '../../lib/platformMeta';
 import type { AlbumCard, Track } from '../../types/music';
@@ -23,14 +27,91 @@ interface AlbumWallViewProps {
   duration?: number;
   isPlaying: boolean;
   isBookmarked?: boolean;
-  paletteOpen?: boolean;
   onSelectCard: (card: AlbumCard, index: number) => void;
+  onCloseWall?: () => void;
+  onOpenSearch?: () => void;
   onTogglePlay?: () => void;
   onPrev?: () => void;
   onNext?: () => void;
   onRandomPick?: () => void;
   onBookmarkTrack?: (track: Track) => void;
   onExpandLyrics?: () => void;
+}
+
+interface WallTileEntry {
+  card: AlbumCard;
+  sourceIndex: number;
+}
+
+/**
+ * Builds Vinyl-style mixed-scale bento columns (alternating 2x2 hero covers and 1x1 dense clusters)
+ * that drift seamlessly across the full landscape viewport.
+ */
+interface BentoColumn {
+  id: number;
+  pattern: 'hero-top' | 'hero-bottom' | 'dense-quad';
+  items: WallTileEntry[];
+}
+
+function WallCoverTile({
+  entry,
+  large,
+  highlighted,
+  inert,
+  onSelect,
+}: {
+  entry: WallTileEntry;
+  large?: boolean;
+  highlighted: boolean;
+  inert?: boolean;
+  onSelect: () => void;
+}) {
+  const { card } = entry;
+  const thumbSrc = getOptimizedArtworkUrl(card.artwork, large ? 360 : 220);
+  const artist = card.tracks[0]?.artist || card.subtitle;
+
+  return (
+    <button
+      type="button"
+      tabIndex={inert ? -1 : 0}
+      aria-hidden={inert ? true : undefined}
+      aria-label={inert ? undefined : `播放 ${card.title}`}
+      onClick={onSelect}
+      className={[
+        'group relative h-full w-full overflow-hidden rounded-[6px] border bg-[#111218] text-left transition-transform duration-300 hover:z-10 hover:scale-[1.03]',
+        highlighted
+          ? 'border-white/45 ring-1 ring-white/25'
+          : 'border-white/[0.08] hover:border-white/28',
+      ].join(' ')}
+    >
+      {thumbSrc ? (
+        <img
+          src={thumbSrc}
+          alt={card.title}
+          draggable={false}
+          decoding="async"
+          className="h-full w-full object-cover opacity-90 transition-opacity duration-300 group-hover:opacity-100"
+        />
+      ) : (
+        <div
+          className="flex h-full w-full items-center justify-center text-white/35"
+          style={{
+            background: `linear-gradient(145deg, ${card.dominantColor}66, #0e1016)`,
+          }}
+        >
+          <Disc3 className={large ? 'h-9 w-9' : 'h-6 w-6'} strokeWidth={1.3} />
+        </div>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/82 via-black/32 to-transparent px-1.5 pt-4 pb-1">
+        <p className="truncate text-[9.5px] leading-tight font-medium text-white/92">
+          {card.title}
+        </p>
+        {large && artist && (
+          <p className="truncate text-[8.5px] leading-tight text-white/60">{artist}</p>
+        )}
+      </div>
+    </button>
+  );
 }
 
 export function AlbumWallView({
@@ -43,8 +124,9 @@ export function AlbumWallView({
   duration = 0,
   isPlaying,
   isBookmarked = false,
-  paletteOpen = false,
   onSelectCard,
+  onCloseWall,
+  onOpenSearch,
   onTogglePlay,
   onPrev,
   onNext,
@@ -52,48 +134,81 @@ export function AlbumWallView({
   onBookmarkTrack,
   onExpandLyrics,
 }: AlbumWallViewProps) {
+  const [showOverlayLyrics, setShowOverlayLyrics] = useState(false);
+
   const lyricLines = useMemo(() => (rawLrc ? parseLrc(rawLrc) : []), [rawLrc]);
   const activeLyricIdx = useMemo(
     () => findActiveLyricIndex(lyricLines, currentTime),
     [lyricLines, currentTime],
   );
 
-  // Build 4 seamless slowly-drifting mosaic rows of album covers
-  const rows = useMemo(() => {
+  // Build 12 varied-density bento columns repeated twice for seamless CSS horizontal drift
+  const columns = useMemo<BentoColumn[]>(() => {
     if (cards.length === 0) return [];
-    const targetPerRow = Math.max(10, cards.length);
-    return [0, 1, 2, 3].map((rowIdx) => {
-      const items: Array<{ card: AlbumCard; sourceIndex: number }> = [];
-      for (let i = 0; i < targetPerRow; i += 1) {
-        const sourceIndex = (i + rowIdx * 3) % cards.length;
-        items.push({ card: cards[sourceIndex], sourceIndex });
+    const colCount = Math.max(10, Math.min(18, Math.ceil(cards.length / 4) + 6));
+    const patterns: BentoColumn['pattern'][] = ['hero-top', 'dense-quad', 'hero-bottom', 'dense-quad'];
+    const out: BentoColumn[] = [];
+    let cursor = 0;
+
+    const nextEntry = (): WallTileEntry => {
+      const idx = cursor % cards.length;
+      cursor += 1;
+      return { card: cards[idx], sourceIndex: idx };
+    };
+
+    for (let c = 0; c < colCount; c += 1) {
+      const pattern = patterns[c % patterns.length];
+      // hero-top / hero-bottom need 1 large (2x2) + 4 small (2 rows x 2 cols) = 5 items; dense-quad needs 8 items (4x2)
+      const needed = pattern === 'dense-quad' ? 8 : 5;
+      const items: WallTileEntry[] = [];
+      for (let i = 0; i < needed; i += 1) {
+        items.push(nextEntry());
       }
-      return items;
-    });
+      out.push({ id: c, pattern, items });
+    }
+    return out;
   }, [cards]);
 
   if (cards.length === 0) {
     return (
       <section
         data-testid="album-wall-view"
-        className="relative z-10 flex h-full w-full items-center justify-center px-6"
+        aria-label="专辑墙"
+        className="relative z-40 flex h-full w-full items-center justify-center bg-[#050507] px-6"
       >
-        <div className="apple-glass-pill flex max-w-sm flex-col items-center gap-3 rounded-[28px] px-8 py-7 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-white/8 text-white/65">
-            <Disc3 className="h-6 w-6" strokeWidth={1.5} />
+        {onCloseWall && (
+          <div className="hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50 flex items-center">
+            <button
+              type="button"
+              aria-label="退出专辑墙"
+              onClick={onCloseWall}
+              className="apple-glass-pill pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full text-white/85"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
           </div>
-          <p className="text-[15px] font-medium tracking-tight text-white/90">
-            暂无可展示的唱片
-          </p>
-          <p className="text-[12px] leading-relaxed text-white/50">
-            当前筛选条件下没有专辑，可切换色盘或登录平台同步个人曲库。
-          </p>
+        )}
+        <div className="apple-glass-pill flex max-w-sm flex-col items-center gap-3 rounded-[24px] px-7 py-6 text-center">
+          <Disc3 className="h-7 w-7 text-white/60" strokeWidth={1.5} />
+          <p className="text-[14px] font-medium text-white/90">暂无可展示的唱片</p>
         </div>
       </section>
     );
   }
 
-  const displayTrack = currentTrack ?? cards[0]?.tracks[0] ?? null;
+  const activeCardObj =
+    (activeCardId ? cards.find((c) => c.id === activeCardId) : null) ??
+    cards.find((c) => c.tracks.length > 0) ??
+    cards[0];
+  const displayTrack =
+    currentTrack ??
+    activeCardObj?.tracks[0] ??
+    cards.find((c) => c.tracks.length > 0)?.tracks[0] ??
+    null;
+  const displayCover = getOptimizedArtworkUrl(
+    displayTrack?.artwork || activeCardObj?.artwork || cards[0]?.artwork,
+    480,
+  );
   const safeDuration =
     Number.isFinite(duration) && duration > 0
       ? duration
@@ -113,217 +228,342 @@ export function AlbumWallView({
     <section
       data-testid="album-wall-view"
       aria-label="专辑墙"
-      className={[
-        'relative z-10 flex h-full w-full items-center justify-center overflow-hidden bg-[#050507]',
-        paletteOpen ? 'pt-36 md:pt-40' : 'pt-28 md:pt-32',
-      ].join(' ')}
+      className="fixed inset-0 z-40 flex items-center justify-center overflow-hidden bg-[#050507]"
     >
-      {/* Slowly drifting edge-to-edge album cover wall backdrop */}
-      <div className="absolute inset-0 flex flex-col justify-center gap-2.5 overflow-hidden py-3">
-        {rows.map((rowItems, rowIdx) => {
-          const isLeft = rowIdx % 2 === 0;
-          return (
-            <div key={rowIdx} className="relative flex w-full overflow-hidden">
-              <div
-                className={[
-                  'flex shrink-0 gap-2.5 pr-2.5',
-                  isLeft ? 'album-wall-row-left' : 'album-wall-row-right',
-                ].join(' ')}
-              >
-                {[...rowItems, ...rowItems].map(({ card, sourceIndex }, idx) => {
-                  const isCurrentPlaying = currentCardId === card.id && isPlaying;
-                  const isHighlighted =
-                    activeCardId === card.id || currentCardId === card.id;
-                  return (
-                    <button
-                      key={`${rowIdx}-${idx}-${card.id}`}
-                      type="button"
-                      aria-label={`${isCurrentPlaying ? '暂停' : '播放'} ${card.title}`}
-                      onClick={() => onSelectCard(card, sourceIndex)}
-                      className={[
-                        'group relative aspect-square h-[clamp(96px,22vh,164px)] shrink-0 overflow-hidden rounded-[8px] border bg-[#111217] text-left transition-transform duration-300 hover:z-10 hover:scale-[1.04]',
-                        isHighlighted
-                          ? 'border-white/40 ring-1 ring-white/25'
-                          : 'border-white/10 hover:border-white/30',
-                      ].join(' ')}
-                    >
-                      {card.artwork ? (
-                        <img
-                          src={card.artwork}
-                          alt={card.title}
-                          draggable={false}
-                          className="h-full w-full object-cover opacity-82 transition-opacity duration-300 group-hover:opacity-100"
-                        />
-                      ) : (
-                        <div
-                          className="flex h-full w-full items-center justify-center text-white/35"
-                          style={{
-                            background: `linear-gradient(145deg, ${card.dominantColor}55, #0e1016)`,
-                          }}
-                        >
-                          <Disc3 className="h-8 w-8" strokeWidth={1.3} />
-                        </div>
-                      )}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent px-2 pt-5 pb-1.5">
-                        <p className="truncate text-[10.5px] font-medium text-white/92">
-                          {card.title}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+      {/* Full-bleed Vinyl-style drifting multi-scale bento album cover wall */}
+      <div className="absolute inset-0 flex items-stretch overflow-hidden py-1.5">
+        <div className="album-wall-row-left flex h-full shrink-0 gap-1.5 pr-1.5">
+          {[...columns, ...columns].map((col, dupIdx) => {
+            const isDuplicateHalf = dupIdx >= columns.length;
+            return (
+            <div
+              key={`${dupIdx}-${col.id}`}
+              className="grid h-full shrink-0 grid-cols-2 grid-rows-4 gap-1.5"
+              style={{ width: 'calc(50vh - 6px)', minWidth: '172px', maxWidth: '280px' }}
+            >
+              {col.pattern === 'hero-top' && (
+                <>
+                  <div className="col-span-2 row-span-2">
+                    <WallCoverTile
+                      entry={col.items[0]}
+                      large
+                      inert={isDuplicateHalf}
+                      highlighted={
+                        activeCardId === col.items[0].card.id ||
+                        currentCardId === col.items[0].card.id
+                      }
+                      onSelect={() => onSelectCard(col.items[0].card, col.items[0].sourceIndex)}
+                    />
+                  </div>
+                  {col.items.slice(1, 5).map((entry, idx) => (
+                    <div key={idx} className="col-span-1 row-span-1">
+                      <WallCoverTile
+                        entry={entry}
+                        inert={isDuplicateHalf}
+                        highlighted={
+                          activeCardId === entry.card.id || currentCardId === entry.card.id
+                        }
+                        onSelect={() => onSelectCard(entry.card, entry.sourceIndex)}
+                      />
+                    </div>
+                  ))}
+                </>
+              )}
+
+              {col.pattern === 'hero-bottom' && (
+                <>
+                  {col.items.slice(1, 5).map((entry, idx) => (
+                    <div key={idx} className="col-span-1 row-span-1">
+                      <WallCoverTile
+                        entry={entry}
+                        inert={isDuplicateHalf}
+                        highlighted={
+                          activeCardId === entry.card.id || currentCardId === entry.card.id
+                        }
+                        onSelect={() => onSelectCard(entry.card, entry.sourceIndex)}
+                      />
+                    </div>
+                  ))}
+                  <div className="col-span-2 row-span-2">
+                    <WallCoverTile
+                      entry={col.items[0]}
+                      large
+                      inert={isDuplicateHalf}
+                      highlighted={
+                        activeCardId === col.items[0].card.id ||
+                        currentCardId === col.items[0].card.id
+                      }
+                      onSelect={() => onSelectCard(col.items[0].card, col.items[0].sourceIndex)}
+                    />
+                  </div>
+                </>
+              )}
+
+              {col.pattern === 'dense-quad' &&
+                col.items.slice(0, 8).map((entry, idx) => (
+                  <div key={idx} className="col-span-1 row-span-1">
+                    <WallCoverTile
+                      entry={entry}
+                      inert={isDuplicateHalf}
+                      highlighted={
+                        activeCardId === entry.card.id || currentCardId === entry.card.id
+                      }
+                      onSelect={() => onSelectCard(entry.card, entry.sourceIndex)}
+                    />
+                  </div>
+                ))}
             </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
 
-      {/* Subtle cinema dark vignette so the center floating lyric card stays crystal legible */}
+      {/* Lightweight edge vignette so covers stay vivid while center floating cover card pops */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_62%_64%_at_50%_50%,rgba(5,5,8,0.42)_0%,rgba(5,5,8,0.72)_100%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_65%_at_50%_50%,rgba(4,4,6,0.18)_0%,rgba(4,4,6,0.52)_100%)]"
       />
 
-      {/* Centered Floating Glass Lyrics & Mini-Player Card (VinylAUDIO Wall style) */}
+      {/* Minimal Vinyl Top Chrome: Back on left, Search + Random Pick on right */}
+      <div className="hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50 flex items-center justify-between gap-3">
+        <button
+          type="button"
+          aria-label="退出专辑墙"
+          onClick={onCloseWall}
+          className="apple-glass-pill pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full text-white/86 hover:text-white"
+        >
+          <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+        </button>
+
+        <div className="pointer-events-auto flex items-center gap-2">
+          {onOpenSearch && (
+            <button
+              type="button"
+              aria-label="专辑墙搜索"
+              onClick={onOpenSearch}
+              className="apple-glass-pill flex h-8 w-36 items-center gap-1.5 rounded-full px-3 text-[11px] text-white/65 hover:text-white/92 sm:w-44"
+            >
+              <Search className="h-3 w-3 shrink-0 opacity-80" />
+              <span className="truncate">搜索歌曲/专辑/艺人...</span>
+            </button>
+          )}
+          {onRandomPick && (
+            <button
+              type="button"
+              onClick={onRandomPick}
+              className="apple-glass-pill flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium text-white/88 hover:text-white"
+            >
+              <Shuffle className="h-3 w-3 opacity-85" />
+              <span>随机挑一张</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Square Cover-Forward Floating Center Card (Vinyl Album Wall style) */}
       {displayTrack && (
         <div
           data-testid="album-wall-center-card"
-          className="apple-glass-panel relative z-20 flex w-[min(86vw,396px)] flex-col overflow-hidden rounded-[20px] border border-white/18 shadow-[0_32px_80px_-14px_rgba(0,0,0,0.9)]"
+          className="relative z-20 flex aspect-square w-[clamp(174px,52vh,244px)] flex-col justify-between overflow-hidden rounded-[14px] border border-white/22 bg-[#0d0e13] shadow-[0_26px_70px_-10px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.08)]"
         >
-          {displayTrack.artwork && (
+          {/* Crisp, unblurred full-bleed album cover */}
+          {displayCover ? (
             <img
-              src={displayTrack.artwork}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-28 blur-md"
+              src={displayCover}
+              alt={displayTrack.title}
+              draggable={false}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
             />
+          ) : (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950 text-white/30">
+              <Disc3 className="h-14 w-14" strokeWidth={1.2} />
+            </div>
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/50 via-black/58 to-black/78" />
 
-          {/* Header */}
-          <div className="relative z-10 flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
-            <div className="min-w-0">
-              <p className="truncate text-[13.5px] font-semibold tracking-tight text-white">
+          {/* Subtle top/bottom gradient scrim ONLY (keeps cover clear unless lyrics overlay toggled on) */}
+          <div
+            aria-hidden="true"
+            className={[
+              'pointer-events-none absolute inset-0 transition-opacity duration-300',
+              showOverlayLyrics
+                ? 'bg-black/62 backdrop-blur-[2px]'
+                : 'bg-[linear-gradient(180deg,rgba(0,0,0,0.62)_0%,rgba(0,0,0,0.06)_30%,rgba(0,0,0,0.08)_68%,rgba(0,0,0,0.78)_100%)]',
+            ].join(' ')}
+          />
+
+          {/* Top tiny track info + lyric/like toggle icons */}
+          <div className="relative z-10 flex items-start justify-between gap-1.5 px-2.5 pt-2">
+            <div className="min-w-0 drop-shadow-[0_1px_6px_rgba(0,0,0,0.85)]">
+              <p className="truncate text-[11.5px] leading-tight font-semibold text-white">
                 {displayTrack.title}
               </p>
-              <p className="truncate text-[11px] text-white/58">
-                {displayTrack.artist}
-              </p>
+              <p className="truncate text-[9.5px] text-white/75">{displayTrack.artist}</p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                aria-label={showOverlayLyrics ? '隐藏墙面歌词' : '显示墙面歌词'}
+                aria-pressed={showOverlayLyrics}
+                onClick={() => setShowOverlayLyrics((v) => !v)}
+                className={[
+                  'flex h-5 w-5 items-center justify-center rounded-[5px] border text-white/85 backdrop-blur-sm transition-colors',
+                  showOverlayLyrics
+                    ? 'border-white/40 bg-white/25 text-white'
+                    : 'border-white/18 bg-black/38 hover:bg-black/55',
+                ].join(' ')}
+              >
+                <FileText className="h-2.5 w-2.5" />
+              </button>
               {onBookmarkTrack && (
                 <button
                   type="button"
                   aria-label="收藏当前曲目"
                   onClick={() => onBookmarkTrack(displayTrack)}
-                  className={`apple-dock-btn h-7 w-7 ${isBookmarked ? 'text-rose-300' : 'text-white/70'}`}
+                  className={`flex h-5 w-5 items-center justify-center rounded-[5px] border border-white/18 bg-black/38 backdrop-blur-sm hover:bg-black/55 ${
+                    isBookmarked ? 'text-rose-400' : 'text-white/80'
+                  }`}
                 >
-                  <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
-                </button>
-              )}
-              {onExpandLyrics && (
-                <button
-                  type="button"
-                  aria-label="展开全屏歌词页"
-                  onClick={onExpandLyrics}
-                  className="apple-dock-btn h-7 w-7 text-white/70"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
+                  <Heart className={`h-2.5 w-2.5 ${isBookmarked ? 'fill-current' : ''}`} />
                 </button>
               )}
             </div>
           </div>
 
-          {/* Synced 3-line spatial lyrics preview */}
+          {/* Center area: pure crisp cover tap-to-play by default, or optional compact lyrics */}
           <button
             type="button"
-            onClick={onExpandLyrics}
-            className="relative z-10 flex min-h-[126px] flex-col justify-center gap-2 px-4 py-3 text-left transition-opacity hover:opacity-95"
+            aria-label={isPlaying ? '暂停播放' : '开始播放'}
+            onClick={onTogglePlay}
+            className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 text-left"
           >
-            {currLine ? (
-              <>
+            {showOverlayLyrics && currLine ? (
+              <div className="w-full space-y-1">
                 {prevLine && (
-                  <p className="line-clamp-1 text-[12px] font-medium text-white/35">
+                  <p className="line-clamp-1 text-[10px] font-medium text-white/42">
                     {prevLine.text}
                   </p>
                 )}
-                <div className="space-y-0.5">
-                  <p className="line-clamp-2 text-[16px] leading-snug font-bold tracking-tight text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]">
-                    {currLine.text}
+                <p className="line-clamp-2 text-[12.5px] leading-snug font-bold text-white drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
+                  {currLine.text}
+                </p>
+                {currLine.translation && (
+                  <p className="line-clamp-1 text-[9.5px] text-white/75">
+                    {currLine.translation}
                   </p>
-                  {currLine.translation && (
-                    <p className="line-clamp-1 text-[11.5px] text-white/72">
-                      {currLine.translation}
-                    </p>
-                  )}
-                </div>
+                )}
                 {nextLine && (
-                  <p className="line-clamp-1 text-[12px] font-medium text-white/35">
+                  <p className="line-clamp-1 text-[10px] font-medium text-white/42">
                     {nextLine.text}
                   </p>
                 )}
-              </>
-            ) : (
-              <p className="text-center text-[12.5px] text-white/55">
-                轻点任意封面开始聆听 · 点击此处展开全屏歌词
-              </p>
-            )}
+              </div>
+            ) : null}
           </button>
 
-          {/* Bottom hairline progress + mini transport */}
-          <div className="relative z-10 border-t border-white/10 px-3.5 pt-2 pb-2.5">
-            <div className="mb-2 h-[2px] w-full overflow-hidden rounded-full bg-white/14">
+          {/* Compact bottom hairline progress + Vinyl mini transport strip */}
+          <div className="relative z-10 px-2.5 pb-2">
+            <div className="mb-1.5 h-[2px] w-full overflow-hidden rounded-full bg-white/24">
               <div
-                className="h-full rounded-full bg-white/85 transition-[width] duration-250 ease-linear"
+                className="h-full rounded-full bg-white/92 transition-[width] duration-250 ease-linear"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-0.5">
                 <button
                   type="button"
                   aria-label="墙视图上一首"
                   onClick={onPrev}
-                  className="apple-dock-btn h-7 w-7"
+                  className="apple-dock-btn h-5 w-5 text-white/88"
                 >
-                  <SkipBack className="h-3.5 w-3.5 fill-current" />
+                  <SkipBack className="h-2.5 w-2.5 fill-current" />
                 </button>
                 <button
                   type="button"
                   aria-label={isPlaying ? '墙视图暂停' : '墙视图播放'}
                   onClick={onTogglePlay}
-                  className="apple-dock-btn h-8 w-8 bg-white/12 text-white"
+                  className="apple-dock-btn h-6 w-6 bg-white/16 text-white"
                 >
                   {isPlaying ? (
-                    <Pause className="h-3.5 w-3.5 fill-current" />
+                    <Pause className="h-2.5 w-2.5 fill-current" />
                   ) : (
-                    <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                    <Play className="h-2.5 w-2.5 translate-x-[0.5px] fill-current" />
                   )}
                 </button>
                 <button
                   type="button"
                   aria-label="墙视图下一首"
                   onClick={onNext}
-                  className="apple-dock-btn h-7 w-7"
+                  className="apple-dock-btn h-5 w-5 text-white/88"
                 >
-                  <SkipForward className="h-3.5 w-3.5 fill-current" />
+                  <SkipForward className="h-2.5 w-2.5 fill-current" />
                 </button>
                 {onRandomPick && (
                   <button
                     type="button"
                     aria-label="墙视图随机选"
                     onClick={onRandomPick}
-                    className="apple-dock-btn h-7 w-7 text-white/62"
+                    className="apple-dock-btn h-5 w-5 text-white/70"
                   >
-                    <Shuffle className="h-3 w-3" />
+                    <Shuffle className="h-2.5 w-2.5" />
                   </button>
                 )}
               </div>
-              <span className="text-[10.5px] text-white/58 tabular-nums">
-                {formatTime(safeTime)} / {formatTime(safeDuration)}
-              </span>
+              <div className="flex items-center gap-1">
+                <span className="text-[9px] text-white/75 tabular-nums">
+                  {formatTime(safeTime)}/{formatTime(safeDuration)}
+                </span>
+                {onExpandLyrics && (
+                  <button
+                    type="button"
+                    aria-label="展开全屏歌词页"
+                    onClick={onExpandLyrics}
+                    className="apple-dock-btn h-5 w-5 text-white/78"
+                  >
+                    <Maximize2 className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Minimal Vinyl Bottom Chrome: tiny "正在播放" pill on left, expand button on right */}
+      {displayTrack && (
+        <div className="hud-bottom-pad pointer-events-none fixed inset-x-0 bottom-0 z-50 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onExpandLyrics}
+            className="apple-glass-pill pointer-events-auto flex h-9 max-w-[200px] items-center gap-2 rounded-full px-2 pr-3 text-left"
+          >
+            <span className="h-6 w-6 shrink-0 overflow-hidden rounded-[5px] bg-white/10">
+              {displayCover ? (
+                <img src={displayCover} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-white/45">
+                  <Disc3 className="h-3.5 w-3.5" />
+                </span>
+              )}
+            </span>
+            <span className="min-w-0 leading-tight">
+              <span className="block text-[8.5px] text-white/50">正在播放</span>
+              <span className="block truncate text-[10.5px] font-medium text-white/92">
+                {displayTrack.title}
+              </span>
+            </span>
+          </button>
+
+          {onExpandLyrics && (
+            <button
+              type="button"
+              aria-label="打开沉浸播放页"
+              onClick={onExpandLyrics}
+              className="apple-glass-pill pointer-events-auto flex h-8 w-8 items-center justify-center rounded-full text-white/78 hover:text-white"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
     </section>

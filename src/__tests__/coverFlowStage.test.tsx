@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
+import { getOptimizedArtworkUrl } from '../lib/artworkUrl';
+import { computeReleaseVelocity, planFlickLanding } from '../lib/coverFlowPhysics';
 import { PluginManager } from '../plugins/pluginManager';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -307,13 +309,13 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(layer1).toHaveStyle({ opacity: '1' });
   });
 
-  it('syncs orientationLocked to audioEngine on mount and change, widens dock clamp, and pads AlbumWallView for palette bar', () => {
+  it('syncs orientationLocked to audioEngine on mount and renders full-bleed Vinyl Album Wall without main dock overlap', () => {
     const orientationSpy = vi
       .spyOn(audioEngine, 'setOrientationLock')
       .mockResolvedValue(undefined);
 
     act(() => {
-      useLibraryStore.setState({ orientationLocked: true, wallView: true });
+      useLibraryStore.setState({ orientationLocked: true, wallView: false });
     });
 
     render(<App />);
@@ -323,13 +325,16 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       'sm:w-[clamp(384px,46vw,480px)]',
     );
 
-    const wall = screen.getByTestId('album-wall-view');
-    expect(wall.className).toContain('pt-28');
-    expect(wall.className).not.toContain('pt-36');
+    // Entering Album Wall hides the main top/bottom HUDs and shows Vinyl-style back button + compact cover card
+    fireEvent.click(screen.getByRole('button', { name: /专辑墙/ }));
+    expect(screen.getByTestId('album-wall-view')).toBeInTheDocument();
+    expect(screen.getByTestId('album-wall-center-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('bottom-liquid-dock')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
-    expect(wall.className).toContain('pt-36');
-    expect(wall.className).toContain('md:pt-40');
+    // Back button exits Album Wall cleanly
+    fireEvent.click(screen.getByRole('button', { name: '退出专辑墙' }));
+    expect(useLibraryStore.getState().wallView).toBe(false);
+    expect(screen.getByTestId('bottom-liquid-dock')).toBeInTheDocument();
 
     act(() => {
       useLibraryStore.getState().setOrientationLocked(false);
@@ -512,7 +517,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     }
   });
 
-  it('auto-hides top HUD after 5s of playback inactivity while keeping bottom Liquid Glass dock visible', () => {
+  it('auto-hides top HUD and morphs bottom dock into Dynamic Island after 5s of playback inactivity', () => {
     vi.useFakeTimers();
     try {
       render(<App />);
@@ -520,23 +525,159 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       expect(usePlayerStore.getState().isPlaying).toBe(true);
 
       const header = document.querySelector('header[data-immersive-hidden]') as HTMLElement;
+      const dock = screen.getByTestId('bottom-liquid-dock');
       expect(header).toHaveAttribute('data-immersive-hidden', 'false');
+      expect(dock).toHaveAttribute('data-island-mode', 'false');
 
       act(() => {
         vi.advanceTimersByTime(5100);
       });
       expect(header).toHaveAttribute('data-immersive-hidden', 'true');
-      // Bottom Liquid Glass dock stays visible
-      expect(screen.getByTestId('bottom-liquid-dock')).toBeVisible();
+      expect(dock).toBeVisible();
+      expect(dock).toHaveAttribute('data-island-mode', 'true');
+      expect(dock).toHaveClass('apple-liquid-dock--island');
 
-      // Tapping screen wakes the HUD back up
+      // Clicking the Dynamic Island's own Pause button must work without pointerdown race swallowing it
+      const islandPauseBtn = screen.getByRole('button', { name: '暂停' });
+      fireEvent.pointerDown(islandPauseBtn);
+      fireEvent.click(islandPauseBtn);
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+
+      // Restart playback and verify tapping outside the dock wakes the HUD back up
+      fireEvent.click(screen.getByTestId('coverflow-active-card'));
+      act(() => {
+        vi.advanceTimersByTime(5100);
+      });
+      expect(header).toHaveAttribute('data-immersive-hidden', 'true');
       act(() => {
         window.dispatchEvent(new Event('pointerdown'));
       });
       expect(header).toHaveAttribute('data-immersive-hidden', 'false');
+      expect(dock).toHaveAttribute('data-island-mode', 'false');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('velocity-sensitive CoverFlow physics scales travel distance and coast speed with swipe velocity', () => {
+    // Slow swipe (~1.5 cards/sec) advances 1 card without long inertial coast
+    const slowVel = computeReleaseVelocity(
+      [
+        { x: 300, t: 100 },
+        { x: 282, t: 200 },
+      ],
+      205,
+      120,
+    );
+    const slowPlan = planFlickLanding({
+      currentPos: 0.35,
+      dragBaseIndex: 0,
+      totalDeltaPx: -42,
+      velocityCardsPerSec: slowVel,
+      cardCount: 40,
+    });
+    expect(slowPlan.targetUnwrapped).toBe(1);
+    expect(slowPlan.useCoast).toBe(false);
+
+    // Medium flick (~9 cards/sec) coasts across multiple cards
+    const medVel = computeReleaseVelocity(
+      [
+        { x: 400, t: 100 },
+        { x: 346, t: 150 },
+      ],
+      155,
+      120,
+    );
+    const medPlan = planFlickLanding({
+      currentPos: 0.6,
+      dragBaseIndex: 0,
+      totalDeltaPx: -72,
+      velocityCardsPerSec: medVel,
+      cardCount: 40,
+    });
+    expect(medPlan.useCoast).toBe(true);
+    expect(medPlan.targetUnwrapped).toBeGreaterThanOrEqual(2);
+
+    // Fast whip flick (~22 cards/sec) travels significantly farther than medium flick
+    const fastVel = computeReleaseVelocity(
+      [
+        { x: 500, t: 100 },
+        { x: 368, t: 150 },
+      ],
+      155,
+      120,
+    );
+    const fastPlan = planFlickLanding({
+      currentPos: 1.1,
+      dragBaseIndex: 0,
+      totalDeltaPx: -132,
+      velocityCardsPerSec: fastVel,
+      cardCount: 40,
+    });
+    expect(fastPlan.useCoast).toBe(true);
+    expect(fastPlan.targetUnwrapped).toBeGreaterThan(medPlan.targetUnwrapped + 2);
+  });
+
+  it('Palette Radio wheel supports continuous pointer slide dragging to switch colors with haptic ticks', () => {
+    const hapticSpy = vi.spyOn(audioEngine, 'hapticTick').mockImplementation(() => {});
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
+    const wheel = screen.getByTestId('palette-color-wheel');
+    vi.spyOn(wheel, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+
+    const fireWheelPointer = (type: string, clientX: number, clientY: number) => {
+      const evt = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+      Object.defineProperty(evt, 'pointerType', { value: 'touch' });
+      wheel.dispatchEvent(evt);
+    };
+
+    // Start near top-right (~50deg -> amber), then slide to bottom (~200deg -> ocean)
+    act(() => {
+      fireWheelPointer('pointerdown', 85, 25);
+    });
+    expect(useLibraryStore.getState().colorFilter).toBe('amber');
+
+    act(() => {
+      fireWheelPointer('pointermove', 35, 92);
+    });
+    expect(useLibraryStore.getState().colorFilter).toBe('ocean');
+    expect(hapticSpy).toHaveBeenCalled();
+
+    act(() => {
+      fireWheelPointer('pointerup', 35, 92);
+    });
+  });
+
+  it('optimizes NetEase and QQ CDN artwork URLs to GPU-safe thumbnail sizes', () => {
+    expect(
+      getOptimizedArtworkUrl('https://p1.music.126.net/abc/12345.jpg', 360),
+    ).toBe('https://p1.music.126.net/abc/12345.jpg?param=360y360');
+    expect(
+      getOptimizedArtworkUrl('https://p2.music.126.net/abc/12345.jpg?param=200y200', 360),
+    ).toBe('https://p2.music.126.net/abc/12345.jpg?param=200y200');
+    expect(
+      getOptimizedArtworkUrl('https://p2.music.126.net/abc/12345.jpg?param=1400y1400', 360),
+    ).toBe('https://p2.music.126.net/abc/12345.jpg?param=360y360');
+    expect(
+      getOptimizedArtworkUrl(
+        'https://y.gtimg.cn/music/photo_new/T002R800x800M000001abc.jpg',
+        360,
+      ),
+    ).toBe('https://y.gtimg.cn/music/photo_new/T002R300x300M000001abc.jpg');
+    expect(getOptimizedArtworkUrl('data:image/svg+xml;base64,AAA', 360)).toBe(
+      'data:image/svg+xml;base64,AAA',
+    );
   });
 
   it('gravity tilt mode advances cards on tilt and auto-plays once phone returns to level', () => {

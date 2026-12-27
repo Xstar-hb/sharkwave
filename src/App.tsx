@@ -12,7 +12,10 @@ import { AmbientBackdrop } from './components/stage/AmbientBackdrop';
 import { CoverFlowStage } from './components/stage/CoverFlowStage';
 import { ExploreTasteView } from './components/stage/ExploreTasteView';
 import { PaletteRadioView } from './components/stage/PaletteRadioView';
-import { extractArtworkDominantColor } from './lib/artworkColor';
+import {
+  extractArtworkDominantColor,
+  getCachedArtworkDominantColor,
+} from './lib/artworkColor';
 import { getQualityLabel } from './lib/platformMeta';
 import { loadTopPlayedTracks, recordTrackPlay, type PlayStatEntry } from './lib/playStats';
 import { sharedPluginManager } from './plugins/runtime';
@@ -157,6 +160,7 @@ export default function App() {
     currentTrack?.dominantColor ?? currentCard?.dominantColor ?? dominantColor;
 
   // Sample true dominant color from the active cover artwork so stage lighting reflects real cover tones.
+  // Cached colors apply immediately; uncached remote images debounce briefly to avoid mid-flick color thrashing.
   useEffect(() => {
     let cancelled = false;
     const fallback = activeCard?.dominantColor ?? '#4a3d34';
@@ -165,14 +169,22 @@ export default function App() {
       setVividCoverColor(null);
       return;
     }
+    const cached = getCachedArtworkDominantColor(art);
+    if (cached) {
+      setVividCoverColor(cached);
+      return;
+    }
     setVividCoverColor(fallback);
-    void extractArtworkDominantColor(art, fallback).then((hex) => {
-      if (!cancelled) {
-        setVividCoverColor(hex);
-      }
-    });
+    const timer = window.setTimeout(() => {
+      void extractArtworkDominantColor(art, fallback).then((hex) => {
+        if (!cancelled) {
+          setVividCoverColor(hex);
+        }
+      });
+    }, 140);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [activeCard?.artwork, activeCard?.dominantColor]);
 
@@ -813,7 +825,13 @@ export default function App() {
       }, 5000);
     };
 
-    const wakeHud = () => {
+    const wakeHud = (ev: Event) => {
+      // Let Dynamic Island click handlers complete before expanding the dock (prevents pointerdown unmount race)
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest?.('[data-testid="bottom-liquid-dock"]')) {
+        scheduleHide();
+        return;
+      }
       setImmersiveHud(false);
       scheduleHide();
     };
@@ -974,6 +992,11 @@ export default function App() {
           setLyricsOpen(false);
           return;
         }
+        if (wallView) {
+          e.preventDefault();
+          setWallView(false);
+          return;
+        }
       }
 
       if (lyricsOpen || pluginModalOpen || searchOpen || queueOpen) {
@@ -1009,6 +1032,8 @@ export default function App() {
     setPluginModalOpen,
     setQueueOpen,
     setSearchOpen,
+    setWallView,
+    wallView,
   ]);
 
   return (
@@ -1018,29 +1043,31 @@ export default function App() {
     >
       <AmbientBackdrop dominantColor={dominantColor} />
 
-      <TopHudBar
-        activeTab={activeTab}
-        wallView={wallView}
-        gravityEnabled={gravitySwitchEnabled}
-        immersiveHidden={immersiveHud}
-        colorFilter={colorFilter}
-        totalTrackCount={totalTrackCount}
-        cardCount={visibleCards.length}
-        isPlaying={isPlaying}
-        onTabChange={setActiveTab}
-        onToggleWallView={() => setWallView(!wallView)}
-        onToggleGravity={() => {
-          const next = !gravitySwitchEnabled;
-          setGravitySwitchEnabled(next);
-          setStatusMessage(
-            next ? '已开启重力倾斜切歌：左右轻倾手机切换唱片' : '已关闭重力倾斜切歌',
-          );
-        }}
-        onRandomPick={handleRandomPick}
-        onColorChange={setColorFilter}
-        onOpenSearch={() => setSearchOpen(true)}
-        onRefresh={handleRefresh}
-      />
+      {!wallView && (
+        <TopHudBar
+          activeTab={activeTab}
+          wallView={wallView}
+          gravityEnabled={gravitySwitchEnabled}
+          immersiveHidden={immersiveHud}
+          colorFilter={colorFilter}
+          totalTrackCount={totalTrackCount}
+          cardCount={visibleCards.length}
+          isPlaying={isPlaying}
+          onTabChange={setActiveTab}
+          onToggleWallView={() => setWallView(!wallView)}
+          onToggleGravity={() => {
+            const next = !gravitySwitchEnabled;
+            setGravitySwitchEnabled(next);
+            setStatusMessage(
+              next ? '已开启重力倾斜切歌：左右轻倾手机切换唱片' : '已关闭重力倾斜切歌',
+            );
+          }}
+          onRandomPick={handleRandomPick}
+          onColorChange={setColorFilter}
+          onOpenSearch={() => setSearchOpen(true)}
+          onRefresh={handleRefresh}
+        />
+      )}
 
       {wallView ? (
         <AlbumWallView
@@ -1053,11 +1080,12 @@ export default function App() {
           duration={duration}
           isPlaying={isPlaying}
           isBookmarked={Boolean(currentTrack && likedTrackIds.has(currentTrack.id))}
-          paletteOpen={activeTab === 'palette'}
           onSelectCard={(card, idx) => {
             setActiveIndex(idx);
             handlePlayCard(card);
           }}
+          onCloseWall={() => setWallView(false)}
+          onOpenSearch={() => setSearchOpen(true)}
           onTogglePlay={handleDockTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
@@ -1074,6 +1102,7 @@ export default function App() {
           onSelectColor={setColorFilter}
           onPlayCard={handlePlayCard}
           onPlayAllColorCards={handlePlayAllColorCards}
+          onHapticTick={handleHapticTick}
         />
       ) : activeTab === 'explore' ? (
         <ExploreTasteView
@@ -1103,33 +1132,35 @@ export default function App() {
         />
       )}
 
-      <BottomLiquidDock
-        sourceLabel={sourceInfo.label}
-        sourceSublabel={sourceInfo.sublabel}
-        sourceAvatarUrl={sourceInfo.avatarUrl}
-        activeCard={activeCard}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        currentTime={currentTime}
-        duration={duration}
-        playMode={playMode}
-        activeIndex={safeIndex}
-        cardCount={visibleCards.length}
-        immersiveHidden={immersiveHud}
-        onOpenSources={() => setPluginModalOpen(true)}
-        onExpandLyrics={() => setLyricsOpen(true)}
-        onCyclePlayMode={cyclePlayMode}
-        onPrev={handlePrev}
-        onTogglePlay={handleDockTogglePlay}
-        onNext={handleNext}
-        onOpenQueue={() => setQueueOpen(true)}
-        onScrubIndex={(idx) => {
-          if (idx !== safeIndex) {
-            handleHapticTick();
-            setActiveIndex(idx);
-          }
-        }}
-      />
+      {!wallView && (
+        <BottomLiquidDock
+          sourceLabel={sourceInfo.label}
+          sourceSublabel={sourceInfo.sublabel}
+          sourceAvatarUrl={sourceInfo.avatarUrl}
+          activeCard={activeCard}
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          playMode={playMode}
+          activeIndex={safeIndex}
+          cardCount={visibleCards.length}
+          immersiveHidden={immersiveHud}
+          onOpenSources={() => setPluginModalOpen(true)}
+          onExpandLyrics={() => setLyricsOpen(true)}
+          onCyclePlayMode={cyclePlayMode}
+          onPrev={handlePrev}
+          onTogglePlay={handleDockTogglePlay}
+          onNext={handleNext}
+          onOpenQueue={() => setQueueOpen(true)}
+          onScrubIndex={(idx) => {
+            if (idx !== safeIndex) {
+              handleHapticTick();
+              setActiveIndex(idx);
+            }
+          }}
+        />
+      )}
 
       <FullScreenStage
         open={lyricsOpen}

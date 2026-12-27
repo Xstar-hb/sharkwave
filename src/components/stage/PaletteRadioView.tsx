@@ -1,4 +1,6 @@
+import { useCallback, useRef, useState } from 'react';
 import { Disc3, Play, Shuffle } from 'lucide-react';
+import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { COLOR_BUCKETS } from '../../lib/colorPalette';
 import type { AlbumCard, ColorBucketId } from '../../types/music';
 
@@ -10,6 +12,7 @@ interface PaletteRadioViewProps {
   onSelectColor: (color: ColorBucketId) => void;
   onPlayCard: (card: AlbumCard) => void;
   onPlayAllColorCards: (cards: AlbumCard[]) => void;
+  onHapticTick?: () => void;
 }
 
 const BUCKET_META: Record<
@@ -18,7 +21,7 @@ const BUCKET_META: Record<
 > = {
   all: {
     title: '全彩漫游',
-    tagline: '穿越所有封面色调的氛围唱片电台',
+    tagline: '全色系氛围电台',
     angleDeg: 35,
     tintHex: '#D97706',
   },
@@ -30,31 +33,31 @@ const BUCKET_META: Record<
   },
   amber: {
     title: '琥珀暖光',
-    tagline: '落日胶片质感与醇厚原声',
+    tagline: '落日胶片与醇厚原声',
     angleDeg: 42,
     tintHex: '#D97706',
   },
   emerald: {
     title: '翠林秘境',
-    tagline: '清透自然，微风拂过弦音',
+    tagline: '清透自然，微风弦音',
     angleDeg: 145,
     tintHex: '#16A36E',
   },
   ocean: {
     title: '深海蓝调',
-    tagline: '静谧辽阔的夜间潮汐频率',
+    tagline: '静谧辽阔夜间潮汐',
     angleDeg: 205,
     tintHex: '#0E78A8',
   },
   violet: {
     title: '紫罗兰梦',
-    tagline: '霓虹折射与合成器慢板',
+    tagline: '霓虹折射与慢板合成',
     angleDeg: 275,
     tintHex: '#7C3AED',
   },
   obsidian: {
     title: '极夜黑白',
-    tagline: '克制沉静的深夜独白时刻',
+    tagline: '克制沉静深夜独白',
     angleDeg: 315,
     tintHex: '#475569',
   },
@@ -69,6 +72,16 @@ const WHEEL_ORDER: Array<Exclude<ColorBucketId, 'all'>> = [
   'obsidian',
 ];
 
+export function angleDegToColorBucket(deg: number): Exclude<ColorBucketId, 'all'> {
+  const norm = ((deg % 360) + 360) % 360;
+  if (norm >= 335 || norm < 25) return 'crimson';
+  if (norm < 95) return 'amber';
+  if (norm < 175) return 'emerald';
+  if (norm < 245) return 'ocean';
+  if (norm < 305) return 'violet';
+  return 'obsidian';
+}
+
 export function PaletteRadioView({
   cards,
   activeColor,
@@ -77,191 +90,301 @@ export function PaletteRadioView({
   onSelectColor,
   onPlayCard,
   onPlayAllColorCards,
+  onHapticTick,
 }: PaletteRadioViewProps) {
   const meta = BUCKET_META[activeColor] ?? BUCKET_META.all;
-  const rad = ((meta.angleDeg - 90) * Math.PI) / 180;
+  const wheelRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const lastBucketRef = useRef<ColorBucketId>(activeColor);
+  const [dragAngleDeg, setDragAngleDeg] = useState<number | null>(null);
+
+  const effectiveAngleDeg = dragAngleDeg ?? meta.angleDeg;
+  const rad = ((effectiveAngleDeg - 90) * Math.PI) / 180;
   const dotX = 50 + Math.cos(rad) * 41;
   const dotY = 50 + Math.sin(rad) * 41;
 
-  const handleWheelClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const dx = e.clientX - (rect.left + rect.width / 2);
-    const dy = e.clientY - (rect.top + rect.height / 2);
-    const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
-    // Match the wheel's conic-gradient sectors accurately (crimson spans 335..30 deg)
-    let picked: Exclude<ColorBucketId, 'all'> = 'crimson';
-    if (deg >= 335 || deg < 25) picked = 'crimson';
-    else if (deg < 95) picked = 'amber';
-    else if (deg < 175) picked = 'emerald';
-    else if (deg < 245) picked = 'ocean';
-    else if (deg < 305) picked = 'violet';
-    else picked = 'obsidian';
-    onSelectColor(picked);
-  };
+  const updateFromClientPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const el = wheelRef.current;
+      if (!el || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const dx = clientX - cx;
+      const dy = clientY - cy;
+      if (Math.hypot(dx, dy) < 6) {
+        return;
+      }
+      const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+      setDragAngleDeg(deg);
+
+      const picked = angleDegToColorBucket(deg);
+      if (picked !== lastBucketRef.current) {
+        lastBucketRef.current = picked;
+        onSelectColor(picked);
+        onHapticTick?.();
+      }
+    },
+    [onHapticTick, onSelectColor],
+  );
+
+  const handleWheelPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (draggingRef.current || (e.button !== 0 && e.pointerType === 'mouse')) return;
+      draggingRef.current = true;
+      activePointerIdRef.current = Number.isFinite(e.pointerId) ? e.pointerId : null;
+      lastBucketRef.current = activeColor;
+      if (typeof e.currentTarget.setPointerCapture === 'function' && Number.isFinite(e.pointerId)) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic events in unit tests
+        }
+      }
+      updateFromClientPoint(e.clientX, e.clientY);
+    },
+    [activeColor, updateFromClientPoint],
+  );
+
+  const handleWheelPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!draggingRef.current) return;
+      if (
+        activePointerIdRef.current !== null &&
+        Number.isFinite(e.pointerId) &&
+        e.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      updateFromClientPoint(e.clientX, e.clientY);
+    },
+    [updateFromClientPoint],
+  );
+
+  const handleWheelPointerUp = useCallback((e?: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    if (
+      e &&
+      activePointerIdRef.current !== null &&
+      Number.isFinite(e.pointerId) &&
+      e.pointerId !== activePointerIdRef.current
+    ) {
+      return;
+    }
+    draggingRef.current = false;
+    activePointerIdRef.current = null;
+    setDragAngleDeg(null);
+  }, []);
 
   const handleRandomColor = () => {
     const candidates = WHEEL_ORDER.filter((id) => id !== activeColor);
     const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? 'crimson';
+    lastBucketRef.current = pick;
     onSelectColor(pick);
+    onHapticTick?.();
   };
 
   return (
     <section
       data-testid="palette-radio-view"
       aria-label="黑胶色盘电台"
-      className="no-scrollbar relative z-10 h-full w-full overflow-y-auto px-5 pt-24 pb-24 sm:px-10 sm:pt-28"
+      className="relative z-10 h-full w-full overflow-hidden px-4 pt-[66px] pb-[58px] sm:px-7 sm:pt-[76px] sm:pb-[66px]"
     >
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-        {/* Hero Color-Wheel Radio Card */}
-        <div
-          className="relative flex flex-col items-center gap-5 overflow-hidden rounded-[24px] border border-white/16 p-5 shadow-[0_24px_60px_-16px_rgba(0,0,0,0.78)] backdrop-blur-2xl sm:flex-row sm:gap-7 sm:p-6"
+      <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-3 min-[560px]:flex-row min-[560px]:items-stretch min-[560px]:gap-4">
+        {/* Compact Top-Left Color-Wheel Panel */}
+        <aside
+          data-testid="palette-wheel-panel"
+          className="glass-scroll relative flex max-h-full shrink-0 flex-col justify-between gap-2 overflow-y-auto rounded-[18px] border border-white/15 p-2.5 shadow-[0_18px_44px_-14px_rgba(0,0,0,0.78)] backdrop-blur-2xl min-[560px]:w-[228px] min-[560px]:self-start lg:w-[254px] lg:p-3"
           style={{
-            background: `linear-gradient(135deg, ${meta.tintHex}44 0%, rgba(20, 20, 26, 0.78) 65%, rgba(12, 12, 16, 0.88) 100%)`,
+            background: `linear-gradient(145deg, ${meta.tintHex}42 0%, rgba(18, 18, 24, 0.84) 68%, rgba(11, 11, 15, 0.92) 100%)`,
           }}
         >
-          {/* Interactive 360-degree hue wheel */}
-          <button
-            type="button"
-            aria-label="点击色轮切换色调"
-            onClick={handleWheelClick}
-            className="relative flex h-32 w-32 shrink-0 cursor-pointer items-center justify-center rounded-full shadow-[0_14px_34px_rgba(0,0,0,0.55)] transition-transform hover:scale-[1.03] sm:h-36 sm:w-36"
-            style={{
-              background:
-                'conic-gradient(from 0deg, #E11D48 0deg, #F59E0B 65deg, #10B981 145deg, #0EA5E9 215deg, #8B5CF6 285deg, #475569 325deg, #E11D48 360deg)',
-            }}
-          >
-            <span className="flex h-[74%] w-[74%] flex-col items-center justify-center rounded-full border border-white/15 bg-[#121218]/92 px-2 text-center shadow-inner">
-              <span className="text-[13.5px] font-semibold tracking-tight text-white">
-                {meta.title}
+          {/* Compact wheel + metadata row */}
+          <div className="flex items-center gap-2.5">
+            {/* Interactive 360-degree draggable/slidable hue wheel */}
+            <div
+              ref={wheelRef}
+              role="slider"
+              tabIndex={0}
+              aria-label="滑动或点击色轮切换色调"
+              aria-valuemin={0}
+              aria-valuemax={360}
+              aria-valuenow={Math.round(effectiveAngleDeg)}
+              aria-valuetext={meta.title}
+              data-testid="palette-color-wheel"
+              onPointerDown={handleWheelPointerDown}
+              onPointerMove={handleWheelPointerMove}
+              onPointerUp={handleWheelPointerUp}
+              onPointerCancel={handleWheelPointerUp}
+              onLostPointerCapture={handleWheelPointerUp}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const curIdx = WHEEL_ORDER.indexOf(
+                    activeColor === 'all' ? 'crimson' : activeColor,
+                  );
+                  const next = WHEEL_ORDER[(curIdx + 1) % WHEEL_ORDER.length];
+                  lastBucketRef.current = next;
+                  onSelectColor(next);
+                  onHapticTick?.();
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const curIdx = WHEEL_ORDER.indexOf(
+                    activeColor === 'all' ? 'crimson' : activeColor,
+                  );
+                  const prev =
+                    WHEEL_ORDER[(curIdx - 1 + WHEEL_ORDER.length) % WHEEL_ORDER.length];
+                  lastBucketRef.current = prev;
+                  onSelectColor(prev);
+                  onHapticTick?.();
+                }
+              }}
+              className="relative flex h-[82px] w-[82px] shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-full shadow-[0_10px_24px_rgba(0,0,0,0.55)] active:cursor-grabbing lg:h-[94px] lg:w-[94px]"
+              style={{
+                background:
+                  'conic-gradient(from 0deg, #E11D48 0deg, #F59E0B 65deg, #10B981 145deg, #0EA5E9 215deg, #8B5CF6 285deg, #475569 325deg, #E11D48 360deg)',
+              }}
+            >
+              <span className="pointer-events-none flex h-[70%] w-[70%] flex-col items-center justify-center rounded-full border border-white/15 bg-[#121218]/92 px-1 text-center shadow-inner">
+                <span className="text-[10.5px] leading-tight font-semibold text-white">
+                  {meta.title}
+                </span>
+                <span className="mt-0.5 text-[8.5px] text-white/55 tabular-nums">
+                  {cards.length} 张
+                </span>
               </span>
-              <span className="mt-0.5 text-[10px] text-white/55 tabular-nums">
-                {cards.length} 张同色系专辑
-              </span>
-            </span>
-            {/* Luminous ring thumb */}
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/40 shadow-[0_0_12px_rgba(255,255,255,0.9)]"
-              style={{ left: `${dotX}%`, top: `${dotY}%` }}
-            />
-          </button>
+              {/* Luminous draggable ring thumb */}
+              <span
+                aria-hidden="true"
+                data-testid="palette-wheel-thumb"
+                className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/45 shadow-[0_0_12px_rgba(255,255,255,0.95)]"
+                style={{ left: `${dotX}%`, top: `${dotY}%` }}
+              />
+            </div>
 
-          {/* Right radio controls & color pills */}
-          <div className="flex min-w-0 flex-1 flex-col items-center gap-3 text-center sm:items-start sm:text-left">
-            <div>
-              <p className="text-[10.5px] tracking-wide text-white/58">
-                黑胶色盘电台 · 按封面色彩探索曲库
-              </p>
-              <h2 className="mt-1 text-[22px] font-bold tracking-tight text-white sm:text-[26px]">
+            <div className="min-w-0 flex-1">
+              <p className="text-[9.5px] tracking-wide text-white/52">滑动色轮切色</p>
+              <h2 className="mt-0.5 truncate text-[15px] font-bold tracking-tight text-white">
                 {meta.title}
               </h2>
-              <p className="mt-0.5 text-[12px] text-white/62">{meta.tagline}</p>
-            </div>
-
-            <div
-              role="group"
-              aria-label="色盘筛选"
-              className="flex flex-wrap justify-center gap-1.5 sm:justify-start"
-            >
-              {COLOR_BUCKETS.map((bucket) => {
-                const isActive = activeColor === bucket.id;
-                return (
-                  <button
-                    key={bucket.id}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => onSelectColor(bucket.id)}
-                    className={[
-                      'apple-glass-chip flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap',
-                      isActive
-                        ? 'border-white/40 bg-white/22 text-white'
-                        : 'text-white/70 hover:text-white',
-                    ].join(' ')}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-2.5 w-2.5 rounded-full ring-1 ring-white/30"
-                      style={{ background: bucket.swatch }}
-                    />
-                    <span>{bucket.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 sm:justify-start">
-              <button
-                type="button"
-                disabled={cards.length === 0}
-                onClick={() => onPlayAllColorCards(cards)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
-              >
-                <Play className="h-3.5 w-3.5 fill-current" />
-                播放全部同色系唱片
-              </button>
-              <button
-                type="button"
-                onClick={handleRandomColor}
-                className="apple-glass-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium text-white/84 hover:text-white"
-              >
-                <Shuffle className="h-3.5 w-3.5" />
-                随机色调
-              </button>
+              <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/60">
+                {meta.tagline}
+              </p>
             </div>
           </div>
-        </div>
 
-        {/* Same-Hue Albums Grid */}
-        <div className="space-y-3">
+          {/* Compact hue pills */}
+          <div role="group" aria-label="色盘筛选" className="flex flex-wrap gap-1">
+            {COLOR_BUCKETS.map((bucket) => {
+              const isActive = activeColor === bucket.id;
+              return (
+                <button
+                  key={bucket.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    lastBucketRef.current = bucket.id;
+                    onSelectColor(bucket.id);
+                    onHapticTick?.();
+                  }}
+                  className={[
+                    'apple-glass-chip flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap',
+                    isActive
+                      ? 'border-white/40 bg-white/22 text-white'
+                      : 'text-white/70 hover:text-white',
+                  ].join(' ')}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full ring-1 ring-white/30"
+                    style={{ background: bucket.swatch }}
+                  />
+                  <span>{bucket.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact actions */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={cards.length === 0}
+              onClick={() => onPlayAllColorCards(cards)}
+              className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-full bg-white px-3 text-[10.5px] font-semibold text-[#111115] shadow-sm transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              播放同色系
+            </button>
+            <button
+              type="button"
+              onClick={handleRandomColor}
+              className="apple-glass-pill inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-medium text-white/84 hover:text-white"
+            >
+              <Shuffle className="h-3 w-3" />
+              随机
+            </button>
+          </div>
+        </aside>
+
+        {/* Right Side: Immediately Visible Same-Hue Albums Grid */}
+        <div className="glass-scroll flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
           <div className="flex items-center gap-2 px-0.5">
-            <h3 className="text-[13px] font-semibold text-white/88">同色系唱片</h3>
-            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] text-white/60 tabular-nums">
+            <h3 className="text-[12px] font-semibold text-white/88">同色系唱片</h3>
+            <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-white/60 tabular-nums">
               {cards.length}
             </span>
           </div>
 
           {cards.length === 0 ? (
-            <div className="apple-glass-pill rounded-2xl px-6 py-8 text-center text-[12.5px] text-white/55">
-              该色系下暂无唱片，可点击上方色轮或切换其他色调。
+            <div className="apple-glass-pill rounded-2xl px-5 py-6 text-center text-[12px] text-white/55">
+              该色系下暂无唱片，可滑动左上角色轮切换其他色调。
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-3.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
               {cards.map((card) => {
                 const isCurr = currentCardId === card.id && isPlaying;
+                const thumbSrc = getOptimizedArtworkUrl(card.artwork, 300);
                 return (
                   <button
                     key={card.id}
                     type="button"
                     onClick={() => onPlayCard(card)}
-                    className="group flex flex-col gap-2 rounded-[14px] border border-white/10 bg-white/[0.04] p-2 text-left transition-all duration-250 hover:-translate-y-1 hover:border-white/24 hover:bg-white/[0.08]"
+                    className="group flex flex-col gap-1.5 rounded-[12px] border border-white/10 bg-white/[0.04] p-1.5 text-left transition-all duration-250 hover:-translate-y-0.5 hover:border-white/24 hover:bg-white/[0.08]"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-[9px] bg-[#101116]">
-                      {card.artwork ? (
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[8px] bg-[#101116]">
+                      {thumbSrc ? (
                         <img
-                          src={card.artwork}
+                          src={thumbSrc}
                           alt={card.title}
                           draggable={false}
+                          decoding="async"
                           className="h-full w-full object-cover transition-transform duration-400 group-hover:scale-105"
                         />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-white/35">
-                          <Disc3 className="h-8 w-8" strokeWidth={1.3} />
+                          <Disc3 className="h-7 w-7" strokeWidth={1.3} />
                         </div>
                       )}
                       <span
                         className={[
-                          'absolute right-1.5 bottom-1.5 flex h-7 w-7 items-center justify-center rounded-full border border-white/30 bg-black/55 text-white backdrop-blur-sm transition-opacity',
+                          'absolute right-1.5 bottom-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-white/30 bg-black/55 text-white backdrop-blur-sm transition-opacity',
                           isCurr ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                         ].join(' ')}
                       >
-                        <Play className="h-3 w-3 translate-x-[0.5px] fill-current" />
+                        <Play className="h-2.5 w-2.5 translate-x-[0.5px] fill-current" />
                       </span>
                     </div>
                     <div className="min-w-0 px-0.5">
-                      <p className="truncate text-[12px] font-medium text-white/92">
+                      <p className="truncate text-[11px] font-medium text-white/92">
                         {card.title}
                       </p>
-                      <p className="truncate text-[10.5px] text-white/50">
+                      <p className="truncate text-[9.5px] text-white/50">
                         {card.tracks[0]?.artist || card.subtitle}
                       </p>
                     </div>
