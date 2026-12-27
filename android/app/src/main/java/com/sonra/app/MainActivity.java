@@ -77,8 +77,14 @@ public class MainActivity extends BridgeActivity {
                 window.setAttributes(lp);
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                window.setFrameRateBoostOnTouchEnabled(true);
+            if (Build.VERSION.SDK_INT >= 35) {
+                try {
+                    Window.class
+                        .getMethod("setFrameRateBoostOnTouchEnabled", boolean.class)
+                        .invoke(window, true);
+                } catch (Throwable ignored) {
+                    // API 35+ optional touch refresh-rate boost
+                }
             }
         } catch (Throwable ignored) {
             // Gracefully fall back if a device ROM restricts display mode switching
