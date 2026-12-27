@@ -57,10 +57,21 @@ export function ExploreTasteView({
 
   const guessTracks = useMemo(() => {
     if (trackPool.length === 0) return [];
+    // Prefer distinct albums for the 3 featured hero covers so visual variety shines
+    const distinctAlbumTracks: Track[] = [];
+    const seenAlbums = new Set<string>();
+    for (const t of trackPool) {
+      const key = `${t.platform}:${t.album || t.title}`;
+      if (!seenAlbums.has(key)) {
+        seenAlbums.add(key);
+        distinctAlbumTracks.push(t);
+      }
+    }
+    const source = distinctAlbumTracks.length >= 3 ? distinctAlbumTracks : trackPool;
     const out: Track[] = [];
-    const count = Math.min(3, trackPool.length);
+    const count = Math.min(3, source.length);
     for (let i = 0; i < count; i += 1) {
-      out.push(trackPool[(guessOffset + i) % trackPool.length]);
+      out.push(source[(guessOffset + i) % source.length]);
     }
     return out;
   }, [guessOffset, trackPool]);
