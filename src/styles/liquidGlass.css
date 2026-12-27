@@ -89,17 +89,20 @@
   isolation: isolate;
   overflow: hidden;
   border-radius: 9999px;
-  backdrop-filter: blur(32px) saturate(190%);
-  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
   background: linear-gradient(
     180deg,
-    rgba(54, 54, 66, 0.42) 0%,
-    rgba(28, 28, 34, 0.46) 46%,
-    rgba(16, 16, 22, 0.56) 100%
+    rgba(50, 50, 62, 0.56) 0%,
+    rgba(26, 26, 34, 0.62) 48%,
+    rgba(14, 14, 20, 0.72) 100%
   );
   box-shadow:
-    0 24px 52px -14px rgba(0, 0, 0, 0.76),
-    0 6px 20px -2px rgba(0, 0, 0, 0.46),
+    0 24px 52px -14px rgba(0, 0, 0, 0.78),
+    0 6px 20px -2px rgba(0, 0, 0, 0.48),
     inset 0 1px 0 rgba(255, 255, 255, 0.3),
     inset 0 -1px 0 rgba(255, 255, 255, 0.07);
   transition:
@@ -253,21 +256,14 @@
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.6);
 }
 
-/* Independent floor mirror reflection mask (crisp glossy obsidian plane) */
-.coverflow-reflection-mask {
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.6) 0%,
-    rgba(255, 255, 255, 0.3) 26%,
-    rgba(255, 255, 255, 0.08) 56%,
-    transparent 82%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    rgba(255, 255, 255, 0.6) 0%,
-    rgba(255, 255, 255, 0.3) 26%,
-    rgba(255, 255, 255, 0.08) 56%,
-    transparent 82%
+/* Clean GPU-free obsidian floor reflection veil (zero -webkit-mask-image offscreen FBO) */
+.coverflow-reflection-veil {
+  background: linear-gradient(
+    180deg,
+    rgba(5, 5, 7, 0.34) 0%,
+    rgba(5, 5, 7, 0.72) 48%,
+    rgba(2, 2, 3, 0.96) 84%,
+    rgba(2, 2, 3, 1) 100%
   );
 }
 
@@ -454,23 +450,29 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* One-shot UI transitions and entrance animations collapse cleanly */
   .apple-glass-pill,
   .apple-glass-chip,
   .apple-liquid-dock,
   .apple-dock-btn,
-  .vinyl-eq-bar,
-  .vinyl-disc-rotor,
-  .acrylic-aurora-blob,
-  .fluid-ripple-wave-1,
-  .fluid-ripple-wave-2,
-  .fluid-ripple-wave-3,
-  .album-wall-row-left,
-  .album-wall-row-right,
   .stage-reveal-up,
   .modal-pop-in,
   .drawer-slide-in {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
+  }
+
+  /* Infinite ambient loops must be disabled (never 0.01ms, which strobes at display refresh rate) */
+  .vinyl-eq-bar,
+  .vinyl-disc-rotor,
+  .acrylic-aurora-blob,
+  .fluid-mesh-orbit-a,
+  .fluid-mesh-orbit-b,
+  .fluid-aurora-glide-a,
+  .fluid-aurora-glide-b,
+  .album-wall-row-left,
+  .album-wall-row-right {
+    animation: none !important;
   }
 }
 
@@ -554,52 +556,103 @@
   will-change: transform;
 }
 
-/* Flowing silk/water ripple backdrop animations for Album Detail & Vinyl Turntable stage */
-@keyframes fluid-ripple-drift-1 {
-  0%,
-  100% {
-    transform: translate3d(-4%, -3%, 0) scale(1.04) rotate(0deg);
+/* Flowing Apple Music-style ambient mesh & aurora backdrop animations */
+@keyframes fluid-mesh-orbit-a {
+  0% {
+    transform: translate3d(-6%, -5%, 0) rotate(0deg) scale(1.06);
   }
-  50% {
-    transform: translate3d(5%, 4%, 0) scale(1.14) rotate(8deg);
+  33% {
+    transform: translate3d(7%, -3%, 0) rotate(120deg) scale(1.16);
+  }
+  66% {
+    transform: translate3d(-3%, 7%, 0) rotate(240deg) scale(1.1);
+  }
+  100% {
+    transform: translate3d(-6%, -5%, 0) rotate(360deg) scale(1.06);
   }
 }
 
-@keyframes fluid-ripple-drift-2 {
-  0%,
-  100% {
-    transform: translate3d(5%, 3%, 0) scale(1.08) rotate(0deg);
+@keyframes fluid-mesh-orbit-b {
+  0% {
+    transform: translate3d(7%, 5%, 0) rotate(360deg) scale(1.12);
   }
   50% {
-    transform: translate3d(-6%, -5%, 0) scale(1.18) rotate(-10deg);
+    transform: translate3d(-8%, -6%, 0) rotate(180deg) scale(1.22);
+  }
+  100% {
+    transform: translate3d(7%, 5%, 0) rotate(0deg) scale(1.12);
   }
 }
 
-@keyframes fluid-ripple-drift-3 {
+@keyframes fluid-aurora-glide-a {
   0%,
   100% {
-    transform: translate3d(0%, 2%, 0) scale(1);
-    opacity: 0.36;
+    transform: translate3d(-12%, -8%, 0) scale(1.04) rotate(0deg);
+    opacity: 0.72;
   }
   50% {
-    transform: translate3d(-4%, -3%, 0) scale(1.12);
-    opacity: 0.56;
+    transform: translate3d(16%, 12%, 0) scale(1.18) rotate(16deg);
+    opacity: 0.96;
   }
 }
 
-.fluid-ripple-wave-1 {
-  animation: fluid-ripple-drift-1 16s ease-in-out infinite;
+@keyframes fluid-aurora-glide-b {
+  0%,
+  100% {
+    transform: translate3d(14%, 10%, 0) scale(1.08) rotate(0deg);
+    opacity: 0.68;
+  }
+  50% {
+    transform: translate3d(-15%, -12%, 0) scale(1.2) rotate(-18deg);
+    opacity: 0.94;
+  }
+}
+
+.fluid-mesh-orbit-a {
+  animation: fluid-mesh-orbit-a 26s linear infinite;
   will-change: transform;
 }
 
-.fluid-ripple-wave-2 {
-  animation: fluid-ripple-drift-2 22s ease-in-out infinite;
+.fluid-mesh-orbit-b {
+  animation: fluid-mesh-orbit-b 34s linear infinite;
   will-change: transform;
 }
 
-.fluid-ripple-wave-3 {
-  animation: fluid-ripple-drift-3 14s ease-in-out infinite;
+.fluid-aurora-glide-a {
+  animation: fluid-aurora-glide-a 16s ease-in-out infinite;
   will-change: transform, opacity;
+}
+
+.fluid-aurora-glide-b {
+  animation: fluid-aurora-glide-b 21s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Rose-gold smoked Liquid Glass CTA capsule for 4K startup splash overlay */
+.startup-enter-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(226, 179, 138, 0.16) 0%,
+    rgba(32, 24, 20, 0.56) 52%,
+    rgba(16, 12, 10, 0.74) 100%
+  );
+  border: 1px solid rgba(226, 179, 138, 0.34);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 210, 0.32),
+    0 12px 32px -8px rgba(0, 0, 0, 0.85),
+    0 0 24px -6px rgba(214, 152, 104, 0.24);
+}
+
+.startup-enter-pill:hover {
+  border-color: rgba(238, 198, 164, 0.54);
+  background: linear-gradient(
+    180deg,
+    rgba(226, 179, 138, 0.24) 0%,
+    rgba(42, 30, 24, 0.64) 52%,
+    rgba(20, 14, 12, 0.8) 100%
+  );
 }
 
 @keyframes stage-reveal-up {

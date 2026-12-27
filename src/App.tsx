@@ -13,6 +13,7 @@ import { AmbientBackdrop } from './components/stage/AmbientBackdrop';
 import { CoverFlowStage } from './components/stage/CoverFlowStage';
 import { ExploreTasteView } from './components/stage/ExploreTasteView';
 import { PaletteRadioView } from './components/stage/PaletteRadioView';
+import { StartupSplashOverlay } from './components/stage/StartupSplashOverlay';
 import {
   extractArtworkDominantColor,
   getCachedArtworkDominantColor,
@@ -35,7 +36,11 @@ import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
 import type { AlbumCard, AudioQuality, Track } from './types/music';
 
-export default function App() {
+interface AppProps {
+  initialSplashOpen?: boolean;
+}
+
+export default function App({ initialSplashOpen }: AppProps = {}) {
   const albums = useLibraryStore((s) => s.albums);
   const playlists = useLibraryStore((s) => s.playlists);
   const exploreCards = useLibraryStore((s) => s.exploreCards);
@@ -106,6 +111,12 @@ export default function App() {
   const [hydratedAlbums, setHydratedAlbums] = useState<Record<string, HydratedAlbumInfo>>({});
   const [albumLoadingId, setAlbumLoadingId] = useState<string | null>(null);
   const [immersiveHud, setImmersiveHud] = useState(false);
+  const [splashOpen, setSplashOpen] = useState<boolean>(() => {
+    if (typeof initialSplashOpen === 'boolean') {
+      return initialSplashOpen;
+    }
+    return import.meta.env.MODE !== 'test';
+  });
   const [topPlayed, setTopPlayed] = useState<PlayStatEntry[]>(() => loadTopPlayedTracks(10));
 
   const playRequestIdRef = useRef(0);
@@ -117,6 +128,8 @@ export default function App() {
   const gravityZeroRef = useRef<number | null>(null);
   const detailAlbumRef = useRef<AlbumCard | null>(null);
   detailAlbumRef.current = detailAlbum;
+  const splashOpenRef = useRef(splashOpen);
+  splashOpenRef.current = splashOpen;
 
   const visibleCards = useMemo(
     () => getVisibleCards(),
@@ -213,7 +226,7 @@ export default function App() {
   const stageAlbumTracks = stageAlbumInfo?.tracks ?? stageAlbumCard?.tracks ?? [];
 
   // Sample true dominant color from the active cover artwork so stage lighting reflects real cover tones.
-  // Cached colors apply immediately; uncached remote images debounce briefly to avoid mid-flick color thrashing.
+  // Debounce briefly even for cached covers so rapid album flicks never strobe the ambient backdrop behind glass HUDs.
   useEffect(() => {
     let cancelled = false;
     const fallback = activeCard?.dominantColor ?? '#4a3d34';
@@ -224,17 +237,26 @@ export default function App() {
     }
     const cached = getCachedArtworkDominantColor(art);
     if (cached) {
-      setVividCoverColor(cached);
-      return;
+      const timer = window.setTimeout(() => {
+        if (!cancelled) {
+          setVividCoverColor(cached);
+        }
+      }, 90);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
     }
-    setVividCoverColor(fallback);
     const timer = window.setTimeout(() => {
+      if (!cancelled) {
+        setVividCoverColor(fallback);
+      }
       void extractArtworkDominantColor(art, fallback).then((hex) => {
         if (!cancelled) {
           setVividCoverColor(hex);
         }
       });
-    }, 140);
+    }, 150);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -782,6 +804,18 @@ export default function App() {
     audioEngine.hapticTick();
   }, []);
 
+  const handleOpenSources = useCallback(() => setPluginModalOpen(true), [setPluginModalOpen]);
+  const handleExpandLyrics = useCallback(() => setLyricsOpen(true), [setLyricsOpen]);
+  const handleOpenQueue = useCallback(() => setQueueOpen(true), [setQueueOpen]);
+  const handleScrubIndex = useCallback(
+    (idx: number) => {
+      if (idx !== useLibraryStore.getState().activeIndex) {
+        setActiveIndex(idx);
+      }
+    },
+    [setActiveIndex],
+  );
+
   const handleAccountConnected = useCallback(
     (account: PlatformAccount, syncResult?: PlatformSyncResult) => {
       setAccount(syncResult?.account ?? account);
@@ -974,6 +1008,7 @@ export default function App() {
   useEffect(() => {
     const canAutoHide =
       isPlaying &&
+      !splashOpen &&
       !wallView &&
       !detailAlbum &&
       activeTab !== 'palette' &&
@@ -1022,7 +1057,7 @@ export default function App() {
       window.removeEventListener('wheel', wakeHud);
       window.removeEventListener('keydown', wakeHud);
     };
-  }, [activeTab, detailAlbum, isPlaying, lyricsOpen, pluginModalOpen, queueOpen, searchOpen, wallView]);
+  }, [activeTab, detailAlbum, isPlaying, lyricsOpen, pluginModalOpen, queueOpen, searchOpen, splashOpen, wallView]);
 
   // Continuous zero-calibrated gravity tilt mode: maps tilt angle smoothly to CoverFlow glide speed (cards/sec).
   useEffect(() => {
@@ -1042,6 +1077,7 @@ export default function App() {
       const lib = useLibraryStore.getState();
       const player = usePlayerStore.getState();
       if (
+        splashOpenRef.current ||
         lib.wallView ||
         detailAlbumRef.current !== null ||
         lib.activeTab === 'palette' ||
@@ -1114,6 +1150,9 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (splashOpen) {
+          return;
+        }
         if (pluginModalOpen) {
           e.preventDefault();
           setPluginModalOpen(false);
@@ -1146,7 +1185,7 @@ export default function App() {
         }
       }
 
-      if (lyricsOpen || detailAlbum || pluginModalOpen || searchOpen || queueOpen) {
+      if (splashOpen || lyricsOpen || detailAlbum || pluginModalOpen || searchOpen || queueOpen) {
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -1181,6 +1220,7 @@ export default function App() {
     setQueueOpen,
     setSearchOpen,
     setWallView,
+    splashOpen,
     wallView,
   ]);
 
@@ -1274,6 +1314,7 @@ export default function App() {
           isPlaying={isPlaying}
           gravityEnabled={
             gravitySwitchEnabled &&
+            !splashOpen &&
             !detailAlbum &&
             !lyricsOpen &&
             !pluginModalOpen &&
@@ -1303,19 +1344,14 @@ export default function App() {
           activeIndex={safeIndex}
           cardCount={visibleCards.length}
           immersiveHidden={immersiveHud}
-          onOpenSources={() => setPluginModalOpen(true)}
-          onExpandLyrics={() => setLyricsOpen(true)}
+          onOpenSources={handleOpenSources}
+          onExpandLyrics={handleExpandLyrics}
           onCyclePlayMode={cyclePlayMode}
           onPrev={handlePrev}
           onTogglePlay={handleDockTogglePlay}
           onNext={handleNext}
-          onOpenQueue={() => setQueueOpen(true)}
-          onScrubIndex={(idx) => {
-            if (idx !== safeIndex) {
-              handleHapticTick();
-              setActiveIndex(idx);
-            }
-          }}
+          onOpenQueue={handleOpenQueue}
+          onScrubIndex={handleScrubIndex}
         />
       )}
 
@@ -1445,6 +1481,8 @@ export default function App() {
         onSetWheelSoundEnabled={setWheelSoundEnabled}
         onStatusMessage={setStatusMessage}
       />
+
+      <StartupSplashOverlay open={splashOpen} onEnter={() => setSplashOpen(false)} />
 
       {statusMessage && (
         <div

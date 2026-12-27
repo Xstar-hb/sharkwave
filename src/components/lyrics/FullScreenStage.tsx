@@ -205,7 +205,11 @@ export function FullScreenStage({
       onClick={handleBlankSpaceClick}
       className="stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]"
     >
-      <FluidRippleBackdrop dominantColor={dominantColor} artwork={coverSrc} />
+      <FluidRippleBackdrop
+        dominantColor={dominantColor}
+        artwork={coverSrc}
+        isPlaying={isPlaying}
+      />
 
       {/* Top-left 3 Vinyl circular shortcuts: Back, Album Wall, Home (Fig 3 / Fig 4) */}
       <header

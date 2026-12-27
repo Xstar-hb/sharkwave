@@ -25,8 +25,11 @@ interface CoverFlowStageProps {
 }
 
 const MAX_VISIBLE_OFFSET = 8;
-const MOUNT_BUFFER_OFFSET = MAX_VISIBLE_OFFSET + 3;
+const MOUNT_BUFFER_OFFSET = 14;
+const WINDOW_SHIFT_THRESHOLD = 5;
 const MAX_REFLECT_OFFSET = 4;
+const MAX_PRELOAD_CACHE = 300;
+const preloadedArtworkUrls = new Set<string>();
 
 const OFFSET_SLOTS = [
   { tx: 0, rotateY: 0, scale: 1, opacity: 1, dim: 0 },
@@ -99,7 +102,7 @@ function getCardGeometry(effectiveOffset: number, cardCount = 20): CardGeometry 
     opacity *= fadeFactor;
   }
   const dim = lerp(low.dim, high.dim);
-  const zIndex = Math.max(1, 40 - Math.round(abs * 4));
+  const zIndex = Math.max(1, 200 - Math.round(abs * 24));
 
   return { tx, rotateY, scale, opacity, dim, zIndex, visible: opacity > 0.01 };
 }
@@ -194,8 +197,12 @@ export function CoverFlowStage({
   const gravityActiveMotionRef = useRef(false);
   const gravityLastFrameRef = useRef(0);
 
-  // React state only updates on integer slot crossings or interaction phase changes (zero 60fps reconciliation)
-  const [renderCenter, setRenderCenter] = useState(safeIndex);
+  // Hysteresis window center: only shifts React DOM pool every 5 cards when deck > 29,
+  // eliminating mid-flick DOM mount/unmount churn and Android WebView GPU tile eviction.
+  const [windowCenter, setWindowCenter] = useState(safeIndex);
+  const windowCenterRef = useRef(safeIndex);
+  windowCenterRef.current = windowCenter;
+  const lastGravitySyncAtRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [hasMovedDuringDrag, setHasMovedDuringDrag] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
@@ -214,6 +221,21 @@ export function CoverFlowStage({
     [cards.length],
   );
 
+  const maybeShiftWindowCenter = useCallback(
+    (slot: number, force = false) => {
+      const count = cardsRef.current.length;
+      if (count <= MOUNT_BUFFER_OFFSET * 2 + 1) {
+        return;
+      }
+      const dist = Math.abs(wrapCardOffset(slot - windowCenterRef.current, count));
+      if (force ? slot !== windowCenterRef.current : dist >= WINDOW_SHIFT_THRESHOLD) {
+        windowCenterRef.current = slot;
+        setWindowCenter(slot);
+      }
+    },
+    [],
+  );
+
   // Apply 3D CoverFlow transforms directly to mounted DOM nodes without triggering React re-renders
   const applyVisualPositionToDom = useCallback(
     (pos: number) => {
@@ -221,11 +243,8 @@ export function CoverFlowStage({
       const count = list.length;
       if (count === 0) return;
 
-      const centerSlot = wrapIndex(Math.round(pos));
-      const minBound = count >= 9 ? -MOUNT_BUFFER_OFFSET : Math.max(0, centerSlot - MOUNT_BUFFER_OFFSET);
-      const maxBound = count >= 9 ? MOUNT_BUFFER_OFFSET : Math.min(count - 1, centerSlot + MOUNT_BUFFER_OFFSET);
-
       const cardSizePx = cardSizePxRef.current;
+      const wCenter = windowCenterRef.current;
 
       const updateSlot = (idx: number) => {
         const card = list[idx];
@@ -264,17 +283,13 @@ export function CoverFlowStage({
         for (let idx = 0; idx < count; idx += 1) {
           updateSlot(idx);
         }
-      } else if (count >= 9) {
-        for (let d = minBound; d <= maxBound; d += 1) {
-          updateSlot(((centerSlot + d) % count + count) % count);
-        }
       } else {
-        for (let idx = minBound; idx <= maxBound; idx += 1) {
-          updateSlot(idx);
+        for (let d = -MOUNT_BUFFER_OFFSET; d <= MOUNT_BUFFER_OFFSET; d += 1) {
+          updateSlot(((wCenter + d) % count + count) % count);
         }
       }
     },
-    [wrapIndex],
+    [],
   );
 
   const stopPhysics = useCallback(() => {
@@ -340,7 +355,7 @@ export function CoverFlowStage({
         if (crossed !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossed;
           onHapticTick?.();
-          setRenderCenter(crossed);
+          maybeShiftWindowCenter(crossed);
         }
 
         const settled =
@@ -354,8 +369,8 @@ export function CoverFlowStage({
           velocityRef.current = 0;
           rafRef.current = null;
           motionDrivenByUserRef.current = false;
+          maybeShiftWindowCenter(finalWrapped, true);
           applyVisualPositionToDom(finalWrapped);
-          setRenderCenter(finalWrapped);
           setIsSettling(false);
 
           if (pendingAutoPlayIdxRef.current !== null) {
@@ -374,23 +389,35 @@ export function CoverFlowStage({
 
       rafRef.current = window.requestAnimationFrame(step);
     },
-    [applyVisualPositionToDom, onAutoPlayCard, onHapticTick, stopPhysics, wrapIndex],
+    [
+      applyVisualPositionToDom,
+      maybeShiftWindowCenter,
+      onAutoPlayCard,
+      onHapticTick,
+      stopPhysics,
+      wrapIndex,
+    ],
   );
 
-  // Preload optimized nearby artwork thumbnails into browser cache to prevent mid-flick decode pops
+  // Deduplicated preload of nearby optimized thumbnails so images are decoded well before entering view
   useEffect(() => {
     if (typeof Image === 'undefined' || cards.length === 0) return;
-    const radius = Math.min(10, Math.floor(cards.length / 2));
+    const radius = Math.min(MOUNT_BUFFER_OFFSET, Math.floor(cards.length / 2));
     for (let d = -radius; d <= radius; d += 1) {
-      const idx = wrapIndex(renderCenter + d);
+      const idx = wrapIndex(windowCenter + d);
       const src = getOptimizedArtworkUrl(cards[idx]?.artwork, 360);
-      if (src && !src.startsWith('data:')) {
+      if (src && !src.startsWith('data:') && !preloadedArtworkUrls.has(src)) {
+        if (preloadedArtworkUrls.size >= MAX_PRELOAD_CACHE) {
+          const oldest = preloadedArtworkUrls.values().next().value;
+          if (oldest) preloadedArtworkUrls.delete(oldest);
+        }
+        preloadedArtworkUrls.add(src);
         const pre = new Image();
         pre.decoding = 'async';
         pre.src = src;
       }
     }
-  }, [cards, renderCenter, wrapIndex]);
+  }, [cards, windowCenter, wrapIndex]);
 
   // Reset physics cleanly when the card deck changes (tab/filter/source switch)
   const deckKey = `${cards.length}:${cards[0]?.id ?? ''}:${cards[cards.length - 1]?.id ?? ''}`;
@@ -407,26 +434,43 @@ export function CoverFlowStage({
       targetPosRef.current = safeIndex;
       prevSettledIndexRef.current = safeIndex;
       lastHapticSlotRef.current = safeIndex;
-      setRenderCenter(safeIndex);
+      windowCenterRef.current = safeIndex;
+      setWindowCenter(safeIndex);
       setIsSettling(false);
     }
   }, [deckKey, safeIndex, stopPhysics]);
 
-  // Sync external activeIndex changes (keyboard arrows, scrubber, random pick, gravity mode)
+  // Sync external activeIndex changes (keyboard arrows, scrubber, random pick)
   useEffect(() => {
     if (prevSettledIndexRef.current !== safeIndex) {
       prevSettledIndexRef.current = safeIndex;
 
-      if (!isDragging) {
+      if (!isDragging && !gravityActiveMotionRef.current) {
         const currentTargetWrapped = wrapIndex(Math.round(targetPosRef.current));
         const isTrulyExternal = rafRef.current === null || currentTargetWrapped !== safeIndex;
         if (isTrulyExternal) {
-          if (lastHapticSlotRef.current !== safeIndex) {
-            lastHapticSlotRef.current = safeIndex;
-            onHapticTick?.();
-          }
           const delta = wrapCardOffset(safeIndex - visualPosRef.current, cards.length);
-          const nextTarget = visualPosRef.current + delta;
+          const absDelta = Math.abs(delta);
+          const isLargeExternalJump =
+            cards.length > MOUNT_BUFFER_OFFSET * 2 + 1 &&
+            absDelta > MOUNT_BUFFER_OFFSET - MAX_VISIBLE_OFFSET;
+
+          if (isLargeExternalJump) {
+            // Pre-sync hysteresis window to destination and approach from 4 cards out so large jumps never thrash DOM
+            const approachStart = safeIndex - Math.sign(delta) * 4;
+            visualPosRef.current = approachStart;
+            lastHapticSlotRef.current = wrapIndex(Math.round(approachStart));
+            maybeShiftWindowCenter(safeIndex, true);
+            applyVisualPositionToDom(approachStart);
+          }
+
+          if (lastHapticSlotRef.current !== safeIndex) {
+            onHapticTick?.();
+            lastHapticSlotRef.current = wrapIndex(Math.round(visualPosRef.current));
+          }
+
+          const nextDelta = wrapCardOffset(safeIndex - visualPosRef.current, cards.length);
+          const nextTarget = visualPosRef.current + nextDelta;
           startPhysics(
             {
               targetUnwrapped: nextTarget,
@@ -452,9 +496,19 @@ export function CoverFlowStage({
         }
       }, 300);
     }
-  }, [cards.length, isDragging, onHapticTick, safeIndex, startPhysics, wrapIndex]);
+  }, [
+    applyVisualPositionToDom,
+    cards.length,
+    isDragging,
+    maybeShiftWindowCenter,
+    onHapticTick,
+    safeIndex,
+    startPhysics,
+    wrapIndex,
+  ]);
 
-  // Cache measured card pixel size via ResizeObserver so 120Hz/144Hz RAF frames write pure numeric px transforms
+  // Observe stage height ONCE on mount (never reconnect ResizeObserver on card crossings)
+  const hasCards = cards.length > 0;
   useLayoutEffect(() => {
     const stageEl = stageRef.current;
     const syncSize = () => {
@@ -471,7 +525,12 @@ export function CoverFlowStage({
     const ro = new ResizeObserver(syncSize);
     ro.observe(stageEl);
     return () => ro.disconnect();
-  }, [applyVisualPositionToDom, renderCenter, cards]);
+  }, [applyVisualPositionToDom, hasCards]);
+
+  // Re-apply transforms right after the offscreen hysteresis buffer shifts or deck changes
+  useLayoutEffect(() => {
+    applyVisualPositionToDom(visualPosRef.current);
+  }, [applyVisualPositionToDom, windowCenter, deckKey]);
 
   useEffect(() => {
     return () => {
@@ -539,10 +598,14 @@ export function CoverFlowStage({
           const crossed = wrapIndex(Math.round(nextPos));
           if (crossed !== lastHapticSlotRef.current) {
             lastHapticSlotRef.current = crossed;
-            prevSettledIndexRef.current = crossed;
             onHapticTick?.();
-            setRenderCenter(crossed);
-            onIndexChange(crossed);
+            maybeShiftWindowCenter(crossed);
+            // Throttle parent index sync during high-speed gravity glide to avoid full-App re-render storms
+            if (now - lastGravitySyncAtRef.current >= 240) {
+              lastGravitySyncAtRef.current = now;
+              prevSettledIndexRef.current = crossed;
+              onIndexChange(crossed);
+            }
           }
         } else if (gravityActiveMotionRef.current) {
           // Phone returned to level dead zone: gently spring-snap into nearest album and auto-play
@@ -586,8 +649,9 @@ export function CoverFlowStage({
         visualPosRef.current = settledIdx;
         targetPosRef.current = settledIdx;
         prevSettledIndexRef.current = settledIdx;
+        maybeShiftWindowCenter(settledIdx, true);
         applyVisualPositionToDom(settledIdx);
-        setRenderCenter(settledIdx);
+        onIndexChange(settledIdx);
         setIsSettling(false);
       }
     };
@@ -596,6 +660,7 @@ export function CoverFlowStage({
     cards.length,
     gravityEnabled,
     gravityVelocityRef,
+    maybeShiftWindowCenter,
     onHapticTick,
     onIndexChange,
     startPhysics,
@@ -631,7 +696,7 @@ export function CoverFlowStage({
         const normalized = ((visualPosRef.current % cards.length) + cards.length) % cards.length;
         visualPosRef.current = normalized;
         applyVisualPositionToDom(normalized);
-        setRenderCenter(wrapIndex(Math.round(normalized)));
+        maybeShiftWindowCenter(wrapIndex(Math.round(normalized)));
       }
 
       dragPxPerCardRef.current = measurePxPerCard();
@@ -645,7 +710,14 @@ export function CoverFlowStage({
       setHasMovedDuringDrag(false);
       setIsDragging(true);
     },
-    [applyVisualPositionToDom, cards.length, measurePxPerCard, stopPhysics, wrapIndex],
+    [
+      applyVisualPositionToDom,
+      cards.length,
+      maybeShiftWindowCenter,
+      measurePxPerCard,
+      stopPhysics,
+      wrapIndex,
+    ],
   );
 
   const handlePointerMove = useCallback(
@@ -714,11 +786,11 @@ export function CoverFlowStage({
         if (crossedSlot !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossedSlot;
           onHapticTick?.();
-          setRenderCenter(crossedSlot);
+          maybeShiftWindowCenter(crossedSlot);
         }
       }
     },
-    [applyVisualPositionToDom, cards.length, onHapticTick, wrapIndex],
+    [applyVisualPositionToDom, cards.length, maybeShiftWindowCenter, onHapticTick, wrapIndex],
   );
 
   const finishDrag = useCallback(
@@ -845,29 +917,37 @@ export function CoverFlowStage({
     [cards.length, onIndexChange, safeIndex, startPhysics, wrapIndex],
   );
 
-  // Buffered mounted window (recomputes ONLY when integer renderCenter changes, never at 60fps)
+  // Generous hysteresis-buffered mounted window: for decks <= 29 cards mounts once and NEVER churns DOM mid-swipe;
+  // for large decks shifts only every 5 cards (strictly swapping opacity:0 off-screen slots at ±14).
   const mountedItems = useMemo(() => {
     if (cards.length === 0) return [];
+    if (cards.length <= MOUNT_BUFFER_OFFSET * 2 + 1) {
+      return cards.map((card, index) => ({
+        card,
+        index,
+        approxOffset: wrapCardOffset(index - windowCenter, cards.length),
+      }));
+    }
     const seen = new Set<string>();
     const out: Array<{ card: AlbumCard; index: number; approxOffset: number }> = [];
-    const radius = Math.min(MOUNT_BUFFER_OFFSET, cards.length - 1);
-    for (let d = -radius; d <= radius; d += 1) {
-      const idx = cards.length >= 9
-        ? ((renderCenter + d) % cards.length + cards.length) % cards.length
-        : renderCenter + d;
-      if (idx < 0 || idx >= cards.length) continue;
+    for (let d = -MOUNT_BUFFER_OFFSET; d <= MOUNT_BUFFER_OFFSET; d += 1) {
+      const idx = ((windowCenter + d) % cards.length + cards.length) % cards.length;
       const card = cards[idx];
       if (!card || seen.has(card.id)) continue;
       seen.add(card.id);
       out.push({ card, index: idx, approxOffset: d });
     }
     return out;
-  }, [cards, renderCenter]);
+  }, [cards, windowCenter]);
 
-  const reflectItems = useMemo(
-    () => mountedItems.filter((item) => Math.abs(item.approxOffset) <= MAX_REFLECT_OFFSET + 2),
-    [mountedItems],
-  );
+  const reflectItems = useMemo(() => {
+    if (cards.length <= MOUNT_BUFFER_OFFSET * 2 + 1) {
+      return mountedItems;
+    }
+    return mountedItems.filter(
+      (item) => Math.abs(item.approxOffset) <= MAX_REFLECT_OFFSET + WINDOW_SHIFT_THRESHOLD + 1,
+    );
+  }, [cards.length, mountedItems]);
 
   if (!activeCard) {
     return (
@@ -907,6 +987,11 @@ export function CoverFlowStage({
     <section
       aria-label="3D 唱片舞台"
       className="relative z-10 flex h-full w-full touch-none select-none items-center justify-center overflow-hidden"
+      style={{
+        isolation: 'isolate',
+        contain: 'layout style paint',
+        transform: 'translate3d(0, 0, 0)',
+      }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => finishDrag(e.clientX, e.pointerId)}
@@ -922,12 +1007,13 @@ export function CoverFlowStage({
           transform: 'translateY(var(--stage-offset-y))',
         }}
       >
-        {/* Upper shelf cards (direct-DOM 60fps GPU transforms, zero mid-flick React re-renders) */}
+        {/* Upper shelf cards (direct-DOM 120Hz/144Hz GPU transforms, zero mid-flick React re-renders) */}
         <div className="relative h-full w-full">
-          {mountedItems.map(({ card, index, approxOffset }) => {
-            const isHero = approxOffset === 0;
+          {mountedItems.map(({ card, index }) => {
+            const isHero = index === safeIndex;
             const initialOffset = wrapCardOffset(index - visualPosRef.current, cards.length);
             const initialGeo = getCardGeometry(initialOffset, cards.length);
+            const isInteractiveFlank = !isHero && initialGeo.visible;
 
             return (
               <div
@@ -939,10 +1025,10 @@ export function CoverFlowStage({
                     cardNodeMapRef.current.delete(card.id);
                   }
                 }}
-                role={isHero ? undefined : 'button'}
-                aria-hidden={isHero ? true : undefined}
-                tabIndex={isHero ? -1 : 0}
-                aria-label={isHero ? undefined : `切换到 ${card.title}`}
+                role={isInteractiveFlank ? 'button' : undefined}
+                aria-hidden={!isInteractiveFlank ? true : undefined}
+                tabIndex={isInteractiveFlank ? 0 : -1}
+                aria-label={isInteractiveFlank ? `切换到 ${card.title}` : undefined}
                 onClick={(e) => {
                   if (hasDraggedRef.current || wasMovingOnPointerDownRef.current) {
                     e.preventDefault();
@@ -991,9 +1077,7 @@ export function CoverFlowStage({
                   transform: buildCardTransform(initialGeo, cardSizePxRef.current),
                   backfaceVisibility: 'hidden',
                   WebkitBackfaceVisibility: 'hidden',
-                  boxShadow: isHero
-                    ? `0 22px 44px -10px rgba(0,0,0,0.84), 0 0 34px -10px ${card.dominantColor}78`
-                    : '0 14px 26px -10px rgba(0,0,0,0.72)',
+                  boxShadow: '0 18px 36px -10px rgba(0,0,0,0.82)',
                 }}
               >
                 <CardSurface card={card} isHero={isHero} />
@@ -1009,14 +1093,12 @@ export function CoverFlowStage({
                   className="pointer-events-none absolute inset-0 bg-black"
                   style={{ opacity: initialGeo.dim > 0.01 ? initialGeo.dim : 0 }}
                 />
-                {/* Hairline specular edge glint */}
+                {/* Uniform hairline specular edge glint (constant across slots -> zero mid-flick repaint) */}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 rounded-[inherit]"
                   style={{
-                    boxShadow: isHero
-                      ? 'inset 0 1px 0 rgba(255,255,255,0.28)'
-                      : 'inset 0 1px 0 rgba(255,255,255,0.12)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
                   }}
                 />
               </div>
@@ -1038,7 +1120,7 @@ export function CoverFlowStage({
             e.stopPropagation();
             onPlayCard(activeCard);
           }}
-          className="group absolute left-1/2 top-0 z-40 flex -translate-x-1/2 cursor-pointer items-center justify-center rounded-[6px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+          className="group absolute left-1/2 top-0 z-[220] flex -translate-x-1/2 cursor-pointer items-center justify-center rounded-[6px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
           style={{
             width: 'var(--card-size)',
             height: 'var(--card-size)',
@@ -1074,23 +1156,26 @@ export function CoverFlowStage({
           {isHeroPlaying && <Pause className="sr-only" />}
         </button>
 
-        {/* Glossy obsidian mirror reflection layer (no offscreen filter:blur FBO -> zero WebView flicker) */}
+        {/* Glossy obsidian mirror reflection clipped strictly above the bottom dock using a zero-FBO gradient veil */}
         <div
           aria-hidden="true"
-          className="coverflow-reflection-mask pointer-events-none absolute inset-x-0 overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 overflow-hidden"
           style={{
             top: 'calc(100% + 2px)',
-            height: 'var(--card-size)',
-            opacity: 0.88,
+            height: 'min(calc(var(--card-size) * 0.38), max(44px, calc(50vh - var(--card-size) * 0.5 - 64px)))',
+            contain: 'layout style paint',
           }}
         >
           <div
-            className="relative h-full w-full"
+            className="relative w-full"
             style={{
+              height: 'var(--card-size)',
               transform: 'scaleY(-1) translateZ(0)',
+              transformOrigin: 'center top',
+              marginTop: 'var(--card-size)',
             }}
           >
-            {reflectItems.map(({ card, index, approxOffset }) => {
+            {reflectItems.map(({ card, index }) => {
               const initialOffset = wrapCardOffset(index - visualPosRef.current, cards.length);
               const initialGeo = getCardGeometry(initialOffset, cards.length);
               const reflectVisible =
@@ -1117,7 +1202,7 @@ export function CoverFlowStage({
                     WebkitBackfaceVisibility: 'hidden',
                   }}
                 >
-                  <CardSurface card={card} isHero={approxOffset === 0} />
+                  <CardSurface card={card} isHero={false} />
                   <div
                     ref={(node) => {
                       if (node) {
@@ -1136,6 +1221,8 @@ export function CoverFlowStage({
               );
             })}
           </div>
+          {/* Zero-FBO obsidian floor fade veil (replaces -webkit-mask-image so Android Skia never flickers) */}
+          <div className="coverflow-reflection-veil pointer-events-none absolute inset-0 z-[230]" />
         </div>
       </div>
     </section>

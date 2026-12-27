@@ -112,7 +112,7 @@ SharkWave 已在原生层自动申请设备最高刷新率显示模式。若在 
 npm install
 npm run dev          # 本地开发（内置 HTTP / 媒体代理）
 npm run typecheck    # TypeScript 类型检查
-npm test             # 运行自动化测试（88 项）
+npm test             # 运行自动化测试（93 项）
 npm run build && npx cap sync android
 ```
 
@@ -138,5 +138,5 @@ flowchart LR
 ---
 
 <div align="center">
-  <sub>SharkWave &middot; Crafted for immersive landscape listening</sub>
+  <sub>SharkWave &middot; Crafted for immersive landscape listening &middot; <a href="./LICENSE">MIT License</a></sub>
 </div>

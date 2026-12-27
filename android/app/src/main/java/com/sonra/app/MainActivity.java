@@ -19,8 +19,20 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VinylAudioPlugin.class);
         registerPlugin(LocalAudioPlugin.class);
         super.onCreate(savedInstanceState);
+        configureWebViewForMedia();
         applyImmersiveFullscreen();
         applyHighRefreshRate();
+    }
+
+    private void configureWebViewForMedia() {
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+                getBridge().getWebView().setBackgroundColor(Color.BLACK);
+            }
+        } catch (Throwable ignored) {
+            // Gracefully ignore if WebView settings are unavailable
+        }
     }
 
     @Override

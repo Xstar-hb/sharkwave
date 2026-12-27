@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -44,7 +45,7 @@ function formatPaddedIndex(value: number): string {
   return String(Math.floor(value)).padStart(2, '0');
 }
 
-export function BottomLiquidDock({
+export const BottomLiquidDock = memo(function BottomLiquidDock({
   sourceLabel,
   sourceSublabel,
   sourceAvatarUrl,
@@ -97,7 +98,12 @@ export function BottomLiquidDock({
   return (
     <footer
       className="hud-bottom-pad pointer-events-none fixed inset-x-0 bottom-0 z-50"
-      style={{ transform: 'translateZ(0)' }}
+      style={{
+        transform: 'translate3d(0, 0, 0)',
+        backfaceVisibility: 'hidden',
+        WebkitBackfaceVisibility: 'hidden',
+        contain: 'layout style',
+      }}
     >
       <div className="bottom-hud-grid grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3">
         {/* Bottom-left source / platform selector pill (fades out in immersive mode) */}
@@ -402,4 +408,4 @@ export function BottomLiquidDock({
       </div>
     </footer>
   );
-}
+});

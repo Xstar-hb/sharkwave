@@ -93,6 +93,8 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
           style={{
             background: layer.spotlightBg,
             opacity: layerState.front === slotIdx ? 1 : 0,
+            transform: 'translate3d(0, 0, 0)',
+            willChange: 'opacity',
           }}
         />
       ))}
@@ -115,6 +117,8 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
           style={{
             background: layer.floorGlowBg,
             opacity: layerState.front === slotIdx ? 1 : 0,
+            transform: 'translate3d(0, 0, 0)',
+            willChange: 'opacity',
           }}
         />
       ))}
