@@ -94,7 +94,7 @@ export function pickColorForSeed(seed: string): string {
 export function buildAlbumsFromPlaylists(
   playlists: AlbumCard[],
   platform: string,
-  maxAlbums = 36,
+  maxAlbums = 80,
 ): AlbumCard[] {
   const grouped = new Map<string, { title: string; artist: string; artwork: string; tracks: Track[] }>();
   const seenTrackIds = new Set<string>();

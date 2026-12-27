@@ -19,7 +19,7 @@ interface GradientLayer {
 const DEFAULT_SPOTLIGHT: RgbColor = { r: 106, g: 82, b: 64 };
 const HEX_RE = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})$/;
 
-function parseHexToRestrainedRgb(hex: string): RgbColor {
+function parseHexToVividRgb(hex: string): RgbColor {
   if (typeof hex !== 'string') {
     return DEFAULT_SPOTLIGHT;
   }
@@ -33,21 +33,27 @@ function parseHexToRestrainedRgb(hex: string): RgbColor {
       ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`
       : raw;
 
-  // Slightly restrain brightness so bright covers retain the serene obsidian cinema mood
-  const scale = 0.72;
+  const r0 = Number.parseInt(full.slice(0, 2), 16);
+  const g0 = Number.parseInt(full.slice(2, 4), 16);
+  const b0 = Number.parseInt(full.slice(4, 6), 16);
+
+  // Boost cover color saturation slightly so every album unmistakably tints the stage
+  const avg = (r0 + g0 + b0) / 3;
+  const boost = 1.18;
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
   return {
-    r: Math.round(Number.parseInt(full.slice(0, 2), 16) * scale),
-    g: Math.round(Number.parseInt(full.slice(2, 4), 16) * scale),
-    b: Math.round(Number.parseInt(full.slice(4, 6), 16) * scale),
+    r: clamp(avg + (r0 - avg) * boost),
+    g: clamp(avg + (g0 - avg) * boost),
+    b: clamp(avg + (b0 - avg) * boost),
   };
 }
 
 function buildGradientLayer(dominantColor: string): GradientLayer {
-  const { r, g, b } = parseHexToRestrainedRgb(dominantColor);
+  const { r, g, b } = parseHexToVividRgb(dominantColor);
   return {
     color: dominantColor,
-    spotlightBg: `radial-gradient(ellipse 68% 58% at 50% 44%, rgba(${r}, ${g}, ${b}, 0.44) 0%, rgba(${r}, ${g}, ${b}, 0.24) 34%, rgba(${r}, ${g}, ${b}, 0.08) 60%, rgba(5, 5, 7, 0) 82%)`,
-    floorGlowBg: `radial-gradient(ellipse 52% 24% at 50% var(--shelf-bottom-y), rgba(${r}, ${g}, ${b}, 0.14) 0%, rgba(5, 5, 7, 0) 76%)`,
+    spotlightBg: `radial-gradient(ellipse 84% 72% at 50% 42%, rgba(${r}, ${g}, ${b}, 0.72) 0%, rgba(${r}, ${g}, ${b}, 0.42) 34%, rgba(${r}, ${g}, ${b}, 0.16) 62%, rgba(5, 5, 7, 0) 88%)`,
+    floorGlowBg: `radial-gradient(ellipse 68% 34% at 50% var(--shelf-bottom-y), rgba(${r}, ${g}, ${b}, 0.34) 0%, rgba(${r}, ${g}, ${b}, 0.12) 44%, rgba(5, 5, 7, 0) 80%)`,
   };
 }
 
@@ -97,7 +103,7 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
         style={{
           top: 'calc(var(--shelf-bottom-y) - 24px)',
           background:
-            'linear-gradient(180deg, rgba(5,5,7,0) 0%, rgba(3,3,5,0.82) 24px, #020203 100%)',
+            'linear-gradient(180deg, rgba(5,5,7,0) 0%, rgba(3,3,5,0.62) 24px, #020203 100%)',
         }}
       />
 
@@ -119,7 +125,7 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
         style={{
           top: 'var(--shelf-bottom-y)',
           background:
-            'linear-gradient(90deg, transparent 8%, rgba(255,255,255,0.08) 50%, transparent 92%)',
+            'linear-gradient(90deg, transparent 4%, rgba(255,255,255,0.16) 50%, transparent 96%)',
         }}
       />
 
@@ -128,7 +134,7 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
         className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(ellipse 84% 78% at 50% 48%, transparent 48%, rgba(0,0,0,0.68) 100%)',
+            'radial-gradient(ellipse 88% 82% at 50% 48%, transparent 52%, rgba(0,0,0,0.58) 100%)',
         }}
       />
     </div>

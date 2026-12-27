@@ -1,16 +1,19 @@
-import { LayoutGrid, RefreshCw, Search, Shuffle } from 'lucide-react';
+import { Compass, LayoutGrid, RefreshCw, Search, Shuffle } from 'lucide-react';
 import type { ColorBucketId, StageTab } from '../../types/music';
 import { ColorPaletteBar } from '../stage/ColorPaletteBar';
 
 interface TopHudBarProps {
   activeTab: StageTab;
   wallView: boolean;
+  gravityEnabled?: boolean;
+  immersiveHidden?: boolean;
   colorFilter: ColorBucketId;
   totalTrackCount: number;
   cardCount: number;
   isPlaying: boolean;
   onTabChange: (tab: StageTab) => void;
   onToggleWallView: () => void;
+  onToggleGravity?: () => void;
   onRandomPick: () => void;
   onColorChange: (color: ColorBucketId) => void;
   onOpenSearch: () => void;
@@ -27,24 +30,38 @@ const STAGE_TABS: Array<{ id: StageTab; label: string }> = [
 export function TopHudBar({
   activeTab,
   wallView,
+  gravityEnabled = false,
+  immersiveHidden = false,
   colorFilter,
   totalTrackCount,
   cardCount,
   isPlaying,
   onTabChange,
   onToggleWallView,
+  onToggleGravity,
   onRandomPick,
   onColorChange,
   onOpenSearch,
   onRefresh,
 }: TopHudBarProps) {
   return (
-    <header className="hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50">
+    <header
+      data-immersive-hidden={immersiveHidden ? 'true' : 'false'}
+      className={[
+        'hud-top-pad pointer-events-none fixed inset-x-0 top-0 z-50 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+        immersiveHidden ? '-translate-y-4 opacity-0' : 'translate-y-0 opacity-100',
+      ].join(' ')}
+    >
       <div className="top-hud-grid flex items-start justify-between gap-4">
-        {/* Top-left minimal SONRA brand mark */}
-        <div className="top-hud-brand pointer-events-auto flex h-9 items-center gap-2">
-          <span className="text-[12px] font-semibold tracking-[0.28em] text-white/92">
-            SONRA
+        {/* Top-left minimal SHARKWAVE brand mark */}
+        <div
+          className={[
+            'top-hud-brand flex h-9 items-center gap-2',
+            immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
+          ].join(' ')}
+        >
+          <span className="text-[12px] font-semibold tracking-[0.26em] text-white/94">
+            SHARKWAVE
           </span>
           <span
             aria-hidden="true"
@@ -65,7 +82,10 @@ export function TopHudBar({
           <div
             role="tablist"
             aria-label="内容分类"
-            className="apple-glass-pill top-hud-tabs pointer-events-auto flex items-center gap-0.5 rounded-full p-1"
+            className={[
+              'apple-glass-pill top-hud-tabs flex items-center gap-0.5 rounded-full p-1',
+              immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
+            ].join(' ')}
           >
             {STAGE_TABS.map((tab) => {
               const selected = activeTab === tab.id;
@@ -89,7 +109,12 @@ export function TopHudBar({
             })}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div
+            className={[
+              'flex items-center gap-2',
+              immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
+            ].join(' ')}
+          >
             <button
               type="button"
               aria-pressed={wallView}
@@ -114,9 +139,26 @@ export function TopHudBar({
               <Shuffle className="h-3 w-3 opacity-80" strokeWidth={1.7} />
               <span>随机选</span>
             </button>
+
+            {onToggleGravity && (
+              <button
+                type="button"
+                aria-pressed={gravityEnabled}
+                onClick={onToggleGravity}
+                className={[
+                  'apple-glass-chip top-hud-subpill flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium whitespace-nowrap',
+                  gravityEnabled
+                    ? 'border-emerald-300/40 bg-emerald-500/24 text-emerald-100'
+                    : 'text-white/68 hover:text-white/95',
+                ].join(' ')}
+              >
+                <Compass className="h-3 w-3 opacity-85" strokeWidth={1.7} />
+                <span>重力</span>
+              </button>
+            )}
           </div>
 
-          {activeTab === 'palette' && (
+          {activeTab === 'palette' && wallView && (
             <ColorPaletteBar
               activeColor={colorFilter}
               onSelectColor={onColorChange}
@@ -126,7 +168,12 @@ export function TopHudBar({
 
         {/* Top-right search pill, refresh button, and subtle count readout */}
         <div className="top-hud-actions pointer-events-none flex flex-col items-end gap-2">
-          <div className="pointer-events-auto flex items-center gap-2">
+          <div
+            className={[
+              'flex items-center gap-2',
+              immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
+            ].join(' ')}
+          >
             <button
               type="button"
               aria-label="搜索音乐"
@@ -149,7 +196,10 @@ export function TopHudBar({
 
           <div
             data-testid="library-count-pill"
-            className="apple-glass-chip pointer-events-auto flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium tracking-wide text-white/66 tabular-nums"
+            className={[
+              'apple-glass-chip flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium tracking-wide text-white/66 tabular-nums',
+              immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
+            ].join(' ')}
           >
             <span
               aria-hidden="true"

@@ -9,9 +9,9 @@ import {
 } from '../lib/proxyUtils';
 
 describe('App smoke test', () => {
-  it('renders the initial SONRA brand mark', () => {
+  it('renders the initial SHARKWAVE brand mark', () => {
     render(<App />);
-    expect(screen.getByText('SONRA')).toBeInTheDocument();
+    expect(screen.getByText('SHARKWAVE')).toBeInTheDocument();
   });
 });
 

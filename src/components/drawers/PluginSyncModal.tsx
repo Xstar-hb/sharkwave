@@ -17,6 +17,8 @@ interface PluginSyncModalProps {
   sourceScope: SourceScope;
   localTracks: Track[];
   orientationLocked: boolean;
+  gravitySwitchEnabled?: boolean;
+  wheelSoundEnabled?: boolean;
   onClose: () => void;
   onAccountConnected: (account: PlatformAccount, syncResult?: PlatformSyncResult) => void;
   onAccountSynced: (result: PlatformSyncResult) => void;
@@ -27,6 +29,8 @@ interface PluginSyncModalProps {
   onSetPlugins: (plugins: PluginMeta[]) => void;
   onSetLocalTracks: (tracks: Track[]) => void;
   onSetOrientationLocked: (locked: boolean) => void;
+  onSetGravitySwitchEnabled?: (enabled: boolean) => void;
+  onSetWheelSoundEnabled?: (enabled: boolean) => void;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -40,6 +44,8 @@ export function PluginSyncModal({
   sourceScope,
   localTracks,
   orientationLocked,
+  gravitySwitchEnabled,
+  wheelSoundEnabled,
   onClose,
   onAccountConnected,
   onAccountSynced,
@@ -50,6 +56,8 @@ export function PluginSyncModal({
   onSetPlugins,
   onSetLocalTracks,
   onSetOrientationLocked,
+  onSetGravitySwitchEnabled,
+  onSetWheelSoundEnabled,
   onStatusMessage,
 }: PluginSyncModalProps) {
   const [section, setSection] = useState<SourceSection>('netease');
@@ -258,8 +266,12 @@ export function PluginSyncModal({
               <LocalLibraryTab
                 existingLocalTracks={localTracks}
                 orientationLocked={orientationLocked}
+                gravitySwitchEnabled={gravitySwitchEnabled}
+                wheelSoundEnabled={wheelSoundEnabled}
                 onSetLocalTracks={onSetLocalTracks}
                 onSetOrientationLocked={onSetOrientationLocked}
+                onSetGravitySwitchEnabled={onSetGravitySwitchEnabled}
+                onSetWheelSoundEnabled={onSetWheelSoundEnabled}
                 onStatusMessage={onStatusMessage}
               />
             )}

@@ -51,8 +51,8 @@ describe('demoLibrary & storage', () => {
     expect(binary.length).toBeGreaterThan(44);
   });
 
-  it('provides 8 demo albums spanning all 6 color buckets with bilingual LRC and playable WAV audio', () => {
-    expect(DEMO_ALBUMS).toHaveLength(8);
+  it('provides 12 demo albums spanning all 6 color buckets with bilingual LRC and playable WAV audio', () => {
+    expect(DEMO_ALBUMS).toHaveLength(12);
     const buckets = new Set(DEMO_ALBUMS.map((a) => a.colorBucket));
     expect(buckets).toEqual(
       new Set(['amber', 'crimson', 'emerald', 'ocean', 'violet', 'obsidian']),

@@ -25,6 +25,7 @@ interface BottomLiquidDockProps {
   playMode: PlayMode;
   activeIndex: number;
   cardCount: number;
+  immersiveHidden?: boolean;
   onOpenSources: () => void;
   onExpandLyrics: () => void;
   onCyclePlayMode: () => void;
@@ -54,6 +55,7 @@ export function BottomLiquidDock({
   playMode,
   activeIndex,
   cardCount,
+  immersiveHidden = false,
   onOpenSources,
   onExpandLyrics,
   onCyclePlayMode,
@@ -74,7 +76,7 @@ export function BottomLiquidDock({
   const progressPct =
     safeDuration > 0 ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100)) : 0;
 
-  const displayTitle = currentTrack?.title || activeCard?.title || 'Sonra';
+  const displayTitle = currentTrack?.title || activeCard?.title || 'SharkWave';
   const displayArtist =
     currentTrack?.artist ||
     activeCard?.tracks[0]?.artist ||
@@ -91,8 +93,15 @@ export function BottomLiquidDock({
   return (
     <footer className="hud-bottom-pad pointer-events-none fixed inset-x-0 bottom-0 z-50">
       <div className="bottom-hud-grid flex items-center justify-between gap-4">
-        {/* Bottom-left source / platform selector pill */}
-        <div className="bottom-hud-source pointer-events-auto flex items-center">
+        {/* Bottom-left source / platform selector pill (fades out in immersive mode) */}
+        <div
+          className={[
+            'bottom-hud-source flex items-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            immersiveHidden
+              ? 'pointer-events-none translate-y-2 opacity-0'
+              : 'pointer-events-auto translate-y-0 opacity-100',
+          ].join(' ')}
+        >
           <button
             type="button"
             aria-label="切换音源平台"
@@ -266,8 +275,15 @@ export function BottomLiquidDock({
           </div>
         </div>
 
-        {/* Bottom-right quick-scrub index slider pill */}
-        <div className="bottom-hud-index pointer-events-auto flex items-center">
+        {/* Bottom-right quick-scrub index slider pill (fades out in immersive mode) */}
+        <div
+          className={[
+            'bottom-hud-index flex items-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            immersiveHidden
+              ? 'pointer-events-none translate-y-2 opacity-0'
+              : 'pointer-events-auto translate-y-0 opacity-100',
+          ].join(' ')}
+        >
           <div className="apple-glass-pill flex h-10 items-center gap-2 rounded-full px-3">
             <span
               data-testid="dock-index-readout"

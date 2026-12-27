@@ -28,7 +28,13 @@ export interface VinylAudioNativePlugin {
     dataUrl: string;
     fileName?: string;
   }): Promise<{ uri: string; fileName: string }>;
+  openWebLogin?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<{ cookie: string }>;
+  setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   getState?(): Promise<VinylAudioNativeState>;
+  addListener(
+    eventName: 'gravityTilt',
+    listenerFunc: (data: { tiltDeg: number }) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'stateChange',
     listenerFunc: (data: { isPlaying: boolean }) => void,

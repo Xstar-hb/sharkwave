@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   KeyRound,
   LogOut,
   QrCode,
@@ -21,7 +22,7 @@ import {
   type QrSession,
 } from '../../services/platforms';
 
-type ConnectMode = 'qr' | 'cookie' | 'uid';
+type ConnectMode = 'web' | 'cookie' | 'uid' | 'qr';
 
 export interface PlatformVisualMeta {
   id: CloudPlatformId;
@@ -93,7 +94,7 @@ export function PlatformConnectPane({
   onStatusMessage,
 }: PlatformConnectPaneProps) {
   const meta = CLOUD_PLATFORMS[platform];
-  const [mode, setMode] = useState<ConnectMode>('qr');
+  const [mode, setMode] = useState<ConnectMode>('web');
   const [qrSession, setQrSession] = useState<QrSession | null>(null);
   const [qrStatus, setQrStatus] = useState('正在生成官方登录二维码...');
   const [qrLoading, setQrLoading] = useState(false);
@@ -189,7 +190,10 @@ export function PlatformConnectPane({
     setErrorMsg(null);
     setQrSession(null);
     if (!meta.supportsUid && mode === 'uid') {
-      setMode('qr');
+      setMode('web');
+    }
+    if (platform === 'qq' && mode === 'qr') {
+      setMode('web');
     }
   }, [meta.supportsUid, mode, platform]);
 
@@ -231,13 +235,32 @@ export function PlatformConnectPane({
     try {
       await audioEngine.saveImageToGallery(
         qrSession.qrImageDataUrl,
-        `sonra-${platform}-qr-${Date.now()}.png`,
+        `sharkwave-${platform}-qr-${Date.now()}.png`,
       );
       callbacksRef.current.onStatusMessage(
         `已保存 ${meta.name} 登录二维码到相册，请打开 ${meta.name} App 扫一扫识别后返回本页`,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存二维码失败，请手动截图后扫码');
+    }
+  };
+
+  const handleWebOneTapLogin = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const cookie = await audioEngine.openPlatformWebLogin(platform);
+      callbacksRef.current.onStatusMessage(`已获取 ${meta.name} 登录凭据，正在同步曲库...`);
+      const acc = await loginPlatformWithCookie(platform, cookie);
+      const synced = await syncPlatformAccount(acc).catch(() => undefined);
+      callbacksRef.current.onAccountConnected(synced?.account ?? acc, synced);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : '免扫码登录未完成，可切换 Cookie 或 UID 同步',
+      );
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -385,17 +408,17 @@ export function PlatformConnectPane({
 
   return (
     <div className="space-y-3">
-      {/* Mineradio-inspired QR / Cookie / UID selector */}
+      {/* Passwordless direct login first, followed by Cookie / UID / fallback QR */}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onClick={() => setMode('qr')}
+          onClick={() => setMode('web')}
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
-            mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+            mode === 'web' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
           }`}
         >
-          <QrCode className="h-3.5 w-3.5" />
-          扫码登录
+          <ExternalLink className="h-3.5 w-3.5" />
+          免扫码直登
         </button>
         <button
           type="button"
@@ -419,7 +442,47 @@ export function PlatformConnectPane({
             UID 免登同步
           </button>
         )}
+        {platform !== 'qq' && (
+          <button
+            type="button"
+            onClick={() => setMode('qr')}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+              mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+            }`}
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            扫码备用
+          </button>
+        )}
       </div>
+
+      {mode === 'web' && (
+        <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+          <div className="space-y-1">
+            <p className="text-[13px] font-semibold text-white/94">
+              {platform === 'qq'
+                ? '一键拉起手机 QQ 快捷登录（全程免扫码）'
+                : `应用内直接登录 ${meta.name}（全程免扫码）`}
+            </p>
+            <p className="text-[11.5px] leading-relaxed text-white/55">
+              {platform === 'qq'
+                ? '点击下方按钮将打开 QQ 官方授权页并自动拉起手机 QQ 一键授权，完成后自动返回 SharkWave 并同步全部歌单与高品音频。'
+                : `点击下方按钮在应用内打开 ${meta.name} 官方登录页，使用手机号验证码或密码登录后将自动读取凭据并关闭窗口，无需截图扫码。`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleWebOneTapLogin()}
+              className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-5 text-[12.5px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {busy ? '正在等待登录完成...' : `立即免扫码登录 ${meta.name}`}
+            </button>
+          </div>
+        </div>
+      )}
 
       {mode === 'qr' && (
         <div className="flex flex-col items-center gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5 sm:flex-row">

@@ -54,7 +54,7 @@ export function AcrylicVinylDisc({
           ) : (
             <span className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-white/10 to-white/[0.02] text-white/55">
               <Disc3 className="h-12 w-12" strokeWidth={1.2} />
-              <span className="max-w-[75%] truncate text-[12px]">{title || 'Sonra'}</span>
+              <span className="max-w-[75%] truncate text-[12px]">{title || 'SharkWave'}</span>
             </span>
           )}
           {/* Delicate glass top specular edge */}

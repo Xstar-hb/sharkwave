@@ -9,29 +9,46 @@ interface CoverFlowStageProps {
   isPlaying: boolean;
   onIndexChange: (index: number) => void;
   onPlayCard: (card: AlbumCard) => void;
+  onAutoPlayCard?: (card: AlbumCard) => void;
   onHapticTick?: () => void;
   onOpenSources?: () => void;
 }
 
-const MAX_VISIBLE_OFFSET = 5;
+const MAX_VISIBLE_OFFSET = 8;
 
 const OFFSET_SLOTS = [
   { tx: 0, rotateY: 0, scale: 1, opacity: 1, dim: 0 },
-  { tx: 0.72, rotateY: -48, scale: 0.86, opacity: 0.92, dim: 0.16 },
-  { tx: 0.96, rotateY: -52, scale: 0.79, opacity: 0.78, dim: 0.28 },
-  { tx: 1.18, rotateY: -54, scale: 0.72, opacity: 0.62, dim: 0.4 },
-  { tx: 1.38, rotateY: -55, scale: 0.66, opacity: 0.44, dim: 0.52 },
-  { tx: 1.56, rotateY: -56, scale: 0.6, opacity: 0.28, dim: 0.62 },
+  { tx: 0.72, rotateY: -46, scale: 0.88, opacity: 0.96, dim: 0.12 },
+  { tx: 0.98, rotateY: -50, scale: 0.82, opacity: 0.88, dim: 0.22 },
+  { tx: 1.24, rotateY: -53, scale: 0.76, opacity: 0.78, dim: 0.31 },
+  { tx: 1.49, rotateY: -55, scale: 0.71, opacity: 0.67, dim: 0.39 },
+  { tx: 1.74, rotateY: -56, scale: 0.66, opacity: 0.56, dim: 0.46 },
+  { tx: 1.98, rotateY: -57, scale: 0.61, opacity: 0.44, dim: 0.53 },
+  { tx: 2.22, rotateY: -58, scale: 0.57, opacity: 0.32, dim: 0.6 },
+  { tx: 2.46, rotateY: -59, scale: 0.53, opacity: 0.2, dim: 0.67 },
 ] as const;
 
-function getCardGeometry(offset: number, dragShift: number) {
-  const effective = offset + (Number.isFinite(dragShift) ? dragShift : 0);
-  const abs = Math.abs(effective);
+const DRAG_PX_PER_CARD = 128;
+
+export function wrapCardOffset(rawOffset: number, count: number): number {
+  if (count < 9) {
+    return rawOffset;
+  }
+  const half = count / 2;
+  let wrapped = ((rawOffset % count) + count) % count;
+  if (wrapped > half) {
+    wrapped -= count;
+  }
+  return wrapped;
+}
+
+function getCardGeometry(effectiveOffset: number) {
+  const abs = Math.abs(effectiveOffset);
   if (!Number.isFinite(abs) || abs > MAX_VISIBLE_OFFSET + 0.65) {
     return null;
   }
 
-  const sign = effective === 0 ? 0 : effective > 0 ? 1 : -1;
+  const sign = effectiveOffset === 0 ? 0 : effectiveOffset > 0 ? 1 : -1;
   const clamped = Math.min(abs, MAX_VISIBLE_OFFSET);
   const lowIdx = Math.floor(clamped);
   const highIdx = Math.min(lowIdx + 1, MAX_VISIBLE_OFFSET);
@@ -46,15 +63,14 @@ function getCardGeometry(offset: number, dragShift: number) {
   const scale = lerp(low.scale, high.scale);
   const opacity = lerp(low.opacity, high.opacity);
   const dim = lerp(low.dim, high.dim);
-  const zIndex = Math.max(1, 30 - Math.round(abs * 3));
+  const zIndex = Math.max(1, 40 - Math.round(abs * 4));
 
   return { tx, rotateY, scale, opacity, dim, zIndex };
 }
 
 function buildCardTransform(geometry: { tx: number; rotateY: number; scale: number }): string {
-  // Translate downward by (1 - scale) * 0.5 * cardSize so every flanking cover's
-  // bottom edge rests flush on the glossy floor plane and meets its mirror reflection.
-  return `perspective(1200px) translateX(calc(-50% + ${geometry.tx} * var(--card-size))) translateY(calc((1 - ${geometry.scale}) * 0.5 * var(--card-size))) rotateY(${geometry.rotateY}deg) scale(${geometry.scale})`;
+  // Align every flanking sleeve bottom flush with the obsidian reflection plane.
+  return `perspective(1280px) translateX(calc(-50% + ${geometry.tx} * var(--card-size))) translateY(calc((1 - ${geometry.scale}) * 0.5 * var(--card-size))) rotateY(${geometry.rotateY}deg) scale(${geometry.scale})`;
 }
 
 function CardSurface({ card, isHero }: { card: AlbumCard; isHero: boolean }) {
@@ -72,12 +88,17 @@ function CardSurface({ card, isHero }: { card: AlbumCard; isHero: boolean }) {
     <div
       className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/45"
       style={{
-        background: `linear-gradient(145deg, ${card.dominantColor}55 0%, #0d0e13 100%)`,
+        background: `linear-gradient(145deg, ${card.dominantColor}66 0%, #0d0e13 100%)`,
       }}
     >
       <Disc3 className={isHero ? 'h-12 w-12' : 'h-8 w-8'} strokeWidth={1.3} />
     </div>
   );
+}
+
+interface PointerSample {
+  x: number;
+  t: number;
 }
 
 export function CoverFlowStage({
@@ -87,6 +108,7 @@ export function CoverFlowStage({
   isPlaying,
   onIndexChange,
   onPlayCard,
+  onAutoPlayCard,
   onHapticTick,
   onOpenSources,
 }: CoverFlowStageProps) {
@@ -95,57 +117,184 @@ export function CoverFlowStage({
   const activeCard = cards[safeIndex] ?? null;
 
   const pointerStartXRef = useRef<number | null>(null);
+  const dragStartPosRef = useRef(safeIndex);
   const hasDraggedRef = useRef(false);
+  const samplesRef = useRef<PointerSample[]>([]);
   const lastWheelAtRef = useRef(0);
+
+  // Continuous visual camera position in card-index coordinates for 60fps spring-inertia physics
+  const visualPosRef = useRef(safeIndex);
+  const velocityRef = useRef(0);
+  const targetPosRef = useRef(safeIndex);
+  const rafRef = useRef<number | null>(null);
+  const lastFrameAtRef = useRef(0);
   const lastHapticSlotRef = useRef(safeIndex);
   const prevSettledIndexRef = useRef(safeIndex);
   const settleTimerRef = useRef<number | null>(null);
-  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const pendingAutoPlayIdxRef = useRef<number | null>(null);
+
+  const [visualPos, setVisualPos] = useState(safeIndex);
   const [isDragging, setIsDragging] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
 
-  const dragShift = Math.max(-2.4, Math.min(2.4, dragOffsetPx / 135));
+  const stopSpring = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
 
-  // Hide center play disc while switching cards and float it in once the card settles at center.
+  const wrapIndex = useCallback(
+    (idx: number) => {
+      if (cards.length <= 0) return 0;
+      if (cards.length >= 9) {
+        return ((idx % cards.length) + cards.length) % cards.length;
+      }
+      return Math.min(Math.max(0, idx), cards.length - 1);
+    },
+    [cards.length],
+  );
+
+  const startSpringTo = useCallback(
+    (targetIdx: number, initialVelocity = 0, triggerAutoPlay = false) => {
+      stopSpring();
+      targetPosRef.current = targetIdx;
+      velocityRef.current = initialVelocity;
+      lastFrameAtRef.current = performance.now();
+      setIsSettling(true);
+
+      const finalWrapped = wrapIndex(Math.round(targetIdx));
+      pendingAutoPlayIdxRef.current = triggerAutoPlay ? finalWrapped : null;
+
+      const step = (now: number) => {
+        const dt = Math.min(0.032, Math.max(0.008, (now - lastFrameAtRef.current) / 1000));
+        lastFrameAtRef.current = now;
+
+        // Under-damped Apple-style spring: responsive velocity tracking + subtle crisp bounce
+        const stiffness = 215;
+        const damping = 19.5;
+        const displacement = visualPosRef.current - targetPosRef.current;
+        const accel = -stiffness * displacement - damping * velocityRef.current;
+
+        velocityRef.current += accel * dt;
+        visualPosRef.current += velocityRef.current * dt;
+
+        const crossed = wrapIndex(Math.round(visualPosRef.current));
+        if (crossed !== lastHapticSlotRef.current) {
+          lastHapticSlotRef.current = crossed;
+          onHapticTick?.();
+        }
+
+        const settled =
+          Math.abs(visualPosRef.current - targetPosRef.current) < 0.006 &&
+          Math.abs(velocityRef.current) < 0.04;
+
+        if (settled) {
+          visualPosRef.current = finalWrapped;
+          targetPosRef.current = finalWrapped;
+          velocityRef.current = 0;
+          rafRef.current = null;
+          setVisualPos(finalWrapped);
+          setIsSettling(false);
+
+          if (pendingAutoPlayIdxRef.current !== null) {
+            const playIdx = pendingAutoPlayIdxRef.current;
+            pendingAutoPlayIdxRef.current = null;
+            const settledCard = cards[playIdx];
+            if (settledCard && settledCard.tracks.length > 0) {
+              onAutoPlayCard?.(settledCard);
+            }
+          }
+          return;
+        }
+
+        setVisualPos(visualPosRef.current);
+        rafRef.current = window.requestAnimationFrame(step);
+      };
+
+      rafRef.current = window.requestAnimationFrame(step);
+    },
+    [cards, onAutoPlayCard, onHapticTick, stopSpring, wrapIndex],
+  );
+
+  // Keep visualPos bounded if the visible card list length changes (e.g., switching tabs/filters)
+  const prevLenRef = useRef(cards.length);
+  useEffect(() => {
+    if (prevLenRef.current !== cards.length) {
+      prevLenRef.current = cards.length;
+      stopSpring();
+      pendingAutoPlayIdxRef.current = null;
+      visualPosRef.current = safeIndex;
+      targetPosRef.current = safeIndex;
+      prevSettledIndexRef.current = safeIndex;
+      lastHapticSlotRef.current = safeIndex;
+      setVisualPos(safeIndex);
+      setIsSettling(false);
+    }
+  }, [cards.length, safeIndex, stopSpring]);
+
+  // Sync external activeIndex changes (keyboard arrows, scrubber, random pick, gravity mode)
   useEffect(() => {
     if (prevSettledIndexRef.current !== safeIndex) {
       const previouslyTicked = lastHapticSlotRef.current === safeIndex;
       prevSettledIndexRef.current = safeIndex;
-      lastHapticSlotRef.current = safeIndex;
-      if (!previouslyTicked) {
-        onHapticTick?.();
+
+      if (!isDragging) {
+        if (!previouslyTicked) {
+          lastHapticSlotRef.current = safeIndex;
+          onHapticTick?.();
+        }
+        // Only run spring animation if visualPos isn't already targeting safeIndex via flick
+        const currentTargetWrapped = wrapIndex(Math.round(targetPosRef.current));
+        if (rafRef.current === null || currentTargetWrapped !== safeIndex) {
+          const delta = wrapCardOffset(safeIndex - visualPosRef.current, cards.length);
+          targetPosRef.current = visualPosRef.current + delta;
+          startSpringTo(targetPosRef.current, velocityRef.current, false);
+        }
       }
-      setIsSettling(true);
+
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
+      setIsSettling(true);
       settleTimerRef.current = window.setTimeout(() => {
         settleTimerRef.current = null;
-        setIsSettling(false);
+        if (rafRef.current === null) {
+          setIsSettling(false);
+        }
       }, 300);
     }
-  }, [onHapticTick, safeIndex]);
+  }, [cards.length, isDragging, onHapticTick, safeIndex, startSpringTo, wrapIndex]);
 
   useEffect(() => {
     return () => {
+      stopSpring();
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
     };
-  }, []);
+  }, [stopSpring]);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
       if ((e.button !== 0 && e.pointerType === 'mouse') || !Number.isFinite(e.clientX)) {
         return;
       }
+      stopSpring();
+      pendingAutoPlayIdxRef.current = null;
+      if (cards.length >= 9) {
+        const normalized = ((visualPosRef.current % cards.length) + cards.length) % cards.length;
+        visualPosRef.current = normalized;
+        setVisualPos(normalized);
+      }
       pointerStartXRef.current = e.clientX;
+      dragStartPosRef.current = visualPosRef.current;
       hasDraggedRef.current = false;
-      lastHapticSlotRef.current = safeIndex;
+      samplesRef.current = [{ x: e.clientX, t: performance.now() }];
+      lastHapticSlotRef.current = wrapIndex(Math.round(visualPosRef.current));
       setIsDragging(true);
-      setDragOffsetPx(0);
     },
-    [safeIndex],
+    [cards.length, stopSpring, wrapIndex],
   );
 
   const handlePointerMove = useCallback(
@@ -153,25 +302,41 @@ export function CoverFlowStage({
       if (pointerStartXRef.current === null || !Number.isFinite(e.clientX)) {
         return;
       }
-      const delta = e.clientX - pointerStartXRef.current;
-      if (Math.abs(delta) > 8) {
+      const now = performance.now();
+      const deltaPx = e.clientX - pointerStartXRef.current;
+      if (Math.abs(deltaPx) > 6) {
         hasDraggedRef.current = true;
       }
-      setDragOffsetPx(delta);
+
+      samplesRef.current.push({ x: e.clientX, t: now });
+      while (samplesRef.current.length > 6 && now - samplesRef.current[0].t > 100) {
+        samplesRef.current.shift();
+      }
+
+      let nextPos = dragStartPosRef.current - deltaPx / DRAG_PX_PER_CARD;
+
+      // Rubber-band edge bounce resistance when card count doesn't wrap
+      if (cards.length < 9 && cards.length > 0) {
+        const maxIdx = cards.length - 1;
+        if (nextPos < 0) {
+          nextPos = nextPos * 0.32;
+        } else if (nextPos > maxIdx) {
+          nextPos = maxIdx + (nextPos - maxIdx) * 0.32;
+        }
+      }
+
+      visualPosRef.current = nextPos;
+      setVisualPos(nextPos);
 
       if (cards.length > 1) {
-        const nextShift = Math.max(-2.4, Math.min(2.4, delta / 135));
-        const crossedSlot = Math.min(
-          Math.max(0, Math.round(safeIndex - nextShift)),
-          cards.length - 1,
-        );
+        const crossedSlot = wrapIndex(Math.round(nextPos));
         if (crossedSlot !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossedSlot;
           onHapticTick?.();
         }
       }
     },
-    [cards.length, onHapticTick, safeIndex],
+    [cards.length, onHapticTick, wrapIndex],
   );
 
   const finishDrag = useCallback(
@@ -179,26 +344,81 @@ export function CoverFlowStage({
       if (pointerStartXRef.current === null) {
         return;
       }
-      const delta =
+      const finalX =
         typeof endClientX === 'number' && Number.isFinite(endClientX)
-          ? endClientX - pointerStartXRef.current
-          : dragOffsetPx;
-      pointerStartXRef.current = null;
-      setIsDragging(false);
-      setDragOffsetPx(0);
+          ? endClientX
+          : samplesRef.current[samplesRef.current.length - 1]?.x ?? pointerStartXRef.current;
+      const totalDeltaPx = finalX - pointerStartXRef.current;
 
-      if (cards.length <= 1 || Math.abs(delta) < 42) {
+      // Estimate finger release velocity (cards per second) from recent pointer history
+      let velocityCardsPerSec = 0;
+      const samples = samplesRef.current;
+      if (samples.length >= 2) {
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        const elapsedMs = last.t - first.t;
+        const staleHoldMs = performance.now() - last.t;
+        if (elapsedMs >= 16 && staleHoldMs <= 90) {
+          const dtSec = elapsedMs / 1000;
+          const vxPxPerSec = (last.x - first.x) / dtSec;
+          velocityCardsPerSec = Math.max(-18, Math.min(18, -vxPxPerSec / DRAG_PX_PER_CARD));
+        }
+      }
+
+      pointerStartXRef.current = null;
+      samplesRef.current = [];
+      setIsDragging(false);
+
+      if (cards.length <= 1) {
+        startSpringTo(0, 0, false);
         return;
       }
-      const steps = Math.round(-delta / 135);
-      const step = steps === 0 ? (delta < 0 ? 1 : -1) : steps;
-      const next = Math.min(Math.max(0, safeIndex + step), cards.length - 1);
-      if (next !== safeIndex) {
-        onIndexChange(next);
+
+      const dragBaseIndex = Math.round(dragStartPosRef.current);
+
+      // Project velocity-proportional inertial landing slot (slow drag -> 1 card, fast flick -> 2-6 cards)
+      const momentumCards = velocityCardsPerSec * 0.16;
+      let projected = visualPosRef.current + momentumCards;
+
+      // Guarantee single-card advance on deliberate short swipe
+      if (Math.abs(totalDeltaPx) >= 40 && Math.round(projected) === dragBaseIndex) {
+        projected = dragBaseIndex + (totalDeltaPx < 0 ? 1 : -1);
       }
+
+      let snappedUnwrapped = Math.round(projected);
+      if (cards.length < 9) {
+        snappedUnwrapped = Math.min(Math.max(0, snappedUnwrapped), cards.length - 1);
+      } else {
+        const maxJump = Math.min(cards.length - 1, 9);
+        const deltaJump = snappedUnwrapped - dragBaseIndex;
+        if (Math.abs(deltaJump) > maxJump) {
+          snappedUnwrapped = dragBaseIndex + Math.sign(deltaJump) * maxJump;
+        }
+      }
+
+      const wrappedTarget = wrapIndex(snappedUnwrapped);
+      const changed = wrappedTarget !== safeIndex;
+
+      if (changed) {
+        onIndexChange(wrappedTarget);
+      }
+      startSpringTo(snappedUnwrapped, velocityCardsPerSec, changed);
     },
-    [cards.length, dragOffsetPx, onIndexChange, safeIndex],
+    [cards.length, onIndexChange, safeIndex, startSpringTo, wrapIndex],
   );
+
+  // Guard against pointer releases occurring over z-50 HUD pills or outside the stage
+  useEffect(() => {
+    if (!isDragging) return;
+    const onGlobalUp = (e: PointerEvent) => finishDrag(e.clientX);
+    const onGlobalCancel = () => finishDrag();
+    window.addEventListener('pointerup', onGlobalUp);
+    window.addEventListener('pointercancel', onGlobalCancel);
+    return () => {
+      window.removeEventListener('pointerup', onGlobalUp);
+      window.removeEventListener('pointercancel', onGlobalCancel);
+    };
+  }, [finishDrag, isDragging]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLElement>) => {
@@ -206,7 +426,7 @@ export function CoverFlowStage({
         return;
       }
       const now = Date.now();
-      if (now - lastWheelAtRef.current < 150) {
+      if (now - lastWheelAtRef.current < 140) {
         return;
       }
       const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -214,15 +434,14 @@ export function CoverFlowStage({
         return;
       }
       lastWheelAtRef.current = now;
-      const next = Math.min(
-        Math.max(0, safeIndex + (delta > 0 ? 1 : -1)),
-        cards.length - 1,
-      );
+      const next = wrapIndex(safeIndex + (delta > 0 ? 1 : -1));
       if (next !== safeIndex) {
         onIndexChange(next);
+        const stepDelta = wrapCardOffset(next - visualPosRef.current, cards.length);
+        startSpringTo(visualPosRef.current + stepDelta, stepDelta * 3.5, true);
       }
     },
-    [cards.length, onIndexChange, safeIndex],
+    [cards.length, onIndexChange, safeIndex, startSpringTo, wrapIndex],
   );
 
   if (!activeCard) {
@@ -239,7 +458,7 @@ export function CoverFlowStage({
             暂无可展示的唱片
           </p>
           <p className="text-[12px] leading-relaxed text-white/50">
-            可导入音源插件、同步歌单或扫描本地音乐，开始你的黑胶舞台体验。
+            可免扫码登录网易云、QQ音乐、酷狗或扫描本地音乐，开始你的黑胶舞台体验。
           </p>
           {onOpenSources && (
             <button
@@ -255,15 +474,19 @@ export function CoverFlowStage({
     );
   }
 
+  const displayIdx = wrapIndex(Math.round(visualPos));
+  const displayCard = isDragging ? (cards[displayIdx] ?? activeCard) : activeCard;
   const isHeroPlaying = currentCardId === activeCard.id && isPlaying;
-  const isMoving = (isDragging && Math.abs(dragOffsetPx) > 4) || isSettling;
+  const isMoving =
+    (isDragging && Math.abs(visualPos - dragStartPosRef.current) > 0.04) || isSettling;
   const showPlayControl = !isMoving;
-  const heroArtist = activeCard.tracks[0]?.artist || activeCard.subtitle;
+  const heroArtist = displayCard.tracks[0]?.artist || displayCard.subtitle;
+
   const visibleItems = cards
     .map((card, index) => {
-      const offset = index - safeIndex;
-      const geometry = getCardGeometry(offset, dragShift);
-      return geometry ? { card, index, offset, geometry } : null;
+      const effectiveOffset = wrapCardOffset(index - visualPos, cards.length);
+      const geometry = getCardGeometry(effectiveOffset);
+      return geometry ? { card, index, effectiveOffset, geometry } : null;
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
@@ -294,20 +517,17 @@ export function CoverFlowStage({
             data-testid="coverflow-active-title"
             className="max-w-[76vw] truncate text-[clamp(16px,2.5vh,22px)] font-semibold tracking-tight text-white/95 drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]"
           >
-            {activeCard.title}
+            {displayCard.title}
           </h2>
-          <p className="max-w-[76vw] truncate text-[clamp(11px,1.5vh,12.5px)] font-normal tracking-wide text-white/58 drop-shadow-[0_1px_10px_rgba(0,0,0,0.7)]">
-            {heroArtist} · {activeCard.tracks.length} 首
+          <p className="max-w-[76vw] truncate text-[clamp(11px,1.5vh,12.5px)] font-normal tracking-wide text-white/62 drop-shadow-[0_1px_10px_rgba(0,0,0,0.7)]">
+            {heroArtist} · {displayCard.tracks.length} 首
           </p>
         </div>
 
-        {/* Upper shelf cards (flat sibling transforms; no preserve-3d + backdrop-filter mixing) */}
+        {/* Upper shelf cards (60fps spring-driven flat sibling transforms) */}
         <div className="relative h-full w-full">
-          {visibleItems.map(({ card, index, offset, geometry }) => {
-            const isHero = offset === 0;
-            const transitionStyle = isDragging
-              ? 'opacity 220ms ease'
-              : 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease';
+          {visibleItems.map(({ card, index, effectiveOffset, geometry }) => {
+            const isHero = Math.abs(effectiveOffset) < 0.35;
 
             return (
               <div
@@ -325,6 +545,8 @@ export function CoverFlowStage({
                     onPlayCard(card);
                   } else {
                     onIndexChange(index);
+                    const stepDelta = wrapCardOffset(index - visualPosRef.current, cards.length);
+                    startSpringTo(visualPosRef.current + stepDelta, stepDelta * 3, true);
                   }
                 }}
                 onKeyDown={(e) => {
@@ -337,16 +559,15 @@ export function CoverFlowStage({
                     }
                   }
                 }}
-                className="group absolute left-1/2 top-0 cursor-pointer overflow-hidden rounded-[6px] border border-white/14 bg-[#101116]"
+                className="group absolute left-1/2 top-0 cursor-pointer overflow-hidden rounded-[6px] border border-white/15 bg-[#101116]"
                 style={{
                   width: 'var(--card-size)',
                   height: 'var(--card-size)',
                   opacity: geometry.opacity,
                   zIndex: geometry.zIndex,
                   transform: buildCardTransform(geometry),
-                  transition: transitionStyle,
                   boxShadow: isHero
-                    ? `0 24px 48px -12px rgba(0,0,0,0.86), 0 0 0 1px rgba(255,255,255,0.08)`
+                    ? `0 26px 52px -12px rgba(0,0,0,0.88), 0 0 42px -10px ${card.dominantColor}88, 0 0 0 1px rgba(255,255,255,0.12)`
                     : '0 18px 34px -10px rgba(0,0,0,0.78)',
                   willChange: 'transform, opacity',
                 }}
@@ -365,8 +586,8 @@ export function CoverFlowStage({
                   className="pointer-events-none absolute inset-0 rounded-[inherit]"
                   style={{
                     boxShadow: isHero
-                      ? 'inset 0 1px 0 rgba(255,255,255,0.22)'
-                      : 'inset 0 1px 0 rgba(255,255,255,0.1)',
+                      ? 'inset 0 1px 0 rgba(255,255,255,0.28)'
+                      : 'inset 0 1px 0 rgba(255,255,255,0.12)',
                   }}
                 />
               </div>
@@ -374,7 +595,7 @@ export function CoverFlowStage({
           })}
         </div>
 
-        {/* Independent flat overlay for hero click-to-play; play disc hides during slide and floats in once centered */}
+        {/* Independent flat overlay for hero click-to-play; play disc hides during motion and floats in once centered */}
         <button
           type="button"
           data-testid="coverflow-active-card"
@@ -397,10 +618,10 @@ export function CoverFlowStage({
           <span
             data-testid="coverflow-play-disc"
             className={[
-              'flex h-12 w-12 items-center justify-center rounded-full border border-white/40 bg-black/38 text-white shadow-[0_10px_28px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.34)] backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'flex h-12 w-12 items-center justify-center rounded-full border border-white/45 bg-black/38 text-white shadow-[0_10px_28px_rgba(0,0,0,0.58),inset_0_1px_0_rgba(255,255,255,0.36)] backdrop-blur-md transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
               showPlayControl
                 ? isHeroPlaying
-                  ? 'opacity-100 translate-y-0 scale-100 bg-black/48 ring-4 ring-white/10 group-hover:scale-108'
+                  ? 'opacity-100 translate-y-0 scale-100 bg-black/48 ring-4 ring-white/12 group-hover:scale-108'
                   : 'opacity-100 translate-y-0 scale-95 group-hover:scale-108 group-hover:bg-black/48'
                 : 'pointer-events-none opacity-0 translate-y-2.5 scale-75',
             ].join(' ')}
@@ -424,51 +645,44 @@ export function CoverFlowStage({
           {isHeroPlaying && <Pause className="sr-only" />}
         </button>
 
-        {/* Independent floor mirror reflection layer (zero backdrop-filter inside) */}
+        {/* Independent glossy obsidian mirror reflection layer (stronger specular bounce) */}
         <div
           aria-hidden="true"
           className="coverflow-reflection-mask pointer-events-none absolute inset-x-0 overflow-hidden"
           style={{
             top: 'calc(100% + 2px)',
             height: 'var(--card-size)',
-            opacity: 0.78,
+            opacity: 0.96,
           }}
         >
           <div
             className="relative h-full w-full"
             style={{
               transform: 'scaleY(-1)',
-              filter: 'blur(1.5px)',
+              filter: 'blur(0.75px) saturate(1.18)',
             }}
           >
-            {visibleItems.map(({ card, offset, geometry }) => {
-              const transitionStyle = isDragging
-                ? 'opacity 220ms ease'
-                : 'transform 560ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease';
-
-              return (
-                <div
-                  key={`reflect-${card.id}`}
-                  className="absolute left-1/2 top-0 overflow-hidden rounded-[6px] bg-[#101116]"
-                  style={{
-                    width: 'var(--card-size)',
-                    height: 'var(--card-size)',
-                    opacity: geometry.opacity,
-                    zIndex: geometry.zIndex,
-                    transform: buildCardTransform(geometry),
-                    transition: transitionStyle,
-                  }}
-                >
-                  <CardSurface card={card} isHero={offset === 0} />
-                  {geometry.dim > 0.01 && (
-                    <div
-                      className="absolute inset-0 bg-black"
-                      style={{ opacity: Math.min(0.85, geometry.dim + 0.14) }}
-                    />
-                  )}
-                </div>
-              );
-            })}
+            {visibleItems.map(({ card, effectiveOffset, geometry }) => (
+              <div
+                key={`reflect-${card.id}`}
+                className="absolute left-1/2 top-0 overflow-hidden rounded-[6px] bg-[#101116]"
+                style={{
+                  width: 'var(--card-size)',
+                  height: 'var(--card-size)',
+                  opacity: geometry.opacity,
+                  zIndex: geometry.zIndex,
+                  transform: buildCardTransform(geometry),
+                }}
+              >
+                <CardSurface card={card} isHero={Math.abs(effectiveOffset) < 0.35} />
+                {geometry.dim > 0.01 && (
+                  <div
+                    className="absolute inset-0 bg-black"
+                    style={{ opacity: Math.min(0.72, geometry.dim + 0.08) }}
+                  />
+                )}
+              </div>
+            ))}
           </div>
         </div>
       </div>

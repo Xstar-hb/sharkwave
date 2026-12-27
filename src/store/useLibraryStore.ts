@@ -17,6 +17,8 @@ const STORAGE_KEYS = {
   syncedAlbums: 'sonra:synced-albums',
   plugins: 'vinyl-stage:plugins',
   orientationLocked: 'vinyl-stage:orientationLocked',
+  gravitySwitchEnabled: 'sharkwave:gravitySwitchEnabled',
+  wheelSoundEnabled: 'sharkwave:wheelSoundEnabled',
 } as const;
 
 const LIKED_PLAYLIST_ID = 'liked-collection';
@@ -99,6 +101,8 @@ export interface LibraryState {
   colorFilter: ColorBucketId;
   activeIndex: number;
   orientationLocked: boolean;
+  gravitySwitchEnabled: boolean;
+  wheelSoundEnabled: boolean;
   searchOpen: boolean;
   pluginModalOpen: boolean;
   queueOpen: boolean;
@@ -116,6 +120,8 @@ export interface LibraryState {
   setExploreCards: (cards: AlbumCard[]) => void;
   setPlugins: (plugins: PluginMeta[]) => void;
   setOrientationLocked: (v: boolean) => void;
+  setGravitySwitchEnabled: (v: boolean) => void;
+  setWheelSoundEnabled: (v: boolean) => void;
   setSearchOpen: (v: boolean) => void;
   setPluginModalOpen: (v: boolean) => void;
   setQueueOpen: (v: boolean) => void;
@@ -138,6 +144,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   colorFilter: 'all',
   activeIndex: 0,
   orientationLocked: loadJson<boolean>(STORAGE_KEYS.orientationLocked, true),
+  gravitySwitchEnabled: loadJson<boolean>(STORAGE_KEYS.gravitySwitchEnabled, false),
+  wheelSoundEnabled: loadJson<boolean>(STORAGE_KEYS.wheelSoundEnabled, true),
   searchOpen: false,
   pluginModalOpen: false,
   queueOpen: false,
@@ -360,6 +368,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setOrientationLocked: (orientationLocked) => {
     saveJson(STORAGE_KEYS.orientationLocked, orientationLocked);
     set({ orientationLocked });
+  },
+
+  setGravitySwitchEnabled: (gravitySwitchEnabled) => {
+    saveJson(STORAGE_KEYS.gravitySwitchEnabled, gravitySwitchEnabled);
+    set({ gravitySwitchEnabled });
+  },
+
+  setWheelSoundEnabled: (wheelSoundEnabled) => {
+    saveJson(STORAGE_KEYS.wheelSoundEnabled, wheelSoundEnabled);
+    set({ wheelSoundEnabled });
   },
 
   setSearchOpen: (searchOpen) => set({ searchOpen }),

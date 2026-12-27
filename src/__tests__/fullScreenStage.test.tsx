@@ -610,6 +610,9 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
         />,
       );
 
+      // Switch to fallback QR mode first (default mode is now passwordless direct web login)
+      fireEvent.click(screen.getByRole('button', { name: '扫码备用' }));
+
       // Flush QR generation promise
       await act(async () => {
         await Promise.resolve();

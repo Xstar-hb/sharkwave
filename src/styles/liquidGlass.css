@@ -235,20 +235,55 @@
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.6);
 }
 
-/* Independent floor mirror reflection mask (safe on Android WebView) */
+/* Independent floor mirror reflection mask (crisp glossy obsidian plane) */
 .coverflow-reflection-mask {
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.32) 0%,
-    rgba(255, 255, 255, 0.12) 24%,
-    transparent 62%
+    rgba(255, 255, 255, 0.6) 0%,
+    rgba(255, 255, 255, 0.3) 26%,
+    rgba(255, 255, 255, 0.08) 56%,
+    transparent 82%
   );
   mask-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.32) 0%,
-    rgba(255, 255, 255, 0.12) 24%,
-    transparent 62%
+    rgba(255, 255, 255, 0.6) 0%,
+    rgba(255, 255, 255, 0.3) 26%,
+    rgba(255, 255, 255, 0.08) 56%,
+    transparent 82%
   );
+}
+
+@keyframes album-wall-drift-left {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes album-wall-drift-right {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.album-wall-row-left {
+  animation: album-wall-drift-left 58s linear infinite;
+  will-change: transform;
+}
+
+.album-wall-row-right {
+  animation: album-wall-drift-right 64s linear infinite;
+  will-change: transform;
+}
+
+.album-wall-row-left:hover,
+.album-wall-row-right:hover {
+  animation-play-state: paused;
 }
 
 /* Hide scrollbars cleanly across WebKit & Firefox */
@@ -407,6 +442,8 @@
   .vinyl-eq-bar,
   .vinyl-disc-rotor,
   .acrylic-aurora-blob,
+  .album-wall-row-left,
+  .album-wall-row-right,
   .stage-reveal-up,
   .modal-pop-in,
   .drawer-slide-in {

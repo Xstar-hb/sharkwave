@@ -293,7 +293,7 @@ export async function syncQQAccount(
     throw new Error('QQ 音乐歌单详情拉取失败，请检查 Cookie 有效性');
   }
 
-  const albums = buildAlbumsFromPlaylists(playlists, 'qq', 36);
+  const albums = buildAlbumsFromPlaylists(playlists, 'qq', 80);
   const uniqueIds = new Set<string>();
   playlists.forEach((p) => p.tracks.forEach((t) => uniqueIds.add(t.id)));
   const creator = profile.data?.data?.creator;

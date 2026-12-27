@@ -320,7 +320,7 @@ export async function syncNeteaseAccount(
     .filter((r): r is PromiseFulfilledResult<AlbumCard> => r.status === 'fulfilled' && r.value.tracks.length > 0)
     .map((r) => r.value);
 
-  const albums = buildAlbumsFromPlaylists(playlists, 'netease', 36);
+  const albums = buildAlbumsFromPlaylists(playlists, 'netease', 80);
   const uniqueIds = new Set<string>();
   playlists.forEach((pl) => pl.tracks.forEach((t) => uniqueIds.add(t.id)));
   const now = Date.now();

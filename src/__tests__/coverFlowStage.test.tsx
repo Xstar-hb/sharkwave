@@ -127,7 +127,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     const filteredCards = useLibraryStore.getState().getVisibleCards();
     expect(filteredCards.length).toBeGreaterThan(0);
     expect(filteredCards.every((c) => c.colorBucket === 'ocean')).toBe(true);
-    expect(screen.getByTestId('coverflow-active-title')).toHaveTextContent(filteredCards[0].title);
+    expect(screen.getByTestId('palette-radio-view')).toBeInTheDocument();
+    expect(screen.getByTestId('palette-radio-view')).toHaveTextContent(filteredCards[0].title);
     expect(screen.getByTestId('dock-index-readout')).toHaveTextContent(
       `01 / ${String(filteredCards.length).padStart(2, '0')}`,
     );
@@ -397,9 +398,9 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     await waitFor(() => {
       expect(getExploreSpy).toHaveBeenCalledWith('all');
     });
-    expect(screen.getByTestId('coverflow-active-title')).toHaveTextContent('探索歌单');
-
-    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(screen.getByTestId('explore-taste-view')).toBeInTheDocument();
+    const exploreChip = screen.getByRole('button', { name: '探索歌单' });
+    fireEvent.click(exploreChip);
     await waitFor(() => {
       expect(hydrateSpy).toHaveBeenCalledWith(expect.objectContaining({ id: rawExploreCard.id }));
       expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(hydratedCard.tracks[0]);
@@ -498,12 +499,77 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       );
 
       act(() => {
-        vi.advanceTimersByTime(320);
+        vi.advanceTimersByTime(1200);
       });
       expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute(
         'data-play-visible',
         'true',
       );
+      // Settling after drag auto-plays the newly centered album in place
+      expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[1].id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-hides top HUD after 5s of playback inactivity while keeping bottom Liquid Glass dock visible', () => {
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByTestId('coverflow-active-card'));
+      expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+      const header = document.querySelector('header[data-immersive-hidden]') as HTMLElement;
+      expect(header).toHaveAttribute('data-immersive-hidden', 'false');
+
+      act(() => {
+        vi.advanceTimersByTime(5100);
+      });
+      expect(header).toHaveAttribute('data-immersive-hidden', 'true');
+      // Bottom Liquid Glass dock stays visible
+      expect(screen.getByTestId('bottom-liquid-dock')).toBeVisible();
+
+      // Tapping screen wakes the HUD back up
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(header).toHaveAttribute('data-immersive-hidden', 'false');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gravity tilt mode advances cards on tilt and auto-plays once phone returns to level', () => {
+    vi.useFakeTimers();
+    try {
+      let tiltCallback: ((deg: number) => void) | null = null;
+      vi.spyOn(audioEngine, 'setGravitySensor').mockResolvedValue(true);
+      vi.spyOn(audioEngine, 'onGravityTilt').mockImplementation((cb) => {
+        tiltCallback = cb;
+        return () => {
+          tiltCallback = null;
+        };
+      });
+
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '重力' }));
+      expect(useLibraryStore.getState().gravitySwitchEnabled).toBe(true);
+      expect(tiltCallback).not.toBeNull();
+
+      // Tilt right > 18 deg advances activeIndex
+      act(() => {
+        vi.advanceTimersByTime(700);
+        tiltCallback?.(24);
+      });
+      expect(useLibraryStore.getState().activeIndex).toBe(1);
+
+      // Return phone to level -> auto-plays centered card after settle delay
+      act(() => {
+        tiltCallback?.(2);
+        vi.advanceTimersByTime(320);
+      });
+      expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[1].id);
+      expect(usePlayerStore.getState().isPlaying).toBe(true);
     } finally {
       vi.useRealTimers();
     }

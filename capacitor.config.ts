@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.sonra.app',
-  appName: 'Sonra',
+  appId: 'com.sharkwave.app',
+  appName: 'SharkWave',
   webDir: 'dist',
   plugins: {
     CapacitorHttp: {

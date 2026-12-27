@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
+import { isNativeAndroid } from './audio/nativeBridge';
 import { PluginSyncModal } from './components/drawers/PluginSyncModal';
 import { QueueDrawer } from './components/drawers/QueueDrawer';
 import { SearchOverlay } from './components/drawers/SearchOverlay';
@@ -9,7 +10,11 @@ import { FullScreenStage } from './components/lyrics/FullScreenStage';
 import { AlbumWallView } from './components/stage/AlbumWallView';
 import { AmbientBackdrop } from './components/stage/AmbientBackdrop';
 import { CoverFlowStage } from './components/stage/CoverFlowStage';
+import { ExploreTasteView } from './components/stage/ExploreTasteView';
+import { PaletteRadioView } from './components/stage/PaletteRadioView';
+import { extractArtworkDominantColor } from './lib/artworkColor';
 import { getQualityLabel } from './lib/platformMeta';
+import { loadTopPlayedTracks, recordTrackPlay, type PlayStatEntry } from './lib/playStats';
 import { sharedPluginManager } from './plugins/runtime';
 import {
   fetchDirectPlatformLyric,
@@ -34,6 +39,8 @@ export default function App() {
   const colorFilter = useLibraryStore((s) => s.colorFilter);
   const activeIndex = useLibraryStore((s) => s.activeIndex);
   const orientationLocked = useLibraryStore((s) => s.orientationLocked);
+  const gravitySwitchEnabled = useLibraryStore((s) => s.gravitySwitchEnabled);
+  const wheelSoundEnabled = useLibraryStore((s) => s.wheelSoundEnabled);
   const searchOpen = useLibraryStore((s) => s.searchOpen);
   const pluginModalOpen = useLibraryStore((s) => s.pluginModalOpen);
   const queueOpen = useLibraryStore((s) => s.queueOpen);
@@ -55,6 +62,8 @@ export default function App() {
   const setExploreCards = useLibraryStore((s) => s.setExploreCards);
   const setPlugins = useLibraryStore((s) => s.setPlugins);
   const setOrientationLocked = useLibraryStore((s) => s.setOrientationLocked);
+  const setGravitySwitchEnabled = useLibraryStore((s) => s.setGravitySwitchEnabled);
+  const setWheelSoundEnabled = useLibraryStore((s) => s.setWheelSoundEnabled);
   const setSearchOpen = useLibraryStore((s) => s.setSearchOpen);
   const setPluginModalOpen = useLibraryStore((s) => s.setPluginModalOpen);
   const setQueueOpen = useLibraryStore((s) => s.setQueueOpen);
@@ -83,12 +92,18 @@ export default function App() {
 
   const [hydratedLyrics, setHydratedLyrics] = useState<Record<string, string>>({});
   const [lyricsLoadingId, setLyricsLoadingId] = useState<string | null>(null);
+  const [vividCoverColor, setVividCoverColor] = useState<string | null>(null);
+  const [immersiveHud, setImmersiveHud] = useState(false);
+  const [topPlayed, setTopPlayed] = useState<PlayStatEntry[]>(() => loadTopPlayedTracks(10));
 
   const playRequestIdRef = useRef(0);
   const hydrateRequestIdRef = useRef(0);
   const loadedTrackIdRef = useRef<string | null>(null);
   const loadedExploreKeyRef = useRef<string | null>(null);
   const spinTimerRef = useRef<number | null>(null);
+  const gravityLastStepAtRef = useRef(0);
+  const gravityMovedRef = useRef(false);
+  const gravityAutoPlayTimerRef = useRef<number | null>(null);
 
   const visibleCards = useMemo(
     () => getVisibleCards(),
@@ -136,9 +151,30 @@ export default function App() {
     [visibleCards],
   );
 
-  const dominantColor = activeCard?.dominantColor ?? '#4a3d34';
+  const baseDominantColor = activeCard?.dominantColor ?? '#4a3d34';
+  const dominantColor = vividCoverColor ?? baseDominantColor;
   const stageDominantColor =
     currentTrack?.dominantColor ?? currentCard?.dominantColor ?? dominantColor;
+
+  // Sample true dominant color from the active cover artwork so stage lighting reflects real cover tones.
+  useEffect(() => {
+    let cancelled = false;
+    const fallback = activeCard?.dominantColor ?? '#4a3d34';
+    const art = activeCard?.artwork;
+    if (!art) {
+      setVividCoverColor(null);
+      return;
+    }
+    setVividCoverColor(fallback);
+    void extractArtworkDominantColor(art, fallback).then((hex) => {
+      if (!cancelled) {
+        setVividCoverColor(hex);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCard?.artwork, activeCard?.dominantColor]);
 
   const sourceInfo = useMemo(() => {
     const platformLabelMap: Record<CloudPlatformId, string> = {
@@ -194,10 +230,14 @@ export default function App() {
     sharedPluginManager.loadAll(plugins);
   }, [plugins]);
 
-  // Sync persisted landscape lock preference to native/web orientation handler.
+  // Sync persisted landscape lock & wheel sound preferences to audioEngine.
   useEffect(() => {
     void audioEngine.setOrientationLock(orientationLocked);
   }, [orientationLocked]);
+
+  useEffect(() => {
+    audioEngine.setWheelSoundEnabled(wheelSoundEnabled);
+  }, [wheelSoundEnabled]);
 
   // Cancel any in-flight random glide or lazy explore hydration on view/filter changes.
   useEffect(() => {
@@ -218,6 +258,7 @@ export default function App() {
 
     if (track.url || track.localUri) {
       loadedTrackIdRef.current = track.id;
+      setTopPlayed(recordTrackPlay(track));
       await audioEngine.loadAndPlay(track);
       return;
     }
@@ -245,6 +286,7 @@ export default function App() {
       }
       if (direct?.url) {
         loadedTrackIdRef.current = track.id;
+        setTopPlayed(recordTrackPlay(track));
         if (direct.isTrial) {
           usePlayerStore
             .getState()
@@ -278,8 +320,50 @@ export default function App() {
     }
 
     loadedTrackIdRef.current = track.id;
+    setTopPlayed(recordTrackPlay(track));
     await audioEngine.loadAndPlay(track, resolved);
   }, []);
+
+  const handleAutoPlayCard = useCallback(
+    (card: AlbumCard) => {
+      if (!card.tracks || card.tracks.length === 0) {
+        return;
+      }
+      const player = usePlayerStore.getState();
+      if (player.currentCardId === card.id && player.isPlaying) {
+        return;
+      }
+      playCardInPlace(card);
+      const nextState = usePlayerStore.getState();
+      if (nextState.currentCardId === card.id && nextState.currentTrack) {
+        void resolveAndPlayTrack(nextState.currentTrack);
+      }
+    },
+    [playCardInPlace, resolveAndPlayTrack],
+  );
+
+  const handlePlayAllColorCards = useCallback(
+    (cardsToPlay: AlbumCard[]) => {
+      const seen = new Set<string>();
+      const combined: Track[] = [];
+      for (const card of cardsToPlay) {
+        for (const t of card.tracks) {
+          if (!seen.has(t.id)) {
+            seen.add(t.id);
+            combined.push(t);
+          }
+        }
+      }
+      if (combined.length === 0) {
+        setStatusMessage('当前色调下暂无可播放曲目');
+        return;
+      }
+      playTrack(combined[0], combined, cardsToPlay[0]?.id ?? null);
+      void resolveAndPlayTrack(combined[0]);
+      setStatusMessage(`正在连播同色系电台（共 ${combined.length} 首）`);
+    },
+    [playTrack, resolveAndPlayTrack, setStatusMessage],
+  );
 
   const handlePlayCard = useCallback(
     (card: AlbumCard) => {
@@ -628,9 +712,9 @@ export default function App() {
     };
   }, [activeTab, enabledPluginKey, exploreFetchKey, setExploreCards, sourceScope]);
 
-  // Hydrate remote track lyrics when full-screen lyrics opens on a track lacking rawLrc.
+  // Hydrate remote track lyrics when full-screen lyrics or Album Wall opens on a track lacking rawLrc.
   useEffect(() => {
-    if (!lyricsOpen || !currentTrack || currentTrack.rawLrc) {
+    if ((!lyricsOpen && !wallView) || !currentTrack || currentTrack.rawLrc) {
       return;
     }
     if (hydratedLyrics[currentTrack.id]) {
@@ -662,7 +746,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, hydratedLyrics, lyricsOpen]);
+  }, [currentTrack, hydratedLyrics, lyricsOpen, wallView]);
 
   // Sync audioEngine events into Zustand player store.
   useEffect(() => {
@@ -700,6 +784,162 @@ export default function App() {
       }
     };
   }, [resolveAndPlayTrack]);
+
+  // Auto-enter minimalist immersive mode after 5s of inactivity during CoverFlow playback
+  // (hides top HUD & side pills while keeping the bottom-center Apple Liquid Glass dock visible).
+  useEffect(() => {
+    const canAutoHide =
+      isPlaying &&
+      !wallView &&
+      activeTab !== 'palette' &&
+      activeTab !== 'explore' &&
+      !lyricsOpen &&
+      !pluginModalOpen &&
+      !searchOpen &&
+      !queueOpen;
+
+    if (!canAutoHide) {
+      setImmersiveHud(false);
+      return;
+    }
+
+    let timer: number | null = null;
+    const scheduleHide = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(() => {
+        setImmersiveHud(true);
+      }, 5000);
+    };
+
+    const wakeHud = () => {
+      setImmersiveHud(false);
+      scheduleHide();
+    };
+
+    scheduleHide();
+    window.addEventListener('pointerdown', wakeHud, { passive: true });
+    window.addEventListener('wheel', wakeHud, { passive: true });
+    window.addEventListener('keydown', wakeHud);
+
+    return () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      window.removeEventListener('pointerdown', wakeHud);
+      window.removeEventListener('wheel', wakeHud);
+      window.removeEventListener('keydown', wakeHud);
+    };
+  }, [activeTab, isPlaying, lyricsOpen, pluginModalOpen, queueOpen, searchOpen, wallView]);
+
+  // Gravity tilt mode: tilt phone left/right in landscape to glide across albums, auto-playing on settle.
+  useEffect(() => {
+    if (!gravitySwitchEnabled) {
+      void audioEngine.setGravitySensor(false);
+      gravityMovedRef.current = false;
+      if (gravityAutoPlayTimerRef.current !== null) {
+        window.clearTimeout(gravityAutoPlayTimerRef.current);
+        gravityAutoPlayTimerRef.current = null;
+      }
+      return;
+    }
+
+    const handleTiltDegrees = (tiltDeg: number) => {
+      const lib = useLibraryStore.getState();
+      const player = usePlayerStore.getState();
+      if (
+        lib.wallView ||
+        lib.activeTab === 'palette' ||
+        lib.activeTab === 'explore' ||
+        lib.pluginModalOpen ||
+        lib.searchOpen ||
+        lib.queueOpen ||
+        player.lyricsOpen
+      ) {
+        return;
+      }
+      const cards = lib.getVisibleCards();
+      if (cards.length <= 1) {
+        return;
+      }
+
+      const absTilt = Math.abs(tiltDeg);
+      if (absTilt < 12) {
+        if (gravityMovedRef.current) {
+          gravityMovedRef.current = false;
+          if (gravityAutoPlayTimerRef.current !== null) {
+            window.clearTimeout(gravityAutoPlayTimerRef.current);
+          }
+          gravityAutoPlayTimerRef.current = window.setTimeout(() => {
+            gravityAutoPlayTimerRef.current = null;
+            const latestCards = useLibraryStore.getState().getVisibleCards();
+            const latestIdx = useLibraryStore.getState().activeIndex;
+            const target = latestCards[latestIdx];
+            if (target) {
+              handleAutoPlayCard(target);
+            }
+          }, 260);
+        }
+        return;
+      }
+
+      if (absTilt < 18) {
+        return;
+      }
+
+      const now = Date.now();
+      const intervalMs = absTilt >= 30 ? 340 : 620;
+      if (now - gravityLastStepAtRef.current < intervalMs) {
+        return;
+      }
+      gravityLastStepAtRef.current = now;
+      gravityMovedRef.current = true;
+
+      if (gravityAutoPlayTimerRef.current !== null) {
+        window.clearTimeout(gravityAutoPlayTimerRef.current);
+        gravityAutoPlayTimerRef.current = null;
+      }
+
+      const dir = tiltDeg > 0 ? 1 : -1;
+      const nextIdx =
+        cards.length >= 9
+          ? (lib.activeIndex + dir + cards.length) % cards.length
+          : Math.min(Math.max(0, lib.activeIndex + dir), cards.length - 1);
+
+      if (nextIdx !== lib.activeIndex) {
+        setActiveIndex(nextIdx);
+        audioEngine.hapticTick();
+      }
+    };
+
+    void audioEngine.setGravitySensor(true);
+    const offNative = audioEngine.onGravityTilt(handleTiltDegrees);
+
+    // Avoid dual-sensor collision on Android WebView: only listen to DOM deviceorientation on non-native web
+    const useDomFallback = !isNativeAndroid();
+    const onDeviceOrientation = (ev: DeviceOrientationEvent) => {
+      const angle = typeof ev.beta === 'number' ? ev.beta : 0;
+      if (Number.isFinite(angle)) {
+        handleTiltDegrees(angle);
+      }
+    };
+    if (useDomFallback) {
+      window.addEventListener('deviceorientation', onDeviceOrientation);
+    }
+
+    return () => {
+      offNative();
+      if (useDomFallback) {
+        window.removeEventListener('deviceorientation', onDeviceOrientation);
+      }
+      void audioEngine.setGravitySensor(false);
+      if (gravityAutoPlayTimerRef.current !== null) {
+        window.clearTimeout(gravityAutoPlayTimerRef.current);
+        gravityAutoPlayTimerRef.current = null;
+      }
+    };
+  }, [gravitySwitchEnabled, handleAutoPlayCard, setActiveIndex]);
 
   // Auto-dismiss transient status toast after 3.2s.
   useEffect(() => {
@@ -781,12 +1021,21 @@ export default function App() {
       <TopHudBar
         activeTab={activeTab}
         wallView={wallView}
+        gravityEnabled={gravitySwitchEnabled}
+        immersiveHidden={immersiveHud}
         colorFilter={colorFilter}
         totalTrackCount={totalTrackCount}
         cardCount={visibleCards.length}
         isPlaying={isPlaying}
         onTabChange={setActiveTab}
         onToggleWallView={() => setWallView(!wallView)}
+        onToggleGravity={() => {
+          const next = !gravitySwitchEnabled;
+          setGravitySwitchEnabled(next);
+          setStatusMessage(
+            next ? '已开启重力倾斜切歌：左右轻倾手机切换唱片' : '已关闭重力倾斜切歌',
+          );
+        }}
         onRandomPick={handleRandomPick}
         onColorChange={setColorFilter}
         onOpenSearch={() => setSearchOpen(true)}
@@ -798,12 +1047,47 @@ export default function App() {
           cards={visibleCards}
           activeCardId={activeCard?.id ?? null}
           currentCardId={currentCardId}
+          currentTrack={currentTrack}
+          rawLrc={activeRawLrc}
+          currentTime={currentTime}
+          duration={duration}
           isPlaying={isPlaying}
+          isBookmarked={Boolean(currentTrack && likedTrackIds.has(currentTrack.id))}
           paletteOpen={activeTab === 'palette'}
           onSelectCard={(card, idx) => {
             setActiveIndex(idx);
             handlePlayCard(card);
           }}
+          onTogglePlay={handleDockTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onRandomPick={handleRandomPick}
+          onBookmarkTrack={handleBookmarkTrack}
+          onExpandLyrics={() => setLyricsOpen(true)}
+        />
+      ) : activeTab === 'palette' ? (
+        <PaletteRadioView
+          cards={visibleCards}
+          activeColor={colorFilter}
+          currentCardId={currentCardId}
+          isPlaying={isPlaying}
+          onSelectColor={setColorFilter}
+          onPlayCard={handlePlayCard}
+          onPlayAllColorCards={handlePlayAllColorCards}
+        />
+      ) : activeTab === 'explore' ? (
+        <ExploreTasteView
+          albums={albums}
+          playlists={playlists}
+          exploreCards={exploreCards}
+          topPlayed={topPlayed}
+          currentTrackId={currentTrack?.id ?? null}
+          likedTrackIds={likedTrackIds}
+          onPlayTrack={(track, list) =>
+            handleSelectQueueTrack(track, list, list.indexOf(track), null)
+          }
+          onPlayExploreCard={handlePlayCard}
+          onBookmarkTrack={handleBookmarkTrack}
         />
       ) : (
         <CoverFlowStage
@@ -813,6 +1097,7 @@ export default function App() {
           isPlaying={isPlaying}
           onIndexChange={setActiveIndex}
           onPlayCard={handlePlayCard}
+          onAutoPlayCard={handleAutoPlayCard}
           onHapticTick={handleHapticTick}
           onOpenSources={() => setPluginModalOpen(true)}
         />
@@ -830,6 +1115,7 @@ export default function App() {
         playMode={playMode}
         activeIndex={safeIndex}
         cardCount={visibleCards.length}
+        immersiveHidden={immersiveHud}
         onOpenSources={() => setPluginModalOpen(true)}
         onExpandLyrics={() => setLyricsOpen(true)}
         onCyclePlayMode={cyclePlayMode}
@@ -905,6 +1191,8 @@ export default function App() {
         sourceScope={sourceScope}
         localTracks={localTracks}
         orientationLocked={orientationLocked}
+        gravitySwitchEnabled={gravitySwitchEnabled}
+        wheelSoundEnabled={wheelSoundEnabled}
         onClose={() => setPluginModalOpen(false)}
         onAccountConnected={handleAccountConnected}
         onAccountSynced={handleAccountSynced}
@@ -915,6 +1203,8 @@ export default function App() {
         onSetPlugins={setPlugins}
         onSetLocalTracks={setLocalTracks}
         onSetOrientationLocked={setOrientationLocked}
+        onSetGravitySwitchEnabled={setGravitySwitchEnabled}
+        onSetWheelSoundEnabled={setWheelSoundEnabled}
         onStatusMessage={setStatusMessage}
       />
 

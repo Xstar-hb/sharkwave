@@ -133,6 +133,11 @@ export class AudioEngine {
   private acceptingPlaybackEvents = true;
   private playbackEpoch = 0;
   private lastHapticAt = 0;
+  private wheelSoundEnabled = true;
+  private tickAudioCtx: AudioContext | null = null;
+  private gravityHandle: PluginListenerHandle | null = null;
+  private gravityOpEpoch = 0;
+  private readonly gravityListeners = new Set<(tiltDeg: number) => void>();
 
   private nativeListenersPromise: Promise<void> | null = null;
   private nativeHandles: PluginListenerHandle[] = [];
@@ -503,12 +508,67 @@ export class AudioEngine {
     }
   }
 
+  setWheelSoundEnabled(enabled: boolean): void {
+    this.wheelSoundEnabled = enabled;
+  }
+
+  private playAppleWheelTickSound(): void {
+    if (!this.wheelSoundEnabled || typeof window === 'undefined') {
+      return;
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) {
+      return;
+    }
+    try {
+      if (!this.tickAudioCtx) {
+        this.tickAudioCtx = new AudioCtx();
+      }
+      const ctx = this.tickAudioCtx;
+      if (ctx.state !== 'running') {
+        void ctx.resume().catch(() => {});
+        return;
+      }
+      const now = ctx.currentTime;
+
+      // Authentic Apple UIPickerView crisp damped wood-click (~14ms micro-impulse)
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1420, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.013);
+
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1180, now);
+      filter.Q.setValueAtTime(2.6, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.0018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.015);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.017);
+    } catch {
+      // Ignore Web Audio autoplay/hardware limits.
+    }
+  }
+
   hapticTick(): void {
     const now = Date.now();
     if (now - this.lastHapticAt < 28) {
       return;
     }
     this.lastHapticAt = now;
+
+    this.playAppleWheelTickSound();
 
     if (this.checkNative() && typeof this.vinylAudio.hapticTick === 'function') {
       void this.vinylAudio.hapticTick().catch(() => {});
@@ -522,6 +582,52 @@ export class AudioEngine {
         // Ignore browser vibration permissions
       }
     }
+  }
+
+  async openPlatformWebLogin(platform: 'netease' | 'qq' | 'kugou'): Promise<string> {
+    if (
+      this.checkNative() &&
+      typeof this.vinylAudio.openWebLogin === 'function'
+    ) {
+      const res = await this.vinylAudio.openWebLogin({ platform });
+      return res.cookie;
+    }
+    throw new Error('应用内一键免扫码登录仅在 Android 客户端中可用，桌面浏览器请使用 Cookie 或 UID');
+  }
+
+  async setGravitySensor(enabled: boolean): Promise<boolean> {
+    if (!this.checkNative() || typeof this.vinylAudio.setGravitySensor !== 'function') {
+      return false;
+    }
+    const opEpoch = ++this.gravityOpEpoch;
+    if (enabled && !this.gravityHandle) {
+      const handle = await this.vinylAudio.addListener('gravityTilt', (data) => {
+        const tiltDeg = Number(data?.tiltDeg ?? 0);
+        if (Number.isFinite(tiltDeg)) {
+          this.gravityListeners.forEach((cb) => cb(tiltDeg));
+        }
+      });
+      if (this.gravityOpEpoch !== opEpoch) {
+        void handle.remove();
+        return false;
+      }
+      this.gravityHandle = handle;
+    } else if (!enabled && this.gravityHandle) {
+      void this.gravityHandle.remove();
+      this.gravityHandle = null;
+    }
+    const res = await this.vinylAudio.setGravitySensor({ enabled });
+    if (this.gravityOpEpoch !== opEpoch) {
+      return false;
+    }
+    return Boolean(res?.active);
+  }
+
+  onGravityTilt(cb: (tiltDeg: number) => void): () => void {
+    this.gravityListeners.add(cb);
+    return () => {
+      this.gravityListeners.delete(cb);
+    };
   }
 
   async saveImageToGallery(dataUrl: string, fileName: string): Promise<boolean> {
@@ -649,6 +755,16 @@ export class AudioEngine {
     }
     this.nativeHandles = [];
     this.nativeListenersPromise = null;
+
+    if (this.gravityHandle) {
+      void this.gravityHandle.remove();
+      this.gravityHandle = null;
+    }
+    this.gravityListeners.clear();
+    if (this.tickAudioCtx) {
+      void this.tickAudioCtx.close().catch(() => {});
+      this.tickAudioCtx = null;
+    }
 
     this.timeListeners.clear();
     this.stateListeners.clear();

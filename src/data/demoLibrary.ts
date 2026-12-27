@@ -82,7 +82,7 @@ export function createToneWavDataUri(
 type LyricPair = [string, string, string];
 
 function buildLrc(title: string, artist: string, pairs: LyricPair[]): string {
-  const header = [`[ti:${title}]`, `[ar:${artist}]`, '[by:Sonra Studio]'];
+  const header = [`[ti:${title}]`, `[ar:${artist}]`, '[by:SharkWave Studio]'];
   const body = pairs.map(([stamp, zh, en]) => `[${stamp}]${zh}\n[${stamp}]${en}`);
   return [...header, ...body].join('\n');
 }
@@ -258,6 +258,62 @@ const DEMO_SEEDS: DemoAlbumSeed[] = [
     tracks: [
       { id: 'ah-1', title: '高空折影', duration: DEMO_TRACK_DURATION_SEC, freqs: [174.61, 220, 261.63, 392], lyrics: [['00:00.00', '冰蓝的天际线被云层轻轻描边', 'Cloud rims trace the cobalt horizon line'], ['00:02.20', '清澈的音符在空旷处依次落定', 'Clear notes settle across the open sky'], ['00:04.90', '抬头时整个世界都安静下来', 'Looking up, the entire world turns still']] },
       { id: 'ah-2', title: '极光信笺', duration: DEMO_TRACK_DURATION_SEC, freqs: [196, 261.63, 329.63, 392], lyrics: [['00:00.00', '把未寄出的思念折进微风里', 'Fold unsent thoughts into the silver wind'], ['00:02.50', '等下一阵旋律替我缓缓读出', 'Let the next melody read them aloud']] },
+    ],
+  },
+  {
+    id: 'demo-scarlet-vinyl',
+    title: '落霞电台',
+    subtitle: 'SCARLET FM · 1989',
+    artist: 'Yuki & Echo',
+    dominantColor: '#E11D48',
+    secondaryColor: '#310913',
+    accentColor: '#FECDD3',
+    motif: 'sun',
+    tracks: [
+      { id: 'sv-1', title: '晚霞频率', duration: DEMO_TRACK_DURATION_SEC, freqs: [220, 277.18, 329.63, 440], lyrics: [['00:00.00', '红橙色晚霞漫过半边天台', 'Scarlet sunset spills across the rooftop'], ['00:02.40', '收音机里刚好响起熟悉的前奏', 'The radio finds our familiar intro'], ['00:05.00', '风声与吉他轻轻合拍', 'Wind and guitar fall softly in step']] },
+      { id: 'sv-2', title: '天台倒影', duration: DEMO_TRACK_DURATION_SEC, freqs: [196, 246.94, 329.63], lyrics: [['00:00.00', '绯红云层落在玻璃栏杆上', 'Crimson clouds rest on the glass rail'], ['00:02.60', '夜幕来临前再听一遍副歌', 'Play the chorus once more before dusk']] },
+    ],
+  },
+  {
+    id: 'demo-jade-courtyard',
+    title: '松林回声',
+    subtitle: 'JADE COURTYARD',
+    artist: 'Lin Chen',
+    dominantColor: '#059669',
+    secondaryColor: '#04231A',
+    accentColor: '#A7F3D0',
+    motif: 'waves',
+    tracks: [
+      { id: 'jc-1', title: '雨后松针', duration: DEMO_TRACK_DURATION_SEC, freqs: [196, 246.94, 293.66, 392], lyrics: [['00:00.00', '松林深处传来清脆的雨滴声', 'Crisp rain drops through the pine canopy'], ['00:02.60', '翠绿的光影在窗纱上慢慢晃动', 'Jade shadows sway across the window gauze']] },
+      { id: 'jc-2', title: '青石长阶', duration: DEMO_TRACK_DURATION_SEC, freqs: [174.61, 220, 293.66], lyrics: [['00:00.00', '湿润的青石阶留住傍晚的凉意', 'Damp stone steps keep the evening cool'], ['00:02.50', '远处铃声顺着山谷轻轻回荡', 'A distant bell echoes softly down the valley']] },
+    ],
+  },
+  {
+    id: 'demo-midnight-orchid',
+    title: '午夜兰调',
+    subtitle: 'MIDNIGHT ORCHID',
+    artist: 'Vespera',
+    dominantColor: '#9333EA',
+    secondaryColor: '#1E0938',
+    accentColor: '#E9D5FF',
+    motif: 'prism',
+    tracks: [
+      { id: 'mo-1', title: '星尘慢舞', duration: DEMO_TRACK_DURATION_SEC, freqs: [233.08, 293.66, 349.23, 466.16], lyrics: [['00:00.00', '午夜的蓝紫雾气拂过钢琴键', 'Midnight violet haze drifts over the keys'], ['00:02.50', '每一颗星尘都落进节奏里', 'Every mote of stardust lands in rhythm']] },
+      { id: 'mo-2', title: '紫晶折射', duration: DEMO_TRACK_DURATION_SEC, freqs: [207.65, 261.63, 329.63], lyrics: [['00:00.00', '灯影在紫色玻璃里缓缓旋转', 'Lights slowly orbit inside violet glass'], ['00:02.40', '留一段温柔旋律陪着夜色呼吸', 'Let a gentle melody breathe with the night']] },
+    ],
+  },
+  {
+    id: 'demo-obsidian-coast',
+    title: '黑曜海岸',
+    subtitle: 'OBSIDIAN COAST',
+    artist: 'A. Renard',
+    dominantColor: '#475569',
+    secondaryColor: '#0B0F17',
+    accentColor: '#CBD5E1',
+    motif: 'eclipse',
+    tracks: [
+      { id: 'oc-1', title: '潮岸微音', duration: DEMO_TRACK_DURATION_SEC, freqs: [146.83, 220, 261.63, 329.63], lyrics: [['00:00.00', '黑曜石般的浪花拍打寂静海岸', 'Obsidian waves fold on a silent shore'], ['00:02.60', '低沉贝斯把夜晚托得格外安稳', 'Warm bass holds the midnight steady']] },
+      { id: 'oc-2', title: '银灰礁石', duration: DEMO_TRACK_DURATION_SEC, freqs: [130.81, 196, 261.63], lyrics: [['00:00.00', '银灰雾霭漫过静止的防波堤', 'Silver mist drifts over the quiet pier'], ['00:02.50', '只剩海潮与黑胶转速同频', 'Only the tide matches the vinyl spin']] },
     ],
   },
 ];

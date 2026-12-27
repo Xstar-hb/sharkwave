@@ -291,7 +291,7 @@ class VinylMediaService : MediaSessionService() {
 
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 20_000
-        private const val DEFAULT_USER_AGENT = "Sonra/1.0 Android"
+        private const val DEFAULT_USER_AGENT = "SharkWave/1.0 Android"
         private const val ARTWORK_CACHE_DIR = "vinyl_artwork"
         private const val MAX_ARTWORK_BYTES = 2L * 1024L * 1024L
 

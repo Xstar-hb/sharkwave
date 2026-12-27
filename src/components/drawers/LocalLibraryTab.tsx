@@ -1,13 +1,24 @@
 import { useRef, useState } from 'react';
-import { FolderOpen, Loader2, Smartphone, SmartphoneCharging } from 'lucide-react';
+import {
+  Compass,
+  FolderOpen,
+  Loader2,
+  Smartphone,
+  SmartphoneCharging,
+  Volume2,
+} from 'lucide-react';
 import { audioEngine } from '../../audio/audioEngine';
 import type { Track } from '../../types/music';
 
 interface LocalLibraryTabProps {
   existingLocalTracks: Track[];
   orientationLocked: boolean;
+  gravitySwitchEnabled?: boolean;
+  wheelSoundEnabled?: boolean;
   onSetLocalTracks: (tracks: Track[]) => void;
   onSetOrientationLocked: (locked: boolean) => void;
+  onSetGravitySwitchEnabled?: (enabled: boolean) => void;
+  onSetWheelSoundEnabled?: (enabled: boolean) => void;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -25,8 +36,12 @@ function mergeTracks(existing: Track[], incoming: Track[]): Track[] {
 export function LocalLibraryTab({
   existingLocalTracks,
   orientationLocked,
+  gravitySwitchEnabled = false,
+  wheelSoundEnabled = true,
   onSetLocalTracks,
   onSetOrientationLocked,
+  onSetGravitySwitchEnabled,
+  onSetWheelSoundEnabled,
   onStatusMessage,
 }: LocalLibraryTabProps) {
   const [scanning, setScanning] = useState(false);
@@ -160,6 +175,88 @@ export function LocalLibraryTab({
           />
         </button>
       </div>
+
+      {onSetGravitySwitchEnabled && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <Compass className="h-4 w-4 text-white/70" strokeWidth={1.7} />
+            <div className="flex flex-col">
+              <span className="text-[12.5px] font-medium text-white/90">
+                重力倾斜切歌模式
+              </span>
+              <span className="text-[10.5px] text-white/48">
+                横屏左右倾斜手机即可流畅切换唱片，停稳后自动播放
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={gravitySwitchEnabled}
+            aria-label="重力倾斜切歌模式"
+            onClick={() => {
+              const next = !gravitySwitchEnabled;
+              onSetGravitySwitchEnabled(next);
+              onStatusMessage(next ? '已开启重力倾斜切歌模式' : '已关闭重力倾斜切歌模式');
+            }}
+            className={[
+              'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
+              gravitySwitchEnabled
+                ? 'border-emerald-300/40 bg-emerald-500/45'
+                : 'border-white/16 bg-white/10',
+            ].join(' ')}
+          >
+            <span
+              className={[
+                'inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform',
+                gravitySwitchEnabled ? 'translate-x-5' : 'translate-x-0.5',
+              ].join(' ')}
+            />
+          </button>
+        </div>
+      )}
+
+      {onSetWheelSoundEnabled && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <Volume2 className="h-4 w-4 text-white/70" strokeWidth={1.7} />
+            <div className="flex flex-col">
+              <span className="text-[12.5px] font-medium text-white/90">
+                拨轮机械微响（类似苹果闹钟）
+              </span>
+              <span className="text-[10.5px] text-white/48">
+                滑动唱片每经过一个刻度配合马达震动发出轻脆咔哒声
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={wheelSoundEnabled}
+            aria-label="拨轮机械微响"
+            onClick={() => {
+              const next = !wheelSoundEnabled;
+              onSetWheelSoundEnabled(next);
+              onStatusMessage(next ? '已开启拨轮音效' : '已关闭拨轮音效');
+            }}
+            className={[
+              'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
+              wheelSoundEnabled
+                ? 'border-emerald-300/40 bg-emerald-500/45'
+                : 'border-white/16 bg-white/10',
+            ].join(' ')}
+          >
+            <span
+              className={[
+                'inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform',
+                wheelSoundEnabled ? 'translate-x-5' : 'translate-x-0.5',
+              ].join(' ')}
+            />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

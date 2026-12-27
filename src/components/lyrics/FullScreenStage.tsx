@@ -156,7 +156,7 @@ export function FullScreenStage({
         {/* Center minimal track / album label */}
         <div className="flex min-w-0 flex-1 flex-col items-center px-2 text-center leading-tight">
           <span className="max-w-full truncate text-[13px] font-semibold tracking-tight text-white/94">
-            {track?.title || 'Sonra'}
+            {track?.title || 'SharkWave'}
           </span>
           <span className="max-w-full truncate text-[11px] text-white/54">
             {track ? `${track.artist}${track.album ? ` · ${track.album}` : ''}` : '暂未选择曲目'}

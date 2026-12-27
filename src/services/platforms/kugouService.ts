@@ -238,7 +238,7 @@ export async function syncKuGouAccount(
     throw new Error('已识别酷狗歌单，但未能拉取曲目详情，建议启用酷狗音源插件协同播放');
   }
 
-  const albums = buildAlbumsFromPlaylists(playlists, 'kugou', 36);
+  const albums = buildAlbumsFromPlaylists(playlists, 'kugou', 80);
   const uniqueIds = new Set<string>();
   playlists.forEach((p) => p.tracks.forEach((t) => uniqueIds.add(t.id)));
   return {

@@ -4,6 +4,10 @@ import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -15,7 +19,10 @@ import android.os.VibratorManager
 import android.provider.MediaStore
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.Surface
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import kotlin.math.atan2
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -41,6 +48,11 @@ class VinylAudioPlugin : Plugin() {
     private var isTickerRunning = false
     @Volatile
     private var destroyed = false
+    private var loginDialog: PlatformWebLoginDialog? = null
+    private var sensorManager: SensorManager? = null
+    private var gravityListener: SensorEventListener? = null
+    private var gravityRequested = false
+    private var lastGravityEmitMs = 0L
 
     override fun load() {
         super.load()
@@ -251,7 +263,7 @@ class VinylAudioPlugin : Plugin() {
         val fileName = if (rawFileName.endsWith(".png", ignoreCase = true)) {
             rawFileName
         } else {
-            "${rawFileName.ifBlank { "sonra-qr" }}.png"
+            "${rawFileName.ifBlank { "sharkwave-qr" }}.png"
         }
 
         try {
@@ -267,7 +279,7 @@ class VinylAudioPlugin : Plugin() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(
                         MediaStore.Images.Media.RELATIVE_PATH,
-                        "${Environment.DIRECTORY_PICTURES}/Sonra",
+                        "${Environment.DIRECTORY_PICTURES}/SharkWave",
                     )
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
@@ -311,6 +323,122 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openWebLogin(call: PluginCall) {
+        val platform = call.getString("platform")?.trim()?.lowercase().orEmpty()
+        if (platform !in setOf("netease", "qq", "kugou")) {
+            call.reject("不支持的登录平台: $platform")
+            return
+        }
+        val hostActivity = activity
+        if (hostActivity == null) {
+            call.reject("当前页面不可用")
+            return
+        }
+        hostActivity.runOnUiThread {
+            loginDialog?.dismiss()
+            val dlg = PlatformWebLoginDialog(
+                activity = hostActivity,
+                platform = platform,
+                onSuccess = { cookie ->
+                    loginDialog = null
+                    val result = JSObject()
+                    result.put("cookie", cookie)
+                    call.resolve(result)
+                },
+                onCancel = { reason ->
+                    loginDialog = null
+                    call.reject(reason)
+                },
+            )
+            loginDialog = dlg
+            dlg.show()
+        }
+    }
+
+    @PluginMethod
+    fun setGravitySensor(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        mainHandler.post {
+            gravityRequested = enabled
+            if (!enabled) {
+                stopGravitySensorInternal()
+                call.resolve(JSObject().put("active", false))
+                return@post
+            }
+            val started = startGravitySensorInternal()
+            call.resolve(JSObject().put("active", started))
+        }
+    }
+
+    override fun handleOnPause() {
+        mainHandler.post { stopGravitySensorInternal() }
+        super.handleOnPause()
+    }
+
+    override fun handleOnResume() {
+        super.handleOnResume()
+        mainHandler.post {
+            if (gravityRequested && !destroyed) {
+                startGravitySensorInternal()
+            }
+        }
+    }
+
+    private fun startGravitySensorInternal(): Boolean {
+        stopGravitySensorInternal()
+        val mgr = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return false
+        val sensor = mgr.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: mgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            ?: return false
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val now = System.currentTimeMillis()
+                if (now - lastGravityEmitMs < 60L) return
+                lastGravityEmitMs = now
+
+                val gx = event.values[0]
+                val gy = event.values[1]
+                val gz = event.values[2]
+
+                @Suppress("DEPRECATION")
+                val rotation = (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                    ?.defaultDisplay?.rotation ?: Surface.ROTATION_90
+
+                // TYPE_GRAVITY points upward (+9.8 toward sky):
+                // In ROTATION_90 (standard landscape), +Y points left, so tilting right-edge down gives +gy.
+                val (lateral, perp) = when (rotation) {
+                    Surface.ROTATION_90 -> gy.toDouble() to kotlin.math.hypot(gx.toDouble(), gz.toDouble())
+                    Surface.ROTATION_270 -> -gy.toDouble() to kotlin.math.hypot(gx.toDouble(), gz.toDouble())
+                    Surface.ROTATION_180 -> gx.toDouble() to kotlin.math.hypot(gy.toDouble(), gz.toDouble())
+                    else -> -gx.toDouble() to kotlin.math.hypot(gy.toDouble(), gz.toDouble())
+                }
+                val tiltDeg = Math.toDegrees(atan2(lateral, perp.coerceAtLeast(1.0)))
+                val payload = JSObject().put("tiltDeg", tiltDeg)
+                notifyListeners("gravityTilt", payload)
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        sensorManager = mgr
+        gravityListener = listener
+        mgr.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        return true
+    }
+
+    private fun stopGravitySensorInternal() {
+        val listener = gravityListener
+        if (listener != null) {
+            try {
+                sensorManager?.unregisterListener(listener)
+            } catch (_: Exception) {
+                // ignore
+            }
+        }
+        gravityListener = null
+    }
+
+    @PluginMethod
     fun getState(call: PluginCall) {
         mainHandler.post {
             val ctrl = mediaController
@@ -332,6 +460,10 @@ class VinylAudioPlugin : Plugin() {
         destroyed = true
         stopProgressTicker()
         val teardown = {
+            gravityRequested = false
+            stopGravitySensorInternal()
+            loginDialog?.dismiss()
+            loginDialog = null
             val queued = ArrayList(pendingActions)
             pendingActions.clear()
             queued.forEach { (pendingCall, _) ->
