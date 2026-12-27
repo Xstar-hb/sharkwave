@@ -100,7 +100,10 @@ export function SpatialLyricsList({
               type="button"
               data-active={isActive ? 'true' : 'false'}
               aria-current={isActive ? 'true' : undefined}
-              onClick={() => onSeek(line.time)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSeek(line.time);
+              }}
               style={{
                 opacity: style.opacity,
                 transform: style.transform,

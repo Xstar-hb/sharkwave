@@ -221,7 +221,7 @@ function mapNeteaseSong(song: Record<string, unknown>, fallbackArtwork: string):
   const ar = Array.isArray(song.ar)
     ? (song.ar as Array<{ name?: string }>).map((a) => a.name).filter(Boolean).join(' / ')
     : '未知歌手';
-  const al = (song.al as { name?: string; picUrl?: string } | undefined) ?? {};
+  const al = (song.al as { id?: number | string; name?: string; picUrl?: string } | undefined) ?? {};
   const artwork = toHttpsUrl(al.picUrl) || fallbackArtwork;
   const title = String(song.name ?? '未知曲目');
   const duration = Math.max(0, Math.round(Number(song.dt ?? 0) / 1000));
@@ -234,7 +234,14 @@ function mapNeteaseSong(song: Record<string, unknown>, fallbackArtwork: string):
     duration,
     platform: 'netease',
     dominantColor: pickColorForSeed(al.name || title),
-    rawPluginItem: { id, songId: id, name: title, artist: ar, album: al.name },
+    rawPluginItem: {
+      id,
+      songId: id,
+      albumId: al.id ? String(al.id) : undefined,
+      name: title,
+      artist: ar,
+      album: al.name,
+    },
   };
 }
 

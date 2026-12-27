@@ -36,6 +36,7 @@ import type {
 } from './types';
 
 export * from './types';
+export { fetchFullAlbumDetails, type HydratedAlbumInfo } from './albumDetailService';
 export { fetchNeteasePlaylistCard, fetchQQPlaylistCard };
 
 export async function createPlatformQr(

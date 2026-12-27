@@ -5,8 +5,8 @@
   --apple-glass-ink: rgba(245, 245, 247, 0.94);
   --apple-glass-muted: rgba(235, 235, 245, 0.56);
   --apple-glass-subtle: rgba(235, 235, 245, 0.36);
-  --card-size: clamp(160px, 44vh, 300px);
-  --stage-offset-y: -12px;
+  --card-size: clamp(192px, 53vh, 344px);
+  --stage-offset-y: -4px;
   --title-gap: 14px;
   --shelf-bottom-y: calc(50% + var(--card-size) * 0.5 + var(--stage-offset-y));
 }
@@ -352,6 +352,7 @@
   }
 
   .bottom-hud-grid {
+    display: flex;
     flex-wrap: wrap;
     justify-content: center;
     row-gap: 0.5rem;
@@ -409,14 +410,14 @@
 /* Compact landscape mobile viewport (e.g., 844x390) */
 @media (max-height: 460px) {
   :root {
-    --card-size: clamp(138px, 37vh, 162px);
-    --stage-offset-y: 18px;
+    --card-size: clamp(164px, 47vh, 196px);
+    --stage-offset-y: 8px;
     --title-gap: 10px;
   }
 
   main[data-palette-open='true'] {
-    --card-size: clamp(128px, 34vh, 148px);
-    --stage-offset-y: 34px;
+    --card-size: clamp(148px, 42vh, 176px);
+    --stage-offset-y: 20px;
     --title-gap: 8px;
     --shelf-bottom-y: calc(50% + var(--card-size) * 0.5 + var(--stage-offset-y));
   }
@@ -460,6 +461,9 @@
   .vinyl-eq-bar,
   .vinyl-disc-rotor,
   .acrylic-aurora-blob,
+  .fluid-ripple-wave-1,
+  .fluid-ripple-wave-2,
+  .fluid-ripple-wave-3,
   .album-wall-row-left,
   .album-wall-row-right,
   .stage-reveal-up,
@@ -548,6 +552,54 @@
 .acrylic-aurora-blob {
   animation: aurora-drift 18s ease-in-out infinite;
   will-change: transform;
+}
+
+/* Flowing silk/water ripple backdrop animations for Album Detail & Vinyl Turntable stage */
+@keyframes fluid-ripple-drift-1 {
+  0%,
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1.04) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.14) rotate(8deg);
+  }
+}
+
+@keyframes fluid-ripple-drift-2 {
+  0%,
+  100% {
+    transform: translate3d(5%, 3%, 0) scale(1.08) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(-6%, -5%, 0) scale(1.18) rotate(-10deg);
+  }
+}
+
+@keyframes fluid-ripple-drift-3 {
+  0%,
+  100% {
+    transform: translate3d(0%, 2%, 0) scale(1);
+    opacity: 0.36;
+  }
+  50% {
+    transform: translate3d(-4%, -3%, 0) scale(1.12);
+    opacity: 0.56;
+  }
+}
+
+.fluid-ripple-wave-1 {
+  animation: fluid-ripple-drift-1 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.fluid-ripple-wave-2 {
+  animation: fluid-ripple-drift-2 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.fluid-ripple-wave-3 {
+  animation: fluid-ripple-drift-3 14s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 @keyframes stage-reveal-up {

@@ -147,3 +147,41 @@ export function planFlickLanding(params: {
     handoffSpeed: COAST_HANDOFF_SPEED,
   };
 }
+
+export const GRAVITY_DEADZONE_DEG = 8;
+export const GRAVITY_MAX_SPEED_CARDS_PER_SEC = 14;
+
+/**
+ * Maps relative gravity tilt angle (degrees from calibrated zero-point) to a continuous
+ * non-linear CoverFlow glide speed in cards/sec:
+ * - 0°..8°   : dead zone (0 cards/sec -> settles & auto-plays)
+ * - 8°..20°  : fine slow browse (~0.6..2.5 cards/sec)
+ * - 20°..35° : medium cruise (~2.5..7.0 cards/sec)
+ * - 35°..55°+: fast glide (up to 14 cards/sec)
+ */
+export function computeGravityVelocity(relativeTiltDeg: number): number {
+  if (!Number.isFinite(relativeTiltDeg)) {
+    return 0;
+  }
+  const absDeg = Math.abs(relativeTiltDeg);
+  if (absDeg <= GRAVITY_DEADZONE_DEG) {
+    return 0;
+  }
+  const sign = relativeTiltDeg > 0 ? 1 : -1;
+  const active = Math.min(48, absDeg - GRAVITY_DEADZONE_DEG);
+  let speed: number;
+  if (active <= 12) {
+    // 8°..20° -> 0.55 .. 2.5 cards/sec
+    const t = active / 12;
+    speed = 0.55 + t * t * 1.95;
+  } else if (active <= 27) {
+    // 20°..35° -> 2.5 .. 7.0 cards/sec
+    const t = (active - 12) / 15;
+    speed = 2.5 + t * 4.5;
+  } else {
+    // 35°..56° -> 7.0 .. 14.0 cards/sec
+    const t = Math.min(1, (active - 27) / 21);
+    speed = 7.0 + t * (GRAVITY_MAX_SPEED_CARDS_PER_SEC - 7.0);
+  }
+  return sign * Math.min(GRAVITY_MAX_SPEED_CARDS_PER_SEC, speed);
+}

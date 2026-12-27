@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -359,6 +360,10 @@ class VinylAudioPlugin : Plugin() {
     fun setGravitySensor(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
         mainHandler.post {
+            if (destroyed) {
+                call.resolve(JSObject().put("active", false))
+                return@post
+            }
             gravityRequested = enabled
             if (!enabled) {
                 stopGravitySensorInternal()
@@ -391,19 +396,26 @@ class VinylAudioPlugin : Plugin() {
             ?: mgr.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
             ?: return false
 
+        var smoothedTiltDeg = 0.0
+        var hasSmoothed = false
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val now = System.currentTimeMillis()
-                if (now - lastGravityEmitMs < 60L) return
+                if (destroyed || gravityListener !== this || event.values.size < 3) return
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastGravityEmitMs < 20L) return
                 lastGravityEmitMs = now
 
                 val gx = event.values[0]
                 val gy = event.values[1]
                 val gz = event.values[2]
 
-                @Suppress("DEPRECATION")
-                val rotation = (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
-                    ?.defaultDisplay?.rotation ?: Surface.ROTATION_90
+                val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    activity?.display?.rotation ?: Surface.ROTATION_90
+                } else {
+                    @Suppress("DEPRECATION")
+                    (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                        ?.defaultDisplay?.rotation ?: Surface.ROTATION_90
+                }
 
                 // TYPE_GRAVITY points upward (+9.8 toward sky):
                 // In ROTATION_90 (standard landscape), +Y points left, so tilting right-edge down gives +gy.
@@ -413,16 +425,25 @@ class VinylAudioPlugin : Plugin() {
                     Surface.ROTATION_180 -> gx.toDouble() to kotlin.math.hypot(gy.toDouble(), gz.toDouble())
                     else -> -gx.toDouble() to kotlin.math.hypot(gy.toDouble(), gz.toDouble())
                 }
-                val tiltDeg = Math.toDegrees(atan2(lateral, perp.coerceAtLeast(1.0)))
-                val payload = JSObject().put("tiltDeg", tiltDeg)
+                val rawTiltDeg = Math.toDegrees(atan2(lateral, perp.coerceAtLeast(1.0)))
+                smoothedTiltDeg = if (hasSmoothed) {
+                    smoothedTiltDeg + 0.32 * (rawTiltDeg - smoothedTiltDeg)
+                } else {
+                    hasSmoothed = true
+                    rawTiltDeg
+                }
+                val payload = JSObject().put("tiltDeg", smoothedTiltDeg)
                 notifyListeners("gravityTilt", payload)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
+        val registered = mgr.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        if (!registered) {
+            return false
+        }
         sensorManager = mgr
         gravityListener = listener
-        mgr.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
         return true
     }
 

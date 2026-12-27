@@ -4,7 +4,11 @@ import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 import { getOptimizedArtworkUrl } from '../lib/artworkUrl';
-import { computeReleaseVelocity, planFlickLanding } from '../lib/coverFlowPhysics';
+import {
+  computeGravityVelocity,
+  computeReleaseVelocity,
+  planFlickLanding,
+} from '../lib/coverFlowPhysics';
 import { PluginManager } from '../plugins/pluginManager';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -194,9 +198,10 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
     expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
 
-    // Move to the empty card and click it
+    // Move to the empty card and click it (no floating title above covers; hero aria-label reflects 空歌单)
     fireEvent.keyDown(window, { key: 'ArrowRight' });
-    expect(screen.getByTestId('coverflow-active-title')).toHaveTextContent('空歌单');
+    expect(screen.queryByTestId('coverflow-active-title')).not.toBeInTheDocument();
+    expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute('aria-label', '播放 空歌单');
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
 
     expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
@@ -322,7 +327,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
 
     expect(orientationSpy).toHaveBeenCalledWith(true);
     expect(screen.getByTestId('bottom-liquid-dock').className).toContain(
-      'sm:w-[clamp(384px,46vw,480px)]',
+      'sm:w-[clamp(336px,46vw,480px)]',
     );
 
     // Entering Album Wall hides the main top/bottom HUDs and shows Vinyl-style back button + compact cover card
@@ -680,7 +685,19 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     );
   });
 
-  it('gravity tilt mode advances cards on tilt and auto-plays once phone returns to level', () => {
+  it('gravity tilt mode calibrates zero-point and scales glide speed continuously with tilt angle', () => {
+    // Pure physics curve: 0..8 deg deadzone -> 0; steeper tilt -> monotonically faster up to 14 cards/sec
+    expect(computeGravityVelocity(0)).toBe(0);
+    expect(computeGravityVelocity(7.5)).toBe(0);
+    const gentle = computeGravityVelocity(14);
+    const medium = computeGravityVelocity(28);
+    const steep = computeGravityVelocity(46);
+    expect(gentle).toBeGreaterThan(0.5);
+    expect(medium).toBeGreaterThan(gentle * 2);
+    expect(steep).toBeGreaterThan(medium * 1.5);
+    expect(steep).toBeLessThanOrEqual(14);
+    expect(computeGravityVelocity(-28)).toBeCloseTo(-medium, 5);
+
     vi.useFakeTimers();
     try {
       let tiltCallback: ((deg: number) => void) | null = null;
@@ -697,20 +714,27 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       expect(useLibraryStore.getState().gravitySwitchEnabled).toBe(true);
       expect(tiltCallback).not.toBeNull();
 
-      // Tilt right > 18 deg advances activeIndex
+      // First sensor sample calibrates current holding posture as 0° (e.g., 5° natural tilt)
       act(() => {
-        vi.advanceTimersByTime(700);
-        tiltCallback?.(24);
+        tiltCallback?.(5);
       });
-      expect(useLibraryStore.getState().activeIndex).toBe(1);
 
-      // Return phone to level -> auto-plays centered card after settle delay
+      // Tilt +26° relative to calibrated zero (31° raw) -> continuously glides across covers
       act(() => {
-        tiltCallback?.(2);
-        vi.advanceTimersByTime(320);
+        tiltCallback?.(31);
+        vi.advanceTimersByTime(650);
       });
-      expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[1].id);
+      expect(useLibraryStore.getState().activeIndex).toBeGreaterThanOrEqual(1);
+
+      // Level back to calibrated zero (5° raw) -> settles and auto-plays centered album
+      act(() => {
+        tiltCallback?.(5);
+        vi.advanceTimersByTime(900);
+      });
       expect(usePlayerStore.getState().isPlaying).toBe(true);
+      expect(usePlayerStore.getState().currentCardId).toBe(
+        DEMO_ALBUMS[useLibraryStore.getState().activeIndex].id,
+      );
     } finally {
       vi.useRealTimers();
     }

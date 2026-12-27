@@ -15,6 +15,8 @@ interface CoverFlowStageProps {
   activeIndex: number;
   currentCardId: string | null;
   isPlaying: boolean;
+  gravityEnabled?: boolean;
+  gravityVelocityRef?: React.MutableRefObject<number>;
   onIndexChange: (index: number) => void;
   onPlayCard: (card: AlbumCard) => void;
   onAutoPlayCard?: (card: AlbumCard) => void;
@@ -138,6 +140,8 @@ export function CoverFlowStage({
   activeIndex,
   currentCardId,
   isPlaying,
+  gravityEnabled = false,
+  gravityVelocityRef,
   onIndexChange,
   onPlayCard,
   onAutoPlayCard,
@@ -176,6 +180,9 @@ export function CoverFlowStage({
   const settleTimerRef = useRef<number | null>(null);
   const pendingAutoPlayIdxRef = useRef<number | null>(null);
   const motionDrivenByUserRef = useRef(false);
+  const gravityRafRef = useRef<number | null>(null);
+  const gravityActiveMotionRef = useRef(false);
+  const gravityLastFrameRef = useRef(0);
 
   // React state only updates on integer slot crossings or interaction phase changes (zero 60fps reconciliation)
   const [renderCenter, setRenderCenter] = useState(safeIndex);
@@ -376,6 +383,8 @@ export function CoverFlowStage({
       stopPhysics();
       pendingAutoPlayIdxRef.current = null;
       motionDrivenByUserRef.current = false;
+      gravityActiveMotionRef.current = false;
+      velocityRef.current = 0;
       visualPosRef.current = safeIndex;
       targetPosRef.current = safeIndex;
       prevSettledIndexRef.current = safeIndex;
@@ -435,6 +444,10 @@ export function CoverFlowStage({
   useEffect(() => {
     return () => {
       stopPhysics();
+      if (gravityRafRef.current !== null) {
+        window.cancelAnimationFrame(gravityRafRef.current);
+        gravityRafRef.current = null;
+      }
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
@@ -443,6 +456,119 @@ export function CoverFlowStage({
       }
     };
   }, [stopPhysics]);
+
+  // Continuous 60fps analog gravity glide driven directly by tilt angle speed (cards/sec)
+  useEffect(() => {
+    if (!gravityEnabled || !gravityVelocityRef || cards.length <= 1) {
+      if (gravityRafRef.current !== null) {
+        window.cancelAnimationFrame(gravityRafRef.current);
+        gravityRafRef.current = null;
+      }
+      return;
+    }
+
+    gravityLastFrameRef.current = performance.now();
+
+    const tickGravity = (now: number) => {
+      const dt = Math.min(0.032, Math.max(0.008, (now - gravityLastFrameRef.current) / 1000));
+      gravityLastFrameRef.current = now;
+
+      const targetVel = gravityVelocityRef.current;
+
+      if (pointerStartXRef.current === null) {
+        if (Math.abs(targetVel) > 0.05) {
+          if (!gravityActiveMotionRef.current) {
+            stopPhysics();
+            pendingAutoPlayIdxRef.current = null;
+            motionDrivenByUserRef.current = true;
+            gravityActiveMotionRef.current = true;
+            setIsSettling(true);
+          }
+
+          // Smoothly track tilt-angle velocity so acceleration & deceleration feel fluid and analog
+          velocityRef.current += (targetVel - velocityRef.current) * Math.min(1, dt * 8.5);
+          let nextPos = visualPosRef.current + velocityRef.current * dt;
+
+          if (cardsRef.current.length < 9) {
+            const maxIdx = Math.max(0, cardsRef.current.length - 1);
+            if (nextPos < 0) {
+              nextPos = 0;
+              velocityRef.current = 0;
+            } else if (nextPos > maxIdx) {
+              nextPos = maxIdx;
+              velocityRef.current = 0;
+            }
+          }
+
+          visualPosRef.current = nextPos;
+          applyVisualPositionToDom(nextPos);
+
+          const crossed = wrapIndex(Math.round(nextPos));
+          if (crossed !== lastHapticSlotRef.current) {
+            lastHapticSlotRef.current = crossed;
+            prevSettledIndexRef.current = crossed;
+            onHapticTick?.();
+            setRenderCenter(crossed);
+            onIndexChange(crossed);
+          }
+        } else if (gravityActiveMotionRef.current) {
+          // Phone returned to level dead zone: gently spring-snap into nearest album and auto-play
+          gravityActiveMotionRef.current = false;
+          const clampedVel = Math.max(-4.2, Math.min(4.2, velocityRef.current * 0.45));
+          let snapTarget = Math.round(visualPosRef.current + clampedVel * 0.14);
+          if (cardsRef.current.length < 9) {
+            snapTarget = Math.min(Math.max(0, snapTarget), cardsRef.current.length - 1);
+          }
+          const wrappedTarget = wrapIndex(snapTarget);
+          prevSettledIndexRef.current = wrappedTarget;
+          onIndexChange(wrappedTarget);
+          startPhysics(
+            {
+              targetUnwrapped: snapTarget,
+              initialVelocity: clampedVel,
+              useCoast: false,
+              coastFriction: 3.1,
+              handoffSpeed: COAST_HANDOFF_SPEED,
+            },
+            true,
+            true,
+          );
+        }
+      }
+
+      gravityRafRef.current = window.requestAnimationFrame(tickGravity);
+    };
+
+    gravityRafRef.current = window.requestAnimationFrame(tickGravity);
+
+    return () => {
+      if (gravityRafRef.current !== null) {
+        window.cancelAnimationFrame(gravityRafRef.current);
+        gravityRafRef.current = null;
+      }
+      if (gravityActiveMotionRef.current) {
+        gravityActiveMotionRef.current = false;
+        velocityRef.current = 0;
+        const settledIdx = wrapIndex(Math.round(visualPosRef.current));
+        visualPosRef.current = settledIdx;
+        targetPosRef.current = settledIdx;
+        prevSettledIndexRef.current = settledIdx;
+        applyVisualPositionToDom(settledIdx);
+        setRenderCenter(settledIdx);
+        setIsSettling(false);
+      }
+    };
+  }, [
+    applyVisualPositionToDom,
+    cards.length,
+    gravityEnabled,
+    gravityVelocityRef,
+    onHapticTick,
+    onIndexChange,
+    startPhysics,
+    stopPhysics,
+    wrapIndex,
+  ]);
 
   const measurePxPerCard = useCallback(() => {
     const stageH = stageRef.current?.clientHeight ?? 0;
@@ -461,7 +587,9 @@ export function CoverFlowStage({
       ) {
         return;
       }
-      wasMovingOnPointerDownRef.current = rafRef.current !== null;
+      wasMovingOnPointerDownRef.current =
+        rafRef.current !== null || gravityActiveMotionRef.current;
+      gravityActiveMotionRef.current = false;
       stopPhysics();
       pendingAutoPlayIdxRef.current = null;
       motionDrivenByUserRef.current = true;
@@ -732,14 +860,9 @@ export function CoverFlowStage({
     );
   }
 
-  const displayCard =
-    isDragging || (isSettling && motionDrivenByUserRef.current)
-      ? (cards[renderCenter] ?? activeCard)
-      : activeCard;
   const isHeroPlaying = currentCardId === activeCard.id && isPlaying;
   const isMoving = hasMovedDuringDrag || isSettling;
   const showPlayControl = !isMoving;
-  const heroArtist = displayCard.tracks[0]?.artist || displayCard.subtitle;
 
   return (
     <section
@@ -751,7 +874,7 @@ export function CoverFlowStage({
       onPointerCancel={(e) => finishDrag(undefined, e.pointerId)}
       onWheel={handleWheel}
     >
-      {/* Centered stage geometry container */}
+      {/* Centered stage geometry container (clean cover-only stage; track metadata lives in bottom dock) */}
       <div
         ref={stageRef}
         className="relative w-full"
@@ -760,22 +883,6 @@ export function CoverFlowStage({
           transform: 'translateY(var(--stage-offset-y))',
         }}
       >
-        {/* Floating hero title & subtitle directly above the centered cover */}
-        <div
-          className="pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-0.5 px-6 text-center"
-          style={{ bottom: 'calc(100% + var(--title-gap))' }}
-        >
-          <h2
-            data-testid="coverflow-active-title"
-            className="max-w-[76vw] truncate text-[clamp(16px,2.5vh,22px)] font-semibold tracking-tight text-white/95 drop-shadow-[0_2px_14px_rgba(0,0,0,0.65)]"
-          >
-            {displayCard.title}
-          </h2>
-          <p className="max-w-[76vw] truncate text-[clamp(11px,1.5vh,12.5px)] font-normal tracking-wide text-white/62 drop-shadow-[0_1px_10px_rgba(0,0,0,0.7)]">
-            {heroArtist} · {displayCard.tracks.length} 首
-          </p>
-        </div>
-
         {/* Upper shelf cards (direct-DOM 60fps GPU transforms, zero mid-flick React re-renders) */}
         <div className="relative h-full w-full">
           {mountedItems.map(({ card, index, approxOffset }) => {

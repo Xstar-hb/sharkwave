@@ -1,7 +1,11 @@
-import { useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
-  ChevronDown,
+  ChevronLeft,
+  Disc3,
+  FileText,
+  Home,
+  LayoutGrid,
   ListMusic,
   Pause,
   Play,
@@ -11,19 +15,25 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react';
+import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
+import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import {
   formatTime,
-  getPlatformMeta,
   getQualityBadge,
   QUALITY_OPTIONS,
 } from '../../lib/platformMeta';
 import type { AudioQuality, PlayMode, Track } from '../../types/music';
-import { AcrylicVinylDisc } from './AcrylicVinylDisc';
+import { FluidRippleBackdrop } from '../stage/FluidRippleBackdrop';
 import { SpatialLyricsList } from './SpatialLyricsList';
+import { VinylTurntableCenter } from './VinylTurntableCenter';
 
 interface FullScreenStageProps {
   open: boolean;
   track: Track | null;
+  albumTitle?: string;
+  albumTracks?: Track[];
+  publishYear?: string;
+  albumLoading?: boolean;
   dominantColor: string;
   rawLrc?: string;
   lyricsLoading?: boolean;
@@ -35,9 +45,12 @@ interface FullScreenStageProps {
   vinylMode: boolean;
   isBookmarked: boolean;
   onClose: () => void;
+  onGoAlbumWall?: () => void;
+  onGoHome?: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
+  onSelectTrack?: (track: Track, list: Track[]) => void;
   onCyclePlayMode: () => void;
   onSeek: (timeSec: number) => void;
   onSetVinylMode: (vinyl: boolean) => void;
@@ -49,6 +62,10 @@ interface FullScreenStageProps {
 export function FullScreenStage({
   open,
   track,
+  albumTitle,
+  albumTracks = [],
+  publishYear,
+  albumLoading = false,
   dominantColor,
   rawLrc,
   lyricsLoading = false,
@@ -60,9 +77,12 @@ export function FullScreenStage({
   vinylMode,
   isBookmarked,
   onClose,
+  onGoAlbumWall,
+  onGoHome,
   onTogglePlay,
   onPrev,
   onNext,
+  onSelectTrack,
   onCyclePlayMode,
   onSeek,
   onSetVinylMode,
@@ -70,19 +90,66 @@ export function FullScreenStage({
   onBookmarkTrack,
   onOpenQueue,
 }: FullScreenStageProps) {
+  const [sleeveTracksOpen, setSleeveTracksOpen] = useState(false);
+  const [fullLyricsMode, setFullLyricsMode] = useState(false);
+  const [dockExpanded, setDockExpanded] = useState(false);
+  const dockAutoCollapseRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Reset transient overlays cleanly whenever stage re-opens
+  useEffect(() => {
+    if (!open) {
+      setSleeveTracksOpen(false);
+      setFullLyricsMode(false);
+      setDockExpanded(false);
+      if (dockAutoCollapseRef.current !== null) {
+        window.clearTimeout(dockAutoCollapseRef.current);
+        dockAutoCollapseRef.current = null;
+      }
+    }
+  }, [open]);
+
+  // Auto-collapse expanded Fig-2 bottom transport dock back to minimal Fig-3 timeline after 4.5s
+  useEffect(() => {
+    if (!dockExpanded) {
+      if (dockAutoCollapseRef.current !== null) {
+        window.clearTimeout(dockAutoCollapseRef.current);
+        dockAutoCollapseRef.current = null;
+      }
+      return;
+    }
+    dockAutoCollapseRef.current = window.setTimeout(() => {
+      dockAutoCollapseRef.current = null;
+      setDockExpanded(false);
+    }, 4500);
+    return () => {
+      if (dockAutoCollapseRef.current !== null) {
+        window.clearTimeout(dockAutoCollapseRef.current);
+        dockAutoCollapseRef.current = null;
+      }
+    };
+  }, [dockExpanded]);
+
+  const lyricLines = useMemo(() => (rawLrc ? parseLrc(rawLrc) : []), [rawLrc]);
+  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+  const clampedTime = safeDuration > 0 ? Math.min(safeTime, safeDuration) : safeTime;
+  const activeLyricIdx = useMemo(
+    () => findActiveLyricIndex(lyricLines, clampedTime),
+    [clampedTime, lyricLines],
+  );
+  const activeLyricLine =
+    activeLyricIdx >= 0 ? lyricLines[activeLyricIdx] : lyricLines[0] ?? null;
 
   if (!open) {
     return null;
   }
 
-  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
-  const clampedTime = safeDuration > 0 ? Math.min(safeTime, safeDuration) : safeTime;
+  const effectiveAlbumTracks =
+    albumTracks.length > 0 ? albumTracks : track ? [track] : [];
   const progressPct =
     safeDuration > 0 ? Math.min(100, Math.max(0, (clampedTime / safeDuration) * 100)) : 0;
-
-  const platformMeta = getPlatformMeta(track?.platform);
+  const coverSrc = getOptimizedArtworkUrl(track?.artwork, 480);
 
   const cycleQuality = () => {
     const idx = QUALITY_OPTIONS.findIndex((item) => item.id === quality);
@@ -91,10 +158,13 @@ export function FullScreenStage({
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
-    const touch = e.touches[0];
-    if (!touch) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('.glass-scroll, input[type="range"]')) {
+      touchStartRef.current = null;
       return;
     }
+    const touch = e.touches[0];
+    if (!touch) return;
     touchStartRef.current = { x: touch.clientX, y: touch.clientY };
   };
 
@@ -102,9 +172,7 @@ export function FullScreenStage({
     const start = touchStartRef.current;
     touchStartRef.current = null;
     const touch = e.changedTouches[0];
-    if (!start || !touch) {
-      return;
-    }
+    if (!start || !touch) return;
     const deltaY = touch.clientY - start.y;
     const deltaX = touch.clientX - start.x;
     if (deltaY > 68 && deltaY > Math.abs(deltaX) * 1.4) {
@@ -112,254 +180,399 @@ export function FullScreenStage({
     }
   };
 
+  const handleBlankSpaceClick = () => {
+    setDockExpanded((prev) => !prev);
+  };
+
+  const keepDockAlive = () => {
+    if (dockAutoCollapseRef.current !== null) {
+      window.clearTimeout(dockAutoCollapseRef.current);
+      dockAutoCollapseRef.current = window.setTimeout(() => {
+        dockAutoCollapseRef.current = null;
+        setDockExpanded(false);
+      }, 4500);
+    }
+  };
+
   return (
     <section
       role="dialog"
       aria-modal="true"
-      aria-label="全屏歌词播放器"
-      className="stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#060609] text-[#f5f5f7]"
+      aria-label="黑胶沉浸播放器"
+      data-testid="vinyl-fullscreen-stage"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      onClick={handleBlankSpaceClick}
+      className="stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]"
     >
-      {/* Calm cover-tinted liquid aurora fluid backdrop */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div
-          className="acrylic-aurora-blob absolute -left-[16%] -top-[22%] h-[78vh] w-[78vw] rounded-full opacity-45 blur-[92px]"
-          style={{
-            background: `radial-gradient(circle, ${dominantColor || '#4a3d34'} 0%, rgba(16,18,28,0) 70%)`,
-          }}
-        />
-        <div
-          className="acrylic-aurora-blob absolute -bottom-[26%] -right-[12%] h-[72vh] w-[72vw] rounded-full opacity-32 blur-[96px]"
-          style={{
-            animationDelay: '-8s',
-            background: `radial-gradient(circle, ${dominantColor || '#334155'} 0%, rgba(5,5,8,0) 72%)`,
-          }}
-        />
-        <div className="absolute inset-0 bg-[#050508]/58" />
-      </div>
+      <FluidRippleBackdrop dominantColor={dominantColor} artwork={coverSrc} />
 
-      {/* Top collapse & controls bar (supports swipe-down gesture) */}
+      {/* Top-left 3 Vinyl circular shortcuts: Back, Album Wall, Home (Fig 3 / Fig 4) */}
       <header
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        className="hud-top-pad relative z-20 flex shrink-0 items-center justify-between gap-3 pb-2"
+        onClick={(e) => e.stopPropagation()}
+        className="hud-top-pad relative z-20 flex shrink-0 items-center justify-between gap-3 pb-1"
       >
-        <button
-          type="button"
-          aria-label="收起全屏歌词"
-          onClick={onClose}
-          className="apple-glass-pill flex h-9 items-center gap-1 rounded-full px-3 text-[12px] text-white/82 hover:text-white"
-        >
-          <ChevronDown className="h-4 w-4" strokeWidth={1.8} />
-          <span className="hidden sm:inline">收起</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="收起全屏歌词"
+            onClick={onClose}
+            className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/85 hover:text-white"
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+          </button>
 
-        {/* Center minimal track / album label */}
-        <div className="flex min-w-0 flex-1 flex-col items-center px-2 text-center leading-tight">
-          <span className="max-w-full truncate text-[13px] font-semibold tracking-tight text-white/94">
-            {track?.title || 'SharkWave'}
-          </span>
-          <span className="max-w-full truncate text-[11px] text-white/54">
-            {track ? `${track.artist}${track.album ? ` · ${track.album}` : ''}` : '暂未选择曲目'}
-          </span>
+          {onGoAlbumWall && (
+            <button
+              type="button"
+              aria-label="快捷前往专辑墙"
+              title="专辑墙"
+              onClick={onGoAlbumWall}
+              className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/82 hover:text-white"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          )}
+
+          {onGoHome && (
+            <button
+              type="button"
+              aria-label="快捷返回主页"
+              title="返回主页"
+              onClick={onGoHome}
+              className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/82 hover:text-white"
+            >
+              <Home className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          )}
         </div>
 
-        {/* Right mode toggle, quality selector & platform badge */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div
-            role="group"
-            aria-label="显示模式切换"
-            className="apple-glass-pill flex items-center rounded-full p-0.5"
-          >
-            <button
-              type="button"
-              aria-pressed={vinylMode}
-              onClick={() => onSetVinylMode(true)}
-              className={[
-                'rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-all',
-                vinylMode
-                  ? 'apple-glass-segment-active text-white'
-                  : 'text-white/58 hover:text-white/90',
-              ].join(' ')}
+        {/* Right subtle mode controls when in multi-line lyrics view */}
+        {fullLyricsMode && (
+          <div className="flex items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="显示模式切换"
+              className="apple-glass-pill flex items-center rounded-full p-0.5"
             >
-              黑胶
-            </button>
-            <button
-              type="button"
-              aria-pressed={!vinylMode}
-              onClick={() => onSetVinylMode(false)}
-              className={[
-                'rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-all',
-                !vinylMode
-                  ? 'apple-glass-segment-active text-white'
-                  : 'text-white/58 hover:text-white/90',
-              ].join(' ')}
-            >
-              封面
-            </button>
+              <button
+                type="button"
+                aria-pressed={vinylMode}
+                onClick={() => onSetVinylMode(true)}
+                className={[
+                  'rounded-full px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-all',
+                  vinylMode ? 'apple-glass-segment-active text-white' : 'text-white/58 hover:text-white/90',
+                ].join(' ')}
+              >
+                黑胶
+              </button>
+              <button
+                type="button"
+                aria-pressed={!vinylMode}
+                onClick={() => onSetVinylMode(false)}
+                className={[
+                  'rounded-full px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-all',
+                  !vinylMode ? 'apple-glass-segment-active text-white' : 'text-white/58 hover:text-white/90',
+                ].join(' ')}
+              >
+                封面
+              </button>
+            </div>
           </div>
+        )}
+      </header>
 
+      {/* Center Stage: Fig 3/Fig 4 Turntable View OR Multi-Line Spatial Lyrics View */}
+      {fullLyricsMode ? (
+        <div
+          className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden px-4 landscape:flex-row landscape:gap-5 sm:flex-row sm:gap-6 sm:px-8"
+        >
+          <div className="flex shrink-0 items-center justify-center landscape:h-full landscape:w-[44%] sm:h-full sm:w-[44%]">
+            <VinylTurntableCenter
+              track={track}
+              albumTitle={albumTitle || track?.album || ''}
+              albumTracks={effectiveAlbumTracks}
+              publishYear={publishYear}
+              loadingTracks={albumLoading}
+              dominantColor={dominantColor}
+              isPlaying={isPlaying}
+              vinylMode={vinylMode}
+              showTracklist={sleeveTracksOpen}
+              onToggleTracklist={() => setSleeveTracksOpen((v) => !v)}
+              onTogglePlay={onTogglePlay}
+              onSelectTrack={(item, list) => onSelectTrack?.(item, list)}
+            />
+          </div>
+          <div className="flex min-h-0 w-full flex-1 items-stretch overflow-hidden landscape:h-full sm:h-full">
+            <SpatialLyricsList
+              rawLrc={rawLrc}
+              currentTime={clampedTime}
+              loading={lyricsLoading}
+              onSeek={onSeek}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-4">
+          <VinylTurntableCenter
+            track={track}
+            albumTitle={albumTitle || track?.album || ''}
+            albumTracks={effectiveAlbumTracks}
+            publishYear={publishYear}
+            loadingTracks={albumLoading}
+            dominantColor={dominantColor}
+            isPlaying={isPlaying}
+            vinylMode={vinylMode}
+            showTracklist={sleeveTracksOpen}
+            onToggleTracklist={() => setSleeveTracksOpen((v) => !v)}
+            onTogglePlay={onTogglePlay}
+            onSelectTrack={(item, list) => onSelectTrack?.(item, list)}
+          />
+
+          {/* Centered single-line live lyric beneath turntable (matches Fig 3) */}
+          <button
+            type="button"
+            aria-label="展开多行歌词"
+            onClick={(e) => {
+              e.stopPropagation();
+              setFullLyricsMode(true);
+            }}
+            className="flex min-h-[26px] max-w-[80vw] cursor-pointer flex-col items-center rounded-lg px-2 py-0.5 text-center transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/50"
+          >
+            {activeLyricLine ? (
+              <>
+                <span className="max-w-full truncate text-[13px] font-medium tracking-wide text-white/84 drop-shadow-[0_1px_8px_rgba(0,0,0,0.55)]">
+                  {activeLyricLine.text}
+                </span>
+                {activeLyricLine.translation && (
+                  <span className="max-w-full truncate text-[10.5px] text-white/56">
+                    {activeLyricLine.translation}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="text-[11.5px] tracking-wide text-white/48">
+                {track ? `${track.title} · ${track.artist}` : 'SharkWave'}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Bottom Corner Icons + Morphing Center Timeline / Fig-2 Expanded Transport Capsule */}
+      <footer
+        onClick={(e) => e.stopPropagation()}
+        className="hud-bottom-pad relative z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 pt-1 sm:gap-3"
+      >
+        {/* Bottom-left subtle quality / bookmark icon (auto-collapses on narrow portrait when dock expands) */}
+        <div
+          className={[
+            'min-w-0 items-center gap-1.5 justify-self-start',
+            dockExpanded ? 'hidden sm:flex' : 'flex',
+          ].join(' ')}
+        >
           <button
             type="button"
             aria-label="切换音质"
             title="点击切换播放音质"
             onClick={cycleQuality}
-            className="apple-glass-chip hidden h-8 items-center rounded-full px-2.5 text-[10.5px] font-semibold tracking-wide text-white/82 sm:inline-flex"
+            className="apple-glass-pill flex h-8 items-center justify-center rounded-full px-2.5 text-[10px] font-semibold tracking-wide text-white/78 hover:text-white"
           >
             {getQualityBadge(quality)}
           </button>
+          <button
+            type="button"
+            aria-label="收藏到书架"
+            disabled={!track}
+            onClick={() => track && onBookmarkTrack(track)}
+            className={`apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35 ${
+              isBookmarked ? 'text-rose-300' : 'text-white/75 hover:text-white'
+            }`}
+          >
+            <Bookmark
+              className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`}
+              strokeWidth={1.8}
+            />
+          </button>
+        </div>
 
-          {track && (
-            <span
-              className={[
-                'hidden rounded-full border px-2.5 py-1 text-[10.5px] font-medium whitespace-nowrap md:inline-flex',
-                platformMeta.className,
-              ].join(' ')}
+        {/* Bottom-center: Slim Fig-3 Timeline Pill OR Tap-Blank Expanded Fig-2 Transport Capsule */}
+        <div
+          className={[
+            'flex justify-center justify-self-center',
+            dockExpanded ? 'col-span-3 sm:col-span-1' : '',
+          ].join(' ')}
+        >
+          {dockExpanded ? (
+            <div
+              data-testid="stage-expanded-dock"
+              onPointerDown={keepDockAlive}
+              onFocus={keepDockAlive}
+              onKeyDown={keepDockAlive}
+              className="apple-liquid-dock flex h-[48px] w-[min(92vw,460px)] sm:w-[clamp(312px,52vw,500px)] items-center justify-between gap-2 px-3.5"
             >
-              {platformMeta.shortLabel}
-            </span>
-          )}
-        </div>
-      </header>
-
-      {/* Main split layout: side-by-side in landscape, clean vertical stack in portrait */}
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden px-4 landscape:flex-row landscape:gap-4 sm:flex-row sm:gap-6 sm:px-8">
-        <div className="flex shrink-0 items-center justify-center py-2 landscape:h-full landscape:w-[44%] sm:h-full sm:w-[45%]">
-          <AcrylicVinylDisc
-            artwork={track?.artwork ?? ''}
-            title={track?.title ?? ''}
-            artist={track?.artist ?? ''}
-            dominantColor={dominantColor}
-            isPlaying={isPlaying}
-            vinylMode={vinylMode}
-            onTogglePlay={onTogglePlay}
-          />
-        </div>
-
-        <div className="flex min-h-0 w-full flex-1 items-stretch overflow-hidden landscape:h-full sm:h-full">
-          <SpatialLyricsList
-            rawLrc={rawLrc}
-            currentTime={clampedTime}
-            loading={lyricsLoading}
-            onSeek={onSeek}
-          />
-        </div>
-      </div>
-
-      {/* Bottom Apple Liquid Glass playback control dock */}
-      <footer className="hud-bottom-pad relative z-20 flex shrink-0 justify-center pt-1.5">
-        <div className="apple-liquid-dock fullscreen-liquid-dock flex h-auto w-[min(94vw,680px)] flex-col gap-1.5 px-4 py-2 sm:flex-row sm:items-center sm:gap-4 sm:py-2">
-          {/* Interactive scrub timeline */}
-          <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="w-9 shrink-0 text-right text-[10.5px] text-white/62 tabular-nums">
-              {formatTime(clampedTime)}
-            </span>
-
-            <div className="relative flex flex-1 items-center">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 h-[3px] overflow-hidden rounded-full bg-white/18"
+              <button
+                type="button"
+                aria-label="切换播放模式"
+                onClick={onCyclePlayMode}
+                className={[
+                  'apple-dock-btn relative z-10 h-7 w-7',
+                  playMode !== 'sequence' ? 'text-white' : 'text-white/64',
+                ].join(' ')}
               >
+                {playMode === 'loop-one' ? (
+                  <Repeat1 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                ) : playMode === 'shuffle' ? (
+                  <Shuffle className="h-3.5 w-3.5" strokeWidth={1.8} />
+                ) : (
+                  <Repeat className="h-3.5 w-3.5" strokeWidth={1.8} />
+                )}
+              </button>
+
+              <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2">
+                <span className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-white/18 bg-[#121318]">
+                  {coverSrc ? (
+                    <img src={coverSrc} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex h-full w-full items-center justify-center text-white/45">
+                      <Disc3 className="h-4 w-4" />
+                    </span>
+                  )}
+                </span>
+                <span className="min-w-0 flex-1 leading-tight">
+                  <span className="block truncate text-[11.5px] font-medium text-white/94">
+                    {track?.title || 'SharkWave'}
+                  </span>
+                  <span className="block truncate text-[9.5px] text-white/55">
+                    {track?.artist || ''}
+                  </span>
+                </span>
+              </div>
+
+              <div className="relative z-10 flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-label="上一首"
+                  onClick={onPrev}
+                  className="apple-dock-btn h-8 w-8"
+                >
+                  <SkipBack className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={isPlaying ? '暂停' : '播放'}
+                  onClick={onTogglePlay}
+                  className="apple-dock-btn h-8 w-8 bg-white/14 text-white hover:bg-white/24"
+                >
+                  {isPlaying ? (
+                    <Pause className="h-3.5 w-3.5 fill-current" strokeWidth={1.6} />
+                  ) : (
+                    <Play
+                      className="h-3.5 w-3.5 translate-x-[0.5px] fill-current"
+                      strokeWidth={1.6}
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="下一首"
+                  onClick={onNext}
+                  className="apple-dock-btn h-8 w-8"
+                >
+                  <SkipForward className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
+                </button>
+
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-white/16" />
+
+                <button
+                  type="button"
+                  aria-label="打开播放队列"
+                  onClick={onOpenQueue}
+                  className="apple-dock-btn h-7 w-7 text-white/72 hover:text-white"
+                >
+                  <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />
+                </button>
+              </div>
+
+              {/* Interactive hairline timeline along bottom of expanded Fig-2 capsule */}
+              <div className="absolute inset-x-6 bottom-[2px] z-10 flex items-center">
+                <div className="pointer-events-none h-[2px] w-full overflow-hidden rounded-full bg-white/12">
+                  <div
+                    className="h-full rounded-full bg-white/85 transition-[width] duration-250 ease-linear"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="stage-minimal-timeline"
+              className="apple-liquid-dock flex h-[32px] w-[clamp(204px,30vw,300px)] items-center gap-2 px-3"
+            >
+              <span className="relative z-10 w-8 shrink-0 text-right text-[9.5px] text-white/68 tabular-nums">
+                {formatTime(clampedTime)}
+              </span>
+
+              <div className="relative z-10 flex flex-1 items-center">
                 <div
-                  className="h-full rounded-full bg-white/90 shadow-[0_0_8px_rgba(255,255,255,0.45)]"
-                  style={{ width: `${progressPct}%` }}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 h-[2.5px] overflow-hidden rounded-full bg-white/20"
+                >
+                  <div
+                    className="h-full rounded-full bg-white/92 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  aria-label="播放进度"
+                  min={0}
+                  max={safeDuration > 0 ? safeDuration : 1}
+                  step={0.1}
+                  value={safeDuration > 0 ? clampedTime : 0}
+                  disabled={safeDuration <= 0}
+                  onChange={(e) => onSeek(Number(e.target.value))}
+                  className="apple-scrub-range relative z-10 w-full disabled:opacity-40"
                 />
               </div>
-              <input
-                type="range"
-                aria-label="播放进度"
-                min={0}
-                max={safeDuration > 0 ? safeDuration : 1}
-                step={0.1}
-                value={safeDuration > 0 ? clampedTime : 0}
-                disabled={safeDuration <= 0}
-                onChange={(e) => onSeek(Number(e.target.value))}
-                className="apple-scrub-range relative z-10 w-full disabled:opacity-40"
-              />
+
+              <span className="relative z-10 w-8 shrink-0 text-left text-[9.5px] text-white/68 tabular-nums">
+                {formatTime(safeDuration)}
+              </span>
             </div>
+          )}
+        </div>
 
-            <span className="w-9 shrink-0 text-[10.5px] text-white/62 tabular-nums">
-              {formatTime(safeDuration)}
-            </span>
-          </div>
+        {/* Bottom-right: Multi-line lyrics toggle & Queue icon (matches Fig 3 / Fig 4) */}
+        <div
+          className={[
+            'min-w-0 items-center gap-1.5 justify-self-end',
+            dockExpanded ? 'hidden sm:flex' : 'flex',
+          ].join(' ')}
+        >
+          <button
+            type="button"
+            aria-label="切换多行歌词"
+            aria-pressed={fullLyricsMode}
+            onClick={() => setFullLyricsMode((v) => !v)}
+            className={[
+              'apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full',
+              fullLyricsMode ? 'border-white/40 bg-white/22 text-white' : 'text-white/78 hover:text-white',
+            ].join(' ')}
+          >
+            <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </button>
 
-          {/* Transport, bookmark & queue cluster */}
-          <div className="relative z-10 flex shrink-0 items-center justify-center gap-1">
-            <button
-              type="button"
-              aria-label="切换播放模式"
-              onClick={onCyclePlayMode}
-              className={[
-                'apple-dock-btn h-8 w-8',
-                playMode !== 'sequence' ? 'text-white' : 'text-white/64',
-              ].join(' ')}
-            >
-              {playMode === 'loop-one' ? (
-                <Repeat1 className="h-3.5 w-3.5" strokeWidth={1.8} />
-              ) : playMode === 'shuffle' ? (
-                <Shuffle className="h-3.5 w-3.5" strokeWidth={1.8} />
-              ) : (
-                <Repeat className="h-3.5 w-3.5" strokeWidth={1.8} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              aria-label="上一首"
-              onClick={onPrev}
-              className="apple-dock-btn h-8 w-8"
-            >
-              <SkipBack className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
-            </button>
-
-            <button
-              type="button"
-              aria-label={isPlaying ? '暂停' : '播放'}
-              onClick={onTogglePlay}
-              className="apple-dock-btn h-9 w-9 bg-white/14 text-white hover:bg-white/24"
-            >
-              {isPlaying ? (
-                <Pause className="h-4 w-4 fill-current" strokeWidth={1.6} />
-              ) : (
-                <Play className="h-4 w-4 translate-x-[1px] fill-current" strokeWidth={1.6} />
-              )}
-            </button>
-
-            <button
-              type="button"
-              aria-label="下一首"
-              onClick={onNext}
-              className="apple-dock-btn h-8 w-8"
-            >
-              <SkipForward className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
-            </button>
-
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-white/14" />
-
-            <button
-              type="button"
-              aria-label="收藏到书架"
-              disabled={!track}
-              onClick={() => track && onBookmarkTrack(track)}
-              className={[
-                'apple-dock-btn h-8 w-8 disabled:opacity-35',
-                isBookmarked ? 'text-rose-300' : 'text-white/70',
-              ].join(' ')}
-            >
-              <Bookmark
-                className={['h-3.5 w-3.5', isBookmarked ? 'fill-current' : ''].join(' ')}
-                strokeWidth={1.8}
-              />
-            </button>
-
-            <button
-              type="button"
-              aria-label="打开播放队列"
-              onClick={onOpenQueue}
-              className="apple-dock-btn h-8 w-8 text-white/70 hover:text-white"
-            >
-              <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-label="打开播放队列"
+            onClick={onOpenQueue}
+            className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/78 hover:text-white"
+          >
+            <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </button>
         </div>
       </footer>
     </section>

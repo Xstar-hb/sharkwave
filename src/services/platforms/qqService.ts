@@ -230,7 +230,7 @@ export async function fetchQQPlaylistCard(
       duration: Math.max(0, Number(s.interval ?? 0)),
       platform: 'qq',
       dominantColor: pickColorForSeed(s.album?.name || title),
-      rawPluginItem: { id: s.id, songmid: mid, mid, title, artist },
+      rawPluginItem: { id: s.id, songmid: mid, mid, albumMid: albMid, title, artist },
     };
   });
 

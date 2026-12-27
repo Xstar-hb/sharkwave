@@ -99,11 +99,11 @@ export function BottomLiquidDock({
       className="hud-bottom-pad pointer-events-none fixed inset-x-0 bottom-0 z-50"
       style={{ transform: 'translateZ(0)' }}
     >
-      <div className="bottom-hud-grid flex items-center justify-between gap-4">
+      <div className="bottom-hud-grid grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3">
         {/* Bottom-left source / platform selector pill (fades out in immersive mode) */}
         <div
           className={[
-            'bottom-hud-source flex items-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'bottom-hud-source flex min-w-0 items-center justify-self-start transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
             immersiveHidden
               ? 'pointer-events-none translate-y-2 opacity-0'
               : 'pointer-events-auto translate-y-0 opacity-100',
@@ -141,8 +141,8 @@ export function BottomLiquidDock({
           </button>
         </div>
 
-        {/* Bottom-center signature Apple Liquid Glass dock (morphs into Dynamic Island in fullscreen) */}
-        <div className="bottom-hud-dock-wrap pointer-events-auto flex justify-center">
+        {/* Bottom-center signature Apple Liquid Glass dock (geometrically dead-center in both normal & island modes) */}
+        <div className="bottom-hud-dock-wrap pointer-events-auto flex justify-center justify-self-center">
           <div
             data-testid="bottom-liquid-dock"
             data-island-mode={immersiveHidden ? 'true' : 'false'}
@@ -151,7 +151,7 @@ export function BottomLiquidDock({
               'apple-liquid-dock flex cursor-pointer items-center justify-between',
               immersiveHidden
                 ? 'apple-liquid-dock--island h-[34px] w-[clamp(192px,26vw,246px)] gap-1.5 px-2'
-                : 'h-[54px] w-[clamp(308px,46vw,480px)] sm:w-[clamp(384px,46vw,480px)] gap-2 px-3.5',
+                : 'h-[54px] w-[clamp(292px,44vw,480px)] sm:w-[clamp(336px,46vw,480px)] gap-2 px-3 sm:px-3.5',
             ].join(' ')}
           >
             {/* Left control cluster (hidden in compact Dynamic Island mode) */}
@@ -352,7 +352,7 @@ export function BottomLiquidDock({
         {/* Bottom-right quick-scrub index slider pill (fades out in immersive mode) */}
         <div
           className={[
-            'bottom-hud-index flex items-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'bottom-hud-index flex min-w-0 items-center justify-self-end transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
             immersiveHidden
               ? 'pointer-events-none translate-y-2 opacity-0'
               : 'pointer-events-auto translate-y-0 opacity-100',
@@ -385,7 +385,7 @@ export function BottomLiquidDock({
               value={safeCurrentIdx}
               disabled={safeCount <= 1}
               onChange={(e) => onScrubIndex(Number(e.target.value))}
-              className="apple-glass-range w-20 sm:w-24 disabled:opacity-35"
+              className="apple-glass-range hidden w-16 min-[740px]:block sm:w-20 lg:w-24 disabled:opacity-35"
             />
 
             <button

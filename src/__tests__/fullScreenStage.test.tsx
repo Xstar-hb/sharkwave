@@ -55,7 +55,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     resetStores();
   });
 
-  it('renders active lyric line highlighted when lyricsOpen is true and clicking a line seeks', () => {
+  it('renders Fig-3 Vinyl turntable stage, toggles Fig-4 album tracklist on cover tap, pauses on vinyl tap, expands bottom dock on blank tap, and switches to multi-line lyrics', () => {
     const track = DEMO_ALBUMS[0].tracks[0];
     act(() => {
       usePlayerStore.setState({
@@ -73,9 +73,30 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
 
     render(<App />);
 
-    const dialog = screen.getByRole('dialog', { name: '全屏歌词播放器' });
+    const dialog = screen.getByRole('dialog', { name: '黑胶沉浸播放器' });
     expect(dialog).toBeInTheDocument();
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toBeInTheDocument();
+    expect(screen.getByTestId('stage-minimal-timeline')).toBeInTheDocument();
 
+    // Tapping right translucent vinyl toggles play/pause
+    fireEvent.click(screen.getByTestId('acrylic-vinyl-platter'));
+    expect(usePlayerStore.getState().isPlaying).toBe(false);
+    fireEvent.click(screen.getByTestId('acrylic-vinyl-platter'));
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+    // Tapping left cover flips into Fig-4 translucent album tracklist
+    fireEvent.click(screen.getByTestId('vinyl-left-cover'));
+    expect(screen.getByTestId('vinyl-sleeve-tracklist')).toBeInTheDocument();
+    expect(screen.getByTestId('vinyl-sleeve-tracklist')).toHaveTextContent(
+      DEMO_ALBUMS[0].tracks[1].title,
+    );
+
+    // Tapping empty stage background expands bottom minimal timeline into Fig-2 transport capsule
+    fireEvent.click(dialog);
+    expect(screen.getByTestId('stage-expanded-dock')).toBeInTheDocument();
+
+    // Clicking multi-line lyrics toggle reveals SpatialLyricsList where tapping a line seeks
+    fireEvent.click(screen.getByRole('button', { name: '切换多行歌词' }));
     const activeLine = screen.getByRole('button', {
       name: /窗外的余光慢慢停在桌面/,
     });
@@ -84,46 +105,40 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     const thirdLine = screen.getByRole('button', {
       name: /唱针轻落，时间放慢了节拍/,
     });
-    expect(thirdLine).toHaveAttribute('data-active', 'false');
-
     fireEvent.click(thirdLine);
     expect(audioEngine.seek).toHaveBeenCalledWith(5);
     expect(usePlayerStore.getState().currentTime).toBe(5);
   });
 
-  it('toggles between 黑胶 and 封面 modes and collapses cleanly', () => {
-    const track = DEMO_ALBUMS[0].tracks[0];
-    act(() => {
-      usePlayerStore.setState({
-        currentTrack: track,
-        currentCardId: DEMO_ALBUMS[0].id,
-        queue: DEMO_ALBUMS[0].tracks,
-        queueIndex: 0,
-        isPlaying: true,
-        currentTime: 0,
-        duration: 192,
-        lyricsOpen: true,
-        vinylMode: true,
-      });
-    });
-
+  it('Album Wall background click opens Fig-2 AlbumDetailView with water ripple backdrop, playing enters Fig-3 with Wall/Home shortcuts', () => {
     render(<App />);
 
-    expect(screen.getByTestId('acrylic-vinyl-platter')).toBeInTheDocument();
-    expect(screen.queryByTestId('pure-cover-art')).not.toBeInTheDocument();
+    // Enter Album Wall
+    fireEvent.click(screen.getByRole('button', { name: /专辑墙/ }));
+    expect(screen.getByTestId('album-wall-view')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '封面' }));
-    expect(usePlayerStore.getState().vinylMode).toBe(false);
-    expect(screen.getByTestId('pure-cover-art')).toBeInTheDocument();
-    expect(screen.queryByTestId('acrylic-vinyl-platter')).not.toBeInTheDocument();
+    // Click a background album tile -> enters Fig-2 AlbumDetailView (does NOT stay on wall)
+    const wallTile = screen.getAllByRole('button', {
+      name: `播放 ${DEMO_ALBUMS[1].title}`,
+    })[0];
+    fireEvent.click(wallTile);
 
-    fireEvent.click(screen.getByRole('button', { name: '黑胶' }));
-    expect(usePlayerStore.getState().vinylMode).toBe(true);
-    expect(screen.getByTestId('acrylic-vinyl-platter')).toBeInTheDocument();
+    const detail = screen.getByTestId('album-detail-view');
+    expect(detail).toBeInTheDocument();
+    expect(detail).toHaveTextContent(DEMO_ALBUMS[1].title);
 
-    fireEvent.click(screen.getByRole('button', { name: '收起全屏歌词' }));
+    // Click Play inside Fig-2 -> directly opens Fig-3 Vinyl Turntable Player with Wall & Home shortcuts
+    fireEvent.click(screen.getByTestId('album-detail-play-btn'));
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+    expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[1].id);
+    expect(screen.getByRole('button', { name: '快捷前往专辑墙' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '快捷返回主页' })).toBeInTheDocument();
+
+    // Clicking Home shortcut jumps cleanly back to main CoverFlow stage
+    fireEvent.click(screen.getByRole('button', { name: '快捷返回主页' }));
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
-    expect(screen.queryByRole('dialog', { name: '全屏歌词播放器' })).not.toBeInTheDocument();
+    expect(useLibraryStore.getState().wallView).toBe(false);
+    expect(screen.queryByTestId('album-detail-view')).not.toBeInTheDocument();
   });
 
   it('syncs a pasted NetEase/QQ/KuGou playlist share link into useLibraryStore.playlists', async () => {
