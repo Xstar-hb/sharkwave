@@ -37,12 +37,14 @@ class PlatformWebLoginDialog(
     private var pendingPopupWebView: WebView? = null
     private var finished = false
     private var reachedYqq = false
+    private var yqqReachedAtMs = 0L
     private var warmupStarted = false
+    private var lastQqHintShown = false
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (finished) return
-            val captured = captureReadyCookie(manual = false)
+            val captured = captureReadyCookie(manual = false, flushCookies = false)
             if (captured != null) {
                 completeWithCookie(captured)
                 return
@@ -108,10 +110,7 @@ class PlatformWebLoginDialog(
                 setBackgroundColor(Color.TRANSPARENT)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
-                    webView?.evaluateJavascript(
-                        "window.pt&&window.pt.plogin&&window.pt.plogin.switchpwd?window.pt.plogin.switchpwd():void 0;",
-                        null,
-                    )
+                    switchQqWebViewToPasswordMode(webView)
                 }
             }
         } else {
@@ -124,7 +123,7 @@ class PlatformWebLoginDialog(
             setBackgroundColor(Color.TRANSPARENT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setOnClickListener {
-                val cookie = captureReadyCookie(manual = true)
+                val cookie = captureReadyCookie(manual = true, flushCookies = true)
                 if (cookie != null) {
                     completeWithCookie(cookie)
                 } else {
@@ -151,7 +150,11 @@ class PlatformWebLoginDialog(
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            settings.userAgentString = if (platform == "kugou") DESKTOP_UA else WEBVIEW_MOBILE_UA
+            settings.userAgentString = when (platform) {
+                "kugou" -> DESKTOP_UA
+                "qq" -> CLEAN_MOBILE_CHROME_UA
+                else -> WEBVIEW_MOBILE_UA
+            }
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
 
@@ -176,15 +179,18 @@ class PlatformWebLoginDialog(
                     pendingPopupWebView = tempPopup
                     var handled = false
                     val dispatchPopupUri: (Uri?) -> Boolean = { popupUri ->
-                        if (handled || popupUri == null) {
+                        val rawPopup = popupUri?.toString()?.trim().orEmpty()
+                        val popupScheme = popupUri?.scheme?.lowercase().orEmpty()
+                        if (rawPopup.isEmpty() || popupScheme == "about") {
+                            false
+                        } else if (handled || popupUri == null) {
                             true
                         } else {
                             handled = true
                             val active = !finished && !activity.isFinishing && !activity.isDestroyed
                             if (active) {
-                                val scheme = popupUri.scheme?.lowercase().orEmpty()
-                                if (scheme == "http" || scheme == "https") {
-                                    parentWebView.loadUrl(popupUri.toString())
+                                if (popupScheme == "http" || popupScheme == "https") {
+                                    parentWebView.loadUrl(rawPopup)
                                 } else {
                                     handleCustomUri(popupUri)
                                 }
@@ -233,13 +239,17 @@ class PlatformWebLoginDialog(
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (url != null && url.contains("y.qq.com", ignoreCase = true)) {
-                        reachedYqq = true
+                    val host = url?.let { runCatching { Uri.parse(it).host?.lowercase().orEmpty() }.getOrDefault("") }.orEmpty()
+                    if (host == "y.qq.com" || host.endsWith(".y.qq.com")) {
+                        if (!reachedYqq) {
+                            reachedYqq = true
+                            yqqReachedAtMs = System.currentTimeMillis()
+                        }
                     }
-                    if (platform == "qq" && url != null && url.contains("xui.ptlogin2.qq.com", ignoreCase = true)) {
-                        injectQqFirstTapBridge(view)
+                    if (platform == "qq" && host == "xui.ptlogin2.qq.com") {
+                        switchQqWebViewToPasswordMode(view)
                     }
-                    val captured = captureReadyCookie(manual = false)
+                    val captured = captureReadyCookie(manual = false, flushCookies = true)
                     if (captured != null) {
                         completeWithCookie(captured)
                         return
@@ -312,10 +322,16 @@ class PlatformWebLoginDialog(
                 if (eq > 0) {
                     val key = part.substring(0, eq).trim()
                     if (key.isNotEmpty()) {
-                        val expired = "$key=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
+                        val secureAttr = if (domain.startsWith("https://", ignoreCase = true)) "; Secure" else ""
+                        val expired = "$key=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/$secureAttr"
                         cookieManager.setCookie(domain, expired)
                         if (host.contains('.')) {
-                            val rootDomain = host.substringAfter('.')
+                            val labels = host.split('.').filter { it.isNotEmpty() }
+                            val rootDomain = if (labels.size >= 2) {
+                                "${labels[labels.size - 2]}.${labels[labels.size - 1]}"
+                            } else {
+                                host
+                            }
                             cookieManager.setCookie(domain, "$expired; Domain=.$rootDomain")
                         }
                     }
@@ -325,47 +341,29 @@ class PlatformWebLoginDialog(
         cookieManager.flush()
     }
 
-    private fun injectQqFirstTapBridge(view: WebView?) {
+    private fun switchQqWebViewToPasswordMode(view: WebView?) {
         view?.evaluateJavascript(
             """
             (function(){
-              if (window.__sharkwaveOnekeyBound) return;
-              window.__sharkwaveOnekeyBound = true;
-              var waitingLaunch = false;
-              function bindOneKeyFirstTap(){
-                var btn = document.getElementById('onekey');
-                if (!btn || btn.__swBound) return;
-                btn.__swBound = true;
-                btn.addEventListener('click', function(ev){
-                  var pl = window.pt && window.pt.plogin;
-                  if (pl && pl.showOneKey && pl.showOneKey.ever && typeof pl.doOneKey === 'function') {
-                    return;
-                  }
-                  ev.preventDefault();
-                  ev.stopPropagation();
-                  if (waitingLaunch) return;
-                  waitingLaunch = true;
-                  btn.textContent = '正在拉起手机 QQ...';
-                  var tries = 0;
-                  var timer = setInterval(function(){
-                    tries++;
-                    var p = window.pt && window.pt.plogin;
-                    if (p && typeof p.doOneKey === 'function') {
-                      clearInterval(timer);
-                      waitingLaunch = false;
-                      p.doOneKey();
-                      setTimeout(function(){ btn.textContent = '一键登录'; }, 3000);
-                    } else if (tries >= 30) {
-                      clearInterval(timer);
-                      waitingLaunch = false;
-                      btn.textContent = '一键登录';
-                    }
-                  }, 80);
-                }, true);
+              var bodyText = (document.body && document.body.innerText) || '';
+              var hasVersionError = bodyText.indexOf('不是最新版') >= 0 || bodyText.indexOf('无法拉起') >= 0;
+              function trySwitch(){
+                var pl = window.pt && window.pt.plogin;
+                if (pl && typeof pl.switchpwd === 'function') {
+                  pl.switchpwd();
+                  return true;
+                }
+                var switcher = document.getElementById('switcher_plogin') || document.querySelector('[data-action="password"], .switch_pwd, #go');
+                if (switcher && typeof switcher.click === 'function') {
+                  switcher.click();
+                  return true;
+                }
+                return false;
               }
-              bindOneKeyFirstTap();
-              setTimeout(bindOneKeyFirstTap, 250);
-              setTimeout(bindOneKeyFirstTap, 800);
+              if (hasVersionError || !trySwitch()) {
+                setTimeout(trySwitch, 300);
+                setTimeout(trySwitch, 800);
+              }
             })();
             """.trimIndent(),
             null,
@@ -374,16 +372,21 @@ class PlatformWebLoginDialog(
 
     private fun maybeTriggerQqWarmup() {
         if (platform != "qq" || warmupStarted || finished) return
-        val map = collectMergedCookieMap()
+        val map = collectMergedCookieMap(flushCookies = false)
         val hasUin = !map["uin"].isNullOrBlank() || !map["p_uin"].isNullOrBlank() || !map["wxuin"].isNullOrBlank()
+        val hasPskey = !map["p_skey"].isNullOrBlank() || !map["skey"].isNullOrBlank()
         val hasMusicKey = !map["qqmusic_key"].isNullOrBlank() || !map["qm_keyst"].isNullOrBlank()
-        if (hasUin && !map["p_skey"].isNullOrBlank() && !hasMusicKey && reachedYqq) {
+        if (hasUin && hasPskey && !hasMusicKey && reachedYqq) {
+            val currentUrl = webView?.url.orEmpty()
+            if (currentUrl.startsWith("https://y.qq.com/n/ryqq/profile", ignoreCase = true)) {
+                return
+            }
             warmupStarted = true
             handler.postDelayed({
                 if (!finished && !activity.isFinishing && !activity.isDestroyed) {
                     webView?.loadUrl("https://y.qq.com/n/ryqq/profile")
                 }
-            }, 600L)
+            }, 1200L)
         }
     }
 
@@ -405,6 +408,15 @@ class PlatformWebLoginDialog(
         }
         if (scheme == "sharkwaveqq") {
             onExternalCallbackUri(uri)
+            return true
+        }
+        // Keep QQ login strictly inside the in-app WebView so cookies are never lost to external browser
+        if (platform == "qq" && (scheme == "wtloginmqq" || scheme == "wtloginmqq3" || scheme == "mqqapi" || scheme == "mqqwpa" || (scheme == "intent" && uri.toString().contains("qq", ignoreCase = true)))) {
+            if (!lastQqHintShown) {
+                lastQqHintShown = true
+                Toast.makeText(activity, "已切换应用内 QQ 登录，完成后自动同步", Toast.LENGTH_SHORT).show()
+            }
+            switchQqWebViewToPasswordMode(webView)
             return true
         }
         val targetUri = if (scheme == "wtloginmqq" || scheme == "wtloginmqq3") {
@@ -462,9 +474,11 @@ class PlatformWebLoginDialog(
         )
     }
 
-    private fun collectMergedCookieMap(): Map<String, String> {
+    private fun collectMergedCookieMap(flushCookies: Boolean = false): Map<String, String> {
         val cm = CookieManager.getInstance()
-        cm.flush()
+        if (flushCookies) {
+            cm.flush()
+        }
         val map = LinkedHashMap<String, String>()
         for (domain in domainsFor(platform)) {
             val raw = cm.getCookie(domain) ?: continue
@@ -483,8 +497,8 @@ class PlatformWebLoginDialog(
         return map
     }
 
-    private fun captureReadyCookie(manual: Boolean): String? {
-        val map = collectMergedCookieMap()
+    private fun captureReadyCookie(manual: Boolean, flushCookies: Boolean): String? {
+        val map = collectMergedCookieMap(flushCookies = flushCookies)
         if (map.isEmpty()) return null
         val ready = when (platform) {
             "netease" -> !map["MUSIC_U"].isNullOrBlank()
@@ -492,12 +506,14 @@ class PlatformWebLoginDialog(
                 val hasUin = !map["uin"].isNullOrBlank() ||
                     !map["p_uin"].isNullOrBlank() ||
                     !map["wxuin"].isNullOrBlank()
+                val hasPskey = !map["p_skey"].isNullOrBlank() || !map["skey"].isNullOrBlank()
                 val hasMusicKey = !map["qqmusic_key"].isNullOrBlank() ||
                     !map["qm_keyst"].isNullOrBlank()
+                val warmupSettled = reachedYqq && yqqReachedAtMs > 0L && (System.currentTimeMillis() - yqqReachedAtMs >= 2500L)
                 if (hasUin && hasMusicKey) {
                     true
                 } else {
-                    manual && reachedYqq && hasUin && !map["p_skey"].isNullOrBlank()
+                    hasUin && hasPskey && (manual || warmupSettled)
                 }
             }
             "kugou" -> {
@@ -536,6 +552,8 @@ class PlatformWebLoginDialog(
     companion object {
         private const val WEBVIEW_MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36"
+        private const val CLEAN_MOBILE_CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         private const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 

@@ -51,18 +51,18 @@ export function getPlatformMeta(platform?: string): PlatformBadgeMeta {
 }
 
 export const QUALITY_OPTIONS: Array<{ id: AudioQuality; label: string; badge: string }> = [
-  { id: 'super', label: '无损 SQ', badge: 'SQ' },
-  { id: 'high', label: '高品 HQ', badge: 'HQ' },
-  { id: 'standard', label: '标准', badge: '标准' },
-  { id: 'low', label: '流畅', badge: '流畅' },
+  { id: 'super', label: 'Hi-Res 24bit', badge: 'HR' },
+  { id: 'high', label: '无损 FLAC', badge: 'SQ' },
+  { id: 'standard', label: '高品质 320k', badge: 'HQ' },
+  { id: 'low', label: '标准 128k', badge: '标准' },
 ];
 
 export function getQualityLabel(quality?: AudioQuality): string {
-  return QUALITY_OPTIONS.find((item) => item.id === quality)?.label ?? '高品 HQ';
+  return QUALITY_OPTIONS.find((item) => item.id === quality)?.label ?? '无损 FLAC';
 }
 
 export function getQualityBadge(quality?: AudioQuality): string {
-  return QUALITY_OPTIONS.find((item) => item.id === quality)?.badge ?? 'HQ';
+  return QUALITY_OPTIONS.find((item) => item.id === quality)?.badge ?? 'SQ';
 }
 
 export function formatTime(seconds: number): string {

@@ -83,7 +83,11 @@ function selectVisibleCards(state: FilterSlice): AlbumCard[] {
     }
   }
 
-  if (state.colorFilter !== 'all') {
+  // Palette color filtering must never alter playlists or explore feeds
+  if (
+    state.colorFilter !== 'all' &&
+    (state.activeTab === 'albums' || state.activeTab === 'palette')
+  ) {
     cards = cards.filter((card) => card.colorBucket === state.colorFilter);
   }
 

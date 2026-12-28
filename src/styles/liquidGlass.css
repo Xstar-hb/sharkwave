@@ -110,16 +110,16 @@
 
 /* Compact Apple Dynamic Island morph when auto-fullscreen immersive mode is active */
 .apple-liquid-dock--island {
-  height: 34px !important;
+  height: 30px !important;
   background: linear-gradient(
     180deg,
-    rgba(22, 22, 28, 0.78) 0%,
-    rgba(10, 10, 14, 0.86) 100%
+    rgba(22, 22, 28, 0.84) 0%,
+    rgba(10, 10, 14, 0.92) 100%
   );
   box-shadow:
-    0 14px 34px -8px rgba(0, 0, 0, 0.84),
-    0 4px 12px -2px rgba(0, 0, 0, 0.56),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 12px 30px -8px rgba(0, 0, 0, 0.88),
+    0 3px 10px -2px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
     inset 0 -1px 0 rgba(255, 255, 255, 0.08);
 }
 
@@ -462,11 +462,15 @@
   .startup-vinyl-spin,
   .startup-stardust-orbit-a,
   .startup-stardust-orbit-b,
+  .startup-stardust-orbit-c,
+  .startup-star-twinkle,
   .acrylic-aurora-blob,
   .fluid-mesh-orbit-a,
   .fluid-mesh-orbit-b,
   .fluid-aurora-glide-a,
   .fluid-aurora-glide-b,
+  .water-ripple-ring,
+  .water-ripple-caustic,
   .album-wall-row-left,
   .album-wall-row-right {
     animation: none !important;
@@ -625,6 +629,51 @@
   will-change: transform, opacity;
 }
 
+/* Dynamic blurred album-colored concentric water-ripple waves (optional FullScreenStage backdrop) */
+@keyframes water-ripple-wave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.18);
+    opacity: 0;
+  }
+  16% {
+    opacity: 0.72;
+  }
+  60% {
+    opacity: 0.36;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes water-ripple-caustic {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.08) rotate(8deg);
+    opacity: 0.68;
+  }
+}
+
+.water-ripple-ring {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: water-ripple-wave 8.5s cubic-bezier(0.2, 0.55, 0.35, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.water-ripple-caustic {
+  animation: water-ripple-caustic 14s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* Rose-gold smoked Liquid Glass CTA capsule for 4K startup splash overlay */
 .startup-enter-pill {
   background: linear-gradient(
@@ -677,10 +726,33 @@
   will-change: transform;
 }
 
+.startup-stardust-orbit-c {
+  animation: vinyl-spin 76s linear infinite;
+  will-change: transform;
+}
+
+@keyframes star-twinkle {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.22);
+  }
+}
+
+.startup-star-twinkle {
+  animation: star-twinkle 4.2s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
 .startup-stardust-dot {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
+  transform: translate(-50%, -50%);
 }
 
 /* Suppress Android WebView / Chrome default video play-button overlay while decoding frame 0 */

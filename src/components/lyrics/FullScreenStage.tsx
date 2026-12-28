@@ -14,6 +14,9 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
+  Sparkles,
+  Waves,
 } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
@@ -23,7 +26,7 @@ import {
   QUALITY_OPTIONS,
 } from '../../lib/platformMeta';
 import { usePlayerStore } from '../../store/usePlayerStore';
-import type { AudioQuality, PlayMode, Track } from '../../types/music';
+import type { AudioQuality, PlayMode, StageBackdropStyle, Track } from '../../types/music';
 import { FluidRippleBackdrop } from '../stage/FluidRippleBackdrop';
 import { SpatialLyricsList } from './SpatialLyricsList';
 import { VinylTurntableCenter } from './VinylTurntableCenter';
@@ -45,6 +48,10 @@ interface FullScreenStageProps {
   quality: AudioQuality;
   vinylMode: boolean;
   isBookmarked: boolean;
+  initialTracklistOpen?: boolean;
+  backdropStyle?: StageBackdropStyle;
+  onToggleBackdropStyle?: () => void;
+  onOpenAudioSettings?: () => void;
   onClose: () => void;
   onGoAlbumWall?: () => void;
   onGoHome?: () => void;
@@ -77,6 +84,10 @@ export function FullScreenStage({
   quality,
   vinylMode,
   isBookmarked,
+  initialTracklistOpen = false,
+  backdropStyle = 'ambient',
+  onToggleBackdropStyle,
+  onOpenAudioSettings,
   onClose,
   onGoAlbumWall,
   onGoHome,
@@ -101,7 +112,7 @@ export function FullScreenStage({
   const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
   const resolvedDuration = typeof duration === 'number' ? duration : liveDuration;
 
-  // Reset transient overlays cleanly whenever stage re-opens
+  // Reset transient overlays cleanly whenever stage opens/closes
   useEffect(() => {
     if (!open) {
       setSleeveTracksOpen(false);
@@ -111,8 +122,11 @@ export function FullScreenStage({
         window.clearTimeout(dockAutoCollapseRef.current);
         dockAutoCollapseRef.current = null;
       }
+    } else if (initialTracklistOpen) {
+      setSleeveTracksOpen(true);
+      setFullLyricsMode(false);
     }
-  }, [open]);
+  }, [initialTracklistOpen, open]);
 
   // Auto-collapse expanded Fig-2 bottom transport dock back to minimal Fig-3 timeline after 4.5s
   useEffect(() => {
@@ -214,6 +228,7 @@ export function FullScreenStage({
         dominantColor={dominantColor}
         artwork={coverSrc}
         isPlaying={isPlaying}
+        backdropStyle={backdropStyle}
       />
 
       {/* Top-left 3 Vinyl circular shortcuts: Back, Album Wall, Home (Fig 3 / Fig 4) */}
@@ -509,8 +524,12 @@ export function FullScreenStage({
               <div className="absolute inset-x-6 bottom-[2px] z-10 flex items-center">
                 <div className="pointer-events-none h-[2px] w-full overflow-hidden rounded-full bg-white/12">
                   <div
-                    className="h-full rounded-full bg-white/85 transition-[width] duration-250 ease-linear"
-                    style={{ width: `${progressPct}%` }}
+                    className="h-full w-full rounded-full bg-white/85"
+                    style={{
+                      transform: `scaleX(${(progressPct / 100).toFixed(4)})`,
+                      transformOrigin: 'left center',
+                      willChange: 'transform',
+                    }}
                   />
                 </div>
               </div>
@@ -530,8 +549,12 @@ export function FullScreenStage({
                   className="pointer-events-none absolute inset-x-0 h-[2.5px] overflow-hidden rounded-full bg-white/20"
                 >
                   <div
-                    className="h-full rounded-full bg-white/92 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
-                    style={{ width: `${progressPct}%` }}
+                    className="h-full w-full rounded-full bg-white/92 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+                    style={{
+                      transform: `scaleX(${(progressPct / 100).toFixed(4)})`,
+                      transformOrigin: 'left center',
+                      willChange: 'transform',
+                    }}
                   />
                 </div>
                 <input
@@ -554,13 +577,49 @@ export function FullScreenStage({
           )}
         </div>
 
-        {/* Bottom-right: Multi-line lyrics toggle & Queue icon (matches Fig 3 / Fig 4) */}
+        {/* Bottom-right: Backdrop switcher, Audio Quality/DSP/Crossfade, Lyrics & Queue */}
         <div
           className={[
             'min-w-0 items-center gap-1.5 justify-self-end',
             dockExpanded ? 'hidden sm:flex' : 'flex',
           ].join(' ')}
         >
+          {onToggleBackdropStyle && (
+            <button
+              type="button"
+              data-testid="stage-backdrop-toggle"
+              aria-label={backdropStyle === 'ripple' ? '切换流光背景' : '切换水波纹背景'}
+              title={backdropStyle === 'ripple' ? '当前：水波纹背景（点击切回流光）' : '当前：流光背景（点击切换水波纹）'}
+              aria-pressed={backdropStyle === 'ripple'}
+              onClick={onToggleBackdropStyle}
+              className={[
+                'apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full',
+                backdropStyle === 'ripple'
+                  ? 'border-sky-300/45 bg-sky-500/22 text-sky-100'
+                  : 'text-white/78 hover:text-white',
+              ].join(' ')}
+            >
+              {backdropStyle === 'ripple' ? (
+                <Waves className="h-3.5 w-3.5" strokeWidth={1.8} />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />
+              )}
+            </button>
+          )}
+
+          {onOpenAudioSettings && (
+            <button
+              type="button"
+              data-testid="stage-audio-settings-btn"
+              aria-label="音质与音效设置"
+              title="音质、音效与淡入淡出"
+              onClick={onOpenAudioSettings}
+              className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/78 hover:text-white"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          )}
+
           <button
             type="button"
             aria-label="切换多行歌词"

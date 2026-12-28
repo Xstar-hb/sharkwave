@@ -1,7 +1,27 @@
 import { create } from 'zustand';
-import type { AlbumCard, AudioQuality, PlayMode, Track } from '../types/music';
+import {
+  DEFAULT_AUDIO_EFFECTS,
+  clampCrossfadeSec,
+  clampEqBandDb,
+  getEqPresetBands,
+  sanitizeAudioEffects,
+} from '../lib/audioEffects';
+import { loadJson, saveJson } from '../lib/storage';
+import type {
+  AlbumCard,
+  AudioEffectsConfig,
+  AudioQuality,
+  EqPresetId,
+  PlayMode,
+  PlaybackSource,
+  StageBackdropStyle,
+  Track,
+} from '../types/music';
 
 const PLAY_MODE_ORDER: PlayMode[] = ['sequence', 'loop-one', 'shuffle'];
+const QUALITY_STORAGE_KEY = 'sharkwave:audioQuality';
+const BACKDROP_STORAGE_KEY = 'sharkwave:stageBackdropStyle';
+const EFFECTS_STORAGE_KEY = 'sharkwave:audioEffects';
 
 function clampTrackIndex(index: number, count: number): number {
   if (!Number.isFinite(index) || count <= 0) {
@@ -10,9 +30,32 @@ function clampTrackIndex(index: number, count: number): number {
   return Math.min(Math.max(0, Math.floor(index)), count - 1);
 }
 
+function loadInitialQuality(): AudioQuality {
+  const saved = loadJson<string>(QUALITY_STORAGE_KEY, 'high');
+  return saved === 'low' || saved === 'standard' || saved === 'high' || saved === 'super'
+    ? saved
+    : 'high';
+}
+
+function loadInitialBackdropStyle(): StageBackdropStyle {
+  const saved = loadJson<string>(BACKDROP_STORAGE_KEY, 'ambient');
+  return saved === 'ripple' ? 'ripple' : 'ambient';
+}
+
+function loadInitialEffects(): AudioEffectsConfig {
+  const saved = loadJson<Partial<AudioEffectsConfig> | null>(EFFECTS_STORAGE_KEY, null);
+  return saved ? sanitizeAudioEffects(saved) : { ...DEFAULT_AUDIO_EFFECTS, eqBands: [0, 0, 0, 0, 0] };
+}
+
+export interface PlayCardOptions {
+  openStage?: boolean;
+  source?: PlaybackSource;
+}
+
 export interface PlayerState {
   currentTrack: Track | null;
   currentCardId: string | null;
+  playbackSource: PlaybackSource;
   queue: Track[];
   queueIndex: number;
   isPlaying: boolean;
@@ -20,11 +63,23 @@ export interface PlayerState {
   duration: number;
   playMode: PlayMode;
   quality: AudioQuality;
+  stageBackdropStyle: StageBackdropStyle;
+  audioEffects: AudioEffectsConfig;
   lyricsOpen: boolean;
   vinylMode: boolean;
   statusMessage: string | null;
-  playCardInPlace: (card: AlbumCard, trackIndex?: number) => void;
-  playTrack: (track: Track, queue?: Track[], cardId?: string | null) => void;
+  playCardInPlace: (card: AlbumCard, trackIndex?: number, opts?: PlayCardOptions) => void;
+  playTrack: (
+    track: Track,
+    queue?: Track[],
+    cardId?: string | null,
+    source?: PlaybackSource,
+  ) => void;
+  replaceQueuePreservingCurrent: (
+    tracks: Track[],
+    source: PlaybackSource,
+    cardId?: string | null,
+  ) => void;
   togglePlay: () => void;
   setIsPlaying: (v: boolean) => void;
   setProgress: (currentTime: number, duration: number) => void;
@@ -32,6 +87,11 @@ export interface PlayerState {
   prevTrack: () => void;
   cyclePlayMode: () => void;
   setQuality: (q: AudioQuality) => void;
+  setStageBackdropStyle: (style: StageBackdropStyle) => void;
+  toggleStageBackdropStyle: () => void;
+  updateAudioEffects: (patch: Partial<AudioEffectsConfig>) => void;
+  setEqPreset: (preset: EqPresetId) => void;
+  setEqBand: (index: number, db: number) => void;
   setLyricsOpen: (v: boolean) => void;
   toggleVinylMode: () => void;
   setStatusMessage: (msg: string | null) => void;
@@ -40,18 +100,21 @@ export interface PlayerState {
 export const usePlayerStore = create<PlayerState>((set) => ({
   currentTrack: null,
   currentCardId: null,
+  playbackSource: 'album',
   queue: [],
   queueIndex: -1,
   isPlaying: false,
   currentTime: 0,
   duration: 0,
   playMode: 'sequence',
-  quality: 'high',
+  quality: loadInitialQuality(),
+  stageBackdropStyle: loadInitialBackdropStyle(),
+  audioEffects: loadInitialEffects(),
   lyricsOpen: false,
   vinylMode: true,
   statusMessage: null,
 
-  playCardInPlace: (card, trackIndex = 0) =>
+  playCardInPlace: (card, trackIndex = 0, opts) =>
     set(() => {
       if (!card.tracks || card.tracks.length === 0) {
         return {
@@ -62,20 +125,23 @@ export const usePlayerStore = create<PlayerState>((set) => ({
 
       const safeIndex = clampTrackIndex(trackIndex, card.tracks.length);
       const track = card.tracks[safeIndex];
+      const source: PlaybackSource =
+        opts?.source ?? (card.kind === 'playlist' ? 'playlist' : 'album');
       return {
         currentTrack: track,
         currentCardId: card.id,
+        playbackSource: source,
         queue: [...card.tracks],
         queueIndex: safeIndex,
         isPlaying: true,
         currentTime: 0,
         duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
-        lyricsOpen: false,
+        lyricsOpen: Boolean(opts?.openStage),
         statusMessage: null,
       };
     }),
 
-  playTrack: (track, queue, cardId) =>
+  playTrack: (track, queue, cardId, source) =>
     set((state) => {
       const provided = queue && queue.length > 0 ? [...queue] : [track];
       const existingIdx = provided.findIndex((item) => item.id === track.id);
@@ -85,12 +151,37 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       return {
         currentTrack: track,
         currentCardId: cardId !== undefined ? cardId : state.currentCardId,
+        playbackSource: source ?? state.playbackSource,
         queue: nextQueue,
         queueIndex,
         isPlaying: true,
         currentTime: 0,
         duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
         statusMessage: null,
+      };
+    }),
+
+  replaceQueuePreservingCurrent: (tracks, source, cardId) =>
+    set((state) => {
+      if (!tracks || tracks.length === 0) return state;
+      const cur = state.currentTrack;
+      if (!cur) {
+        return { queue: [...tracks], queueIndex: 0, playbackSource: source };
+      }
+      const matchIdx = tracks.findIndex((t) => t.id === cur.id);
+      if (matchIdx >= 0) {
+        return {
+          queue: [...tracks],
+          queueIndex: matchIdx,
+          playbackSource: source,
+          currentCardId: cardId !== undefined ? cardId : state.currentCardId,
+        };
+      }
+      return {
+        queue: [cur, ...tracks],
+        queueIndex: 0,
+        playbackSource: source,
+        currentCardId: cardId !== undefined ? cardId : state.currentCardId,
       };
     }),
 
@@ -187,7 +278,68 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       };
     }),
 
-  setQuality: (quality) => set({ quality }),
+  setQuality: (quality) => {
+    saveJson(QUALITY_STORAGE_KEY, quality);
+    set({ quality });
+  },
+  setStageBackdropStyle: (stageBackdropStyle) => {
+    saveJson(BACKDROP_STORAGE_KEY, stageBackdropStyle);
+    set({ stageBackdropStyle });
+  },
+  toggleStageBackdropStyle: () =>
+    set((state) => {
+      const next: StageBackdropStyle =
+        state.stageBackdropStyle === 'ripple' ? 'ambient' : 'ripple';
+      saveJson(BACKDROP_STORAGE_KEY, next);
+      return { stageBackdropStyle: next };
+    }),
+  updateAudioEffects: (patch) =>
+    set((state) => {
+      const next = sanitizeAudioEffects({
+        ...state.audioEffects,
+        ...patch,
+        eqBands: patch.eqBands ?? state.audioEffects.eqBands,
+        crossfadeSec:
+          patch.crossfadeSec !== undefined
+            ? clampCrossfadeSec(patch.crossfadeSec)
+            : state.audioEffects.crossfadeSec,
+      });
+      saveJson(EFFECTS_STORAGE_KEY, next);
+      return { audioEffects: next };
+    }),
+  setEqPreset: (preset) =>
+    set((state) => {
+      const eqBands = getEqPresetBands(preset);
+      const next: AudioEffectsConfig = {
+        ...state.audioEffects,
+        eqEnabled: preset !== 'off',
+        eqPreset: preset,
+        eqBands,
+      };
+      saveJson(EFFECTS_STORAGE_KEY, next);
+      return { audioEffects: next };
+    }),
+  setEqBand: (index, db) =>
+    set((state) => {
+      const nextBands = [...state.audioEffects.eqBands] as [
+        number,
+        number,
+        number,
+        number,
+        number,
+      ];
+      if (index >= 0 && index < 5) {
+        nextBands[index] = clampEqBandDb(db);
+      }
+      const next: AudioEffectsConfig = {
+        ...state.audioEffects,
+        eqEnabled: true,
+        eqPreset: 'custom',
+        eqBands: nextBands,
+      };
+      saveJson(EFFECTS_STORAGE_KEY, next);
+      return { audioEffects: next };
+    }),
   setLyricsOpen: (lyricsOpen) => set({ lyricsOpen }),
   toggleVinylMode: () => set((state) => ({ vinylMode: !state.vinylMode })),
   setStatusMessage: (statusMessage) => set({ statusMessage }),

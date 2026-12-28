@@ -278,4 +278,40 @@ describe('usePlayerStore', () => {
     store.toggleVinylMode();
     expect(usePlayerStore.getState().vinylMode).toBe(false);
   });
+
+  it('isolates palette colorFilter from playlists and supports album-first queue replacement', () => {
+    useLibraryStore.setState({ playlists: [], colorFilter: 'all', activeTab: 'albums' });
+    const lib = useLibraryStore.getState();
+    const crimsonPl = makeCard('pl-crimson', [makeTrack('pc-1')], '#C8324B');
+    const oceanPl = makeCard('pl-ocean', [makeTrack('po-1')], '#0E78A8');
+    lib.addOrUpdatePlaylist(crimsonPl);
+    lib.addOrUpdatePlaylist(oceanPl);
+    lib.setColorFilter('crimson');
+    lib.setActiveTab('playlists');
+    expect(useLibraryStore.getState().getVisibleCards()).toHaveLength(2);
+
+    const pStore = usePlayerStore.getState();
+    const t1 = makeTrack('alb-1');
+    const t2 = makeTrack('alb-2');
+    const t3 = makeTrack('alb-3');
+    pStore.playTrack(t2, [t2], 'card-a', 'album');
+    expect(usePlayerStore.getState().playbackSource).toBe('album');
+    pStore.replaceQueuePreservingCurrent([t1, t2, t3], 'album', 'card-a');
+    expect(usePlayerStore.getState().queue).toHaveLength(3);
+    expect(usePlayerStore.getState().queueIndex).toBe(1);
+    expect(usePlayerStore.getState().currentTrack?.id).toBe('alb-2');
+
+    pStore.setStageBackdropStyle('ambient');
+    pStore.toggleStageBackdropStyle();
+    expect(usePlayerStore.getState().stageBackdropStyle).toBe('ripple');
+    pStore.setEqPreset('rock');
+    expect(usePlayerStore.getState().audioEffects.eqEnabled).toBe(true);
+    expect(usePlayerStore.getState().audioEffects.eqBands).toEqual([5, 3, -1, 3, 5]);
+    pStore.setEqBand(0, 12);
+    expect(usePlayerStore.getState().audioEffects.eqPreset).toBe('custom');
+    expect(usePlayerStore.getState().audioEffects.eqBands[0]).toBe(8);
+    pStore.updateAudioEffects({ crossfadeSec: 3.5, spatialAudio: true });
+    expect(usePlayerStore.getState().audioEffects.crossfadeSec).toBe(3.5);
+    expect(usePlayerStore.getState().audioEffects.spatialAudio).toBe(true);
+  });
 });

@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import {
   CELESTIAL_STARDUST_DOTS,
+  DISC_CIRCLE_RX_PCT,
   DISC_CY_PCT,
   DISC_CUT_LEFT_PCT,
   DISC_MASK_RX_PCT,
   DISC_MASK_RY_PCT,
-  DISC_RX_PCT,
   DISC_RY_PCT,
   paintHalfVinylRotor,
 } from '../../lib/splashRotorPainter';
@@ -150,11 +150,29 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   if (!open) return null;
 
   const clipRemainW = 100 - DISC_CUT_LEFT_PCT; // 47.46%
-  const rotorWidthInClipPct = ((DISC_RX_PCT * 2) / clipRemainW) * 100;
+  const rotorWidthInClipPct = ((DISC_CIRCLE_RX_PCT * 2) / clipRemainW) * 100;
   const maskWidthInClipPct = ((DISC_MASK_RX_PCT * 2) / clipRemainW) * 100;
 
-  const orbitRingA = CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'a');
-  const orbitRingB = CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'b');
+  const orbitRings = [
+    {
+      key: 'a' as const,
+      sizePct: 48,
+      className: 'startup-stardust-orbit-a',
+      dots: CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'a'),
+    },
+    {
+      key: 'b' as const,
+      sizePct: 58,
+      className: 'startup-stardust-orbit-b',
+      dots: CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'b'),
+    },
+    {
+      key: 'c' as const,
+      sizePct: 68,
+      className: 'startup-stardust-orbit-c',
+      dots: CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'c'),
+    },
+  ];
 
   return (
     <div
@@ -217,7 +235,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           ].join(' ')}
         />
 
-        {/* Subtle celestial stardust orbital halo (never overlaps central vinyl or bottom wordmark) */}
+        {/* Multi-tier celestial stardust orbital halo (never overlaps central vinyl or bottom wordmark) */}
         <div
           aria-hidden="true"
           data-testid="startup-celestial-field"
@@ -226,86 +244,68 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
             videoReady ? 'opacity-100' : 'opacity-0',
           ].join(' ')}
         >
-          <div
-            className="absolute"
-            style={{
-              left: '50%',
-              top: `${DISC_CY_PCT}%`,
-              width: '47%',
-              aspectRatio: '1 / 1',
-              transform: 'translate(-50%, -50%)',
-            }}
-          >
-            <div className="startup-stardust-orbit-a absolute inset-0">
-              {orbitRingA.map((dot) => {
-                const rad = (dot.angleDeg * Math.PI) / 180;
-                const leftPct = 50 + Math.cos(rad) * dot.radiusPct;
-                const topPct = 50 + Math.sin(rad) * dot.radiusPct;
-                return (
-                  <span
-                    key={dot.id}
-                    data-testid="startup-stardust-dot"
-                    className="startup-stardust-dot"
-                    style={{
-                      left: `${leftPct.toFixed(2)}%`,
-                      top: `${topPct.toFixed(2)}%`,
-                      width: `${dot.sizePx}px`,
-                      height: `${dot.sizePx}px`,
-                      opacity: dot.opacity,
-                      backgroundColor:
-                        dot.tone === 'starlight'
-                          ? 'rgba(255, 240, 224, 0.92)'
-                          : 'rgba(226, 179, 138, 0.88)',
-                      boxShadow:
-                        dot.tone === 'starlight'
-                          ? '0 0 6px rgba(255, 236, 214, 0.55)'
-                          : '0 0 5px rgba(214, 152, 104, 0.45)',
-                    }}
-                  />
-                );
-              })}
+          {orbitRings.map((ring) => (
+            <div
+              key={ring.key}
+              className="absolute"
+              style={{
+                left: '50%',
+                top: `${DISC_CY_PCT}%`,
+                width: `${ring.sizePct}%`,
+                aspectRatio: '1 / 1',
+                transform: 'translate(-50%, -50%)',
+              }}
+            >
+              <div className={`${ring.className} absolute inset-0`}>
+                {ring.dots.map((dot) => {
+                  const rad = (dot.angleDeg * Math.PI) / 180;
+                  const leftPct = 50 + Math.cos(rad) * dot.radiusPct;
+                  const topPct = 50 + Math.sin(rad) * dot.radiusPct;
+                  const bgColor =
+                    dot.tone === 'starlight'
+                      ? dot.tier === 'bright'
+                        ? 'rgba(255, 248, 238, 0.98)'
+                        : 'rgba(255, 240, 224, 0.9)'
+                      : dot.tier === 'bright'
+                        ? 'rgba(244, 196, 152, 0.96)'
+                        : 'rgba(222, 172, 130, 0.86)';
+                  const shadow =
+                    dot.tier === 'bright'
+                      ? dot.tone === 'starlight'
+                        ? '0 0 12px 2px rgba(255, 244, 226, 0.82), 0 0 4px rgba(255, 255, 255, 0.95)'
+                        : '0 0 12px 2px rgba(236, 174, 122, 0.78), 0 0 4px rgba(255, 224, 192, 0.9)'
+                      : dot.tier === 'medium'
+                        ? '0 0 7px rgba(240, 196, 158, 0.58)'
+                        : '0 0 4px rgba(226, 179, 138, 0.38)';
+                  return (
+                    <span
+                      key={dot.id}
+                      data-testid="startup-stardust-dot"
+                      data-star-tier={dot.tier}
+                      className={[
+                        'startup-stardust-dot',
+                        dot.tier === 'bright' ? 'startup-star-twinkle' : '',
+                      ].join(' ')}
+                      style={{
+                        left: `${leftPct.toFixed(2)}%`,
+                        top: `${topPct.toFixed(2)}%`,
+                        width: `${dot.sizePx}px`,
+                        height: `${dot.sizePx}px`,
+                        opacity: dot.opacity,
+                        backgroundColor: bgColor,
+                        boxShadow: shadow,
+                        animationDelay:
+                          dot.tier === 'bright' ? `${dot.twinkleDelaySec}s` : undefined,
+                      }}
+                    />
+                  );
+                })}
+              </div>
             </div>
-          </div>
-          <div
-            className="absolute"
-            style={{
-              left: '50%',
-              top: `${DISC_CY_PCT}%`,
-              width: '52%',
-              aspectRatio: '1 / 1',
-              transform: 'translate(-50%, -50%)',
-            }}
-          >
-            <div className="startup-stardust-orbit-b absolute inset-0">
-              {orbitRingB.map((dot) => {
-                const rad = (dot.angleDeg * Math.PI) / 180;
-                const leftPct = 50 + Math.cos(rad) * dot.radiusPct;
-                const topPct = 50 + Math.sin(rad) * dot.radiusPct;
-                return (
-                  <span
-                    key={dot.id}
-                    data-testid="startup-stardust-dot"
-                    className="startup-stardust-dot"
-                    style={{
-                      left: `${leftPct.toFixed(2)}%`,
-                      top: `${topPct.toFixed(2)}%`,
-                      width: `${dot.sizePx}px`,
-                      height: `${dot.sizePx}px`,
-                      opacity: dot.opacity,
-                      backgroundColor:
-                        dot.tone === 'starlight'
-                          ? 'rgba(255, 242, 228, 0.86)'
-                          : 'rgba(218, 165, 122, 0.84)',
-                      boxShadow: '0 0 4px rgba(226, 179, 138, 0.4)',
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </div>
+          ))}
         </div>
 
-        {/* Right half-plane clip + black rim occlusion + rotating single-sawtooth copper vinyl */}
+        {/* Right half-plane clip + black rim occlusion + strictly 1:1 circular rotating copper vinyl */}
         <div
           aria-hidden="true"
           data-testid="startup-half-vinyl-clip"
@@ -327,6 +327,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
             }}
           />
           <div
+            data-testid="startup-vinyl-rotor-frame"
             className="absolute overflow-hidden rounded-full bg-black"
             style={{
               left: '0%',

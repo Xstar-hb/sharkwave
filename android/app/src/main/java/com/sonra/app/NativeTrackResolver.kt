@@ -59,13 +59,12 @@ object NativeTrackResolver {
         val cleanId = track.id.removePrefix("netease:").trim()
         if (!cleanId.all { it.isDigit() } || cleanId.isEmpty()) return null
 
-        val preferredLevel = when (quality) {
-            "super" -> "lossless"
-            "high" -> "exhigh"
-            "standard" -> "higher"
-            else -> "standard"
+        val levels = when (quality) {
+            "super" -> listOf("hires", "lossless", "exhigh", "standard")
+            "high" -> listOf("lossless", "exhigh", "higher", "standard")
+            "standard" -> listOf("exhigh", "higher", "standard")
+            else -> listOf("standard")
         }
-        val levels = if (preferredLevel == "standard") listOf("standard") else listOf(preferredLevel, "standard")
         val rawCookie = NativePlaybackQueueStore.getCookie("netease")?.trim().orEmpty()
         val cookieHeader = when {
             rawCookie.isEmpty() -> "os=pc; appver=2.9.7"
@@ -79,7 +78,7 @@ object NativeTrackResolver {
                 val payload = JSONObject().apply {
                     put("ids", "[${cleanId}]")
                     put("level", level)
-                    put("encodeType", if (level == "lossless") "flac" else "mp3")
+                    put("encodeType", if (level == "lossless" || level == "hires") "flac" else "mp3")
                     put("header", """{"os":"pc","appver":"2.9.7"}""")
                 }.toString()
 
