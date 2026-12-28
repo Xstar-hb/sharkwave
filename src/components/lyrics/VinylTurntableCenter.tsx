@@ -67,44 +67,31 @@ export function VinylTurntableCenter({
     <div
       data-testid="vinyl-turntable-center"
       data-player-theme={playerTheme}
+      data-vinyl-mode={vinylMode ? 'true' : 'false'}
       onClick={(e) => e.stopPropagation()}
-      className={[
-        'relative flex items-center justify-center select-none transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
-        isWalnut
-          ? 'vinyl-walnut-plinth rounded-[20px] px-4 py-3.5 sm:px-5 sm:py-4'
-          : '',
-      ].join(' ')}
+      className="relative flex items-center justify-center select-none"
+      style={{
+        // Sleeve stays centered when vinylMode=false; shifts cleanly left when disc glides out
+        transform: vinylMode ? 'translate3d(-22%, 0, 0)' : 'translate3d(0, 0, 0) scale(1.04)',
+        transition: 'transform 620ms var(--apple-spring-snappy)',
+        willChange: 'transform',
+      }}
     >
-      {/* Four brushed champagne-brass corner rivets on walnut turntable plinth */}
-      {isWalnut && (
-        <>
-          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute top-2.5 left-2.5" />
-          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute top-2.5 right-2.5" />
-          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute bottom-2.5 left-2.5" />
-          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute bottom-2.5 right-2.5" />
-          {/* Subtle top sheen along wood bevel */}
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-4 top-0 h-px rounded-full bg-gradient-to-r from-transparent via-amber-200/45 to-transparent"
-          />
-        </>
-      )}
-
       {/* Left Square Sleeve / Frosted Album Tracklist (Fig 3 <-> Fig 4) */}
       <div
         className="relative z-20 shrink-0"
         style={{
-          width: isWalnut ? 'clamp(146px, 44vh, 246px)' : 'clamp(160px, 50vh, 268px)',
-          height: isWalnut ? 'clamp(146px, 44vh, 246px)' : 'clamp(160px, 50vh, 268px)',
+          width: 'clamp(160px, 50vh, 268px)',
+          height: 'clamp(160px, 50vh, 268px)',
         }}
       >
         {showTracklist ? (
           <div
             data-testid="vinyl-sleeve-tracklist"
             className={[
-              'flex h-full w-full flex-col overflow-hidden rounded-[8px] border p-3 text-left shadow-[0_26px_64px_-12px_rgba(0,0,0,0.72)] backdrop-blur-2xl',
+              'modal-pop-in flex h-full w-full flex-col overflow-hidden rounded-[8px] border p-3 text-left shadow-[0_26px_64px_-12px_rgba(0,0,0,0.72)] backdrop-blur-2xl',
               isWalnut
-                ? 'border-amber-200/24 bg-[#261209]/76'
+                ? 'border-amber-200/24 bg-[#261209]/78'
                 : 'border-white/18 bg-white/[0.09]',
             ].join(' ')}
           >
@@ -185,7 +172,7 @@ export function VinylTurntableCenter({
             aria-label="查看专辑曲库"
             onClick={onToggleTracklist}
             className={[
-              'group relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+              'group modal-pop-in relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 ease-[var(--apple-spring-snappy)] hover:scale-[1.018] active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
               isWalnut ? 'border-amber-200/30' : 'border-white/16',
             ].join(' ')}
           >
@@ -209,89 +196,134 @@ export function VinylTurntableCenter({
         )}
       </div>
 
-      {/* Right Half-Tucked Translucent Colored Vinyl + Tonearm (hidden in pure 封面 mode) */}
-      {vinylMode && (
+      {/* Right Half-Tucked Vinyl / Rotating Walnut Disc + Tonearm (smooth retract & fade when switching to pure cover) */}
       <div
-        className="relative z-10 -ml-[16%] flex shrink-0 items-center"
+        aria-hidden={!vinylMode}
+        className="absolute top-1/2 left-[56%] z-10 flex shrink-0 items-center"
         style={{
-          width: isWalnut ? 'clamp(148px, 44vh, 250px)' : 'clamp(162px, 50vh, 272px)',
-          height: isWalnut ? 'clamp(142px, 42vh, 238px)' : 'clamp(154px, 48vh, 260px)',
+          width: 'clamp(162px, 50vh, 272px)',
+          height: 'clamp(154px, 48vh, 260px)',
+          opacity: vinylMode ? 1 : 0,
+          pointerEvents: vinylMode ? 'auto' : 'none',
+          transform: vinylMode
+            ? 'translate3d(0, -50%, 0) scale(1)'
+            : 'translate3d(-38%, -50%, 0) scale(0.86)',
+          transition: vinylMode
+            ? 'transform 640ms var(--apple-spring-bouncy), opacity 360ms var(--apple-spring)'
+            : 'transform 460ms cubic-bezier(0.32, 0, 0.67, 0), opacity 300ms ease-out',
+          willChange: 'transform, opacity',
         }}
       >
         <button
           type="button"
+          tabIndex={vinylMode ? 0 : -1}
+          aria-hidden={!vinylMode}
           data-testid="acrylic-vinyl-platter"
+          data-visible={vinylMode ? 'true' : 'false'}
+          data-disc-material={isWalnut ? 'walnut' : 'vinyl'}
           aria-label={isPlaying ? '暂停播放' : '继续播放'}
           onClick={onTogglePlay}
           className={[
-            'relative h-full aspect-square cursor-pointer rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
-            isWalnut ? 'vinyl-walnut-well' : '',
+            'relative h-full aspect-square cursor-pointer overflow-hidden rounded-full transition-transform duration-200 active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+            isWalnut ? 'vinyl-walnut-disc' : '',
           ].join(' ')}
-          style={{
-            background: `
-              radial-gradient(circle at 50% 50%,
-                rgba(${brightR}, ${brightG}, ${brightB}, 0.28) 0%,
-                rgba(${r}, ${g}, ${b}, 0.34) 36%,
-                rgba(${brightR}, ${brightG}, ${brightB}, 0.44) 68%,
-                rgba(${r}, ${g}, ${b}, 0.56) 94%,
-                rgba(255, 255, 255, 0.36) 98.5%,
-                rgba(0, 0, 0, 0.52) 100%
-              ),
-              repeating-radial-gradient(circle at 50% 50%,
-                rgba(255, 255, 255, 0.09) 0px,
-                rgba(255, 255, 255, 0.09) 1px,
-                rgba(0, 0, 0, 0.1) 1.5px,
-                rgba(0, 0, 0, 0.1) 3.2px
-              )
-            `,
-            backdropFilter: 'blur(6px) saturate(145%)',
-            WebkitBackdropFilter: 'blur(6px) saturate(145%)',
-            boxShadow: isWalnut
+          style={
+            isWalnut
               ? undefined
-              : 'inset 0 0 0 1px rgba(255,255,255,0.34), inset 0 0 24px rgba(255,255,255,0.12), 0 22px 48px -12px rgba(0,0,0,0.72)',
-          }}
+              : {
+                  // Pure layered radial gradients (no backdrop-filter) so Android Skia never clips the sleeve
+                  background: `
+                    radial-gradient(circle at 50% 50%,
+                      rgba(${brightR}, ${brightG}, ${brightB}, 0.34) 0%,
+                      rgba(${r}, ${g}, ${b}, 0.42) 36%,
+                      rgba(${brightR}, ${brightG}, ${brightB}, 0.54) 68%,
+                      rgba(${r}, ${g}, ${b}, 0.68) 94%,
+                      rgba(255, 255, 255, 0.42) 98.5%,
+                      rgba(0, 0, 0, 0.58) 100%
+                    ),
+                    repeating-radial-gradient(circle at 50% 50%,
+                      rgba(255, 255, 255, 0.09) 0px,
+                      rgba(255, 255, 255, 0.09) 1px,
+                      rgba(0, 0, 0, 0.12) 1.5px,
+                      rgba(0, 0, 0, 0.12) 3.2px
+                    )
+                  `,
+                  boxShadow:
+                    'inset 0 0 0 1px rgba(255,255,255,0.34), inset 0 0 24px rgba(255,255,255,0.12), 0 22px 48px -12px rgba(0,0,0,0.72)',
+                }
+          }
         >
-          {/* Rotating colored vinyl grooves + center record label */}
+          {/* Rotating colored vinyl or walnut wood-grain disc + center record label */}
           <span
-            className="vinyl-disc-rotor absolute inset-0 flex items-center justify-center rounded-full"
-            style={{ animationPlayState: isPlaying ? 'running' : 'paused' }}
+            className={[
+              'vinyl-disc-rotor absolute inset-0 flex items-center justify-center rounded-full',
+              isWalnut ? 'vinyl-walnut-grain' : '',
+            ].join(' ')}
+            style={{ animationPlayState: isPlaying && vinylMode ? 'running' : 'paused' }}
           >
-            {/* Diagonal glossy specular light cones (exact Vinyl pressing shimmer) */}
+            {/* Diagonal glossy specular light cones */}
             <span
               aria-hidden="true"
               className="pointer-events-none absolute inset-[2%] rounded-full"
               style={{
-                background:
-                  'conic-gradient(from 18deg, transparent 0deg, rgba(255,255,255,0.28) 28deg, transparent 64deg, transparent 182deg, rgba(255,255,255,0.24) 216deg, transparent 256deg, transparent 360deg)',
+                background: isWalnut
+                  ? 'conic-gradient(from 18deg, transparent 0deg, rgba(255,222,182,0.22) 28deg, transparent 68deg, transparent 182deg, rgba(255,212,164,0.18) 216deg, transparent 260deg, transparent 360deg)'
+                  : 'conic-gradient(from 18deg, transparent 0deg, rgba(255,255,255,0.28) 28deg, transparent 64deg, transparent 182deg, rgba(255,255,255,0.24) 216deg, transparent 256deg, transparent 360deg)',
               }}
             />
 
             {/* Outer & mid concentric groove accent rings */}
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-[12%] rounded-full border border-white/15"
+              className={[
+                'pointer-events-none absolute inset-[12%] rounded-full border',
+                isWalnut ? 'border-amber-100/20' : 'border-white/15',
+              ].join(' ')}
             />
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-[24%] rounded-full border border-white/12"
+              className={[
+                'pointer-events-none absolute inset-[24%] rounded-full border',
+                isWalnut ? 'border-amber-100/16' : 'border-white/12',
+              ].join(' ')}
             />
 
-            {/* Tinted center paper record label (spindle hole sits cleanly between top RPM & bottom title) */}
+            {/* Tinted center paper / brushed brass-walnut record label */}
             <span
-              className="relative flex h-[40%] w-[40%] items-center justify-center rounded-full border border-white/30 text-center shadow-[0_4px_14px_rgba(0,0,0,0.38)]"
+              className={[
+                'relative flex h-[40%] w-[40%] items-center justify-center rounded-full border text-center shadow-[0_4px_14px_rgba(0,0,0,0.42)]',
+                isWalnut ? 'border-amber-200/50' : 'border-white/30',
+              ].join(' ')}
               style={{
-                background: `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.88) 0%, rgba(${Math.round(r * 0.65)}, ${Math.round(g * 0.65)}, ${Math.round(b * 0.65)}, 0.94) 100%)`,
+                background: isWalnut
+                  ? 'radial-gradient(circle, #5e3418 0%, #3a1d0d 62%, #241106 100%)'
+                  : `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.88) 0%, rgba(${Math.round(r * 0.65)}, ${Math.round(g * 0.65)}, ${Math.round(b * 0.65)}, 0.94) 100%)`,
               }}
             >
-              <span className="absolute inset-x-1 top-[17%] truncate text-[5px] leading-none tracking-[0.14em] text-white/78 uppercase">
+              <span
+                className={[
+                  'absolute inset-x-1 top-[17%] truncate text-[5px] leading-none tracking-[0.14em] uppercase',
+                  isWalnut ? 'text-amber-200/82' : 'text-white/78',
+                ].join(' ')}
+              >
                 SIDE A · 33⅓
               </span>
 
               <span className="absolute inset-x-2 bottom-[13%] flex flex-col items-center leading-tight">
-                <span className="max-w-full truncate text-[7.5px] font-semibold text-white/95">
+                <span
+                  className={[
+                    'max-w-full truncate text-[7.5px] font-semibold',
+                    isWalnut ? 'text-amber-50/95' : 'text-white/95',
+                  ].join(' ')}
+                >
                   {track?.title || albumTitle || 'SharkWave'}
                 </span>
-                <span className="max-w-full truncate text-[5.5px] text-white/74">
+                <span
+                  className={[
+                    'max-w-full truncate text-[5.5px]',
+                    isWalnut ? 'text-amber-200/74' : 'text-white/74',
+                  ].join(' ')}
+                >
                   {track?.artist || ''}
                 </span>
               </span>
@@ -299,7 +331,10 @@ export function VinylTurntableCenter({
               {/* Center spindle hole */}
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 top-1/2 h-[11%] w-[11%] -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/40 bg-[#0b0d10]/85"
+                className={[
+                  'pointer-events-none absolute left-1/2 top-1/2 h-[11%] w-[11%] -translate-x-1/2 -translate-y-1/2 rounded-full border bg-[#0b0d10]/90',
+                  isWalnut ? 'border-amber-200/55' : 'border-white/40',
+                ].join(' ')}
               />
             </span>
           </span>
@@ -309,14 +344,14 @@ export function VinylTurntableCenter({
         <div
           aria-hidden="true"
           data-testid="vinyl-tonearm"
-          data-engaged={isPlaying ? 'true' : 'false'}
+          data-engaged={isPlaying && vinylMode ? 'true' : 'false'}
           className="pointer-events-none absolute -right-[10%] top-[2%] z-30"
           style={{
             width: '28%',
             height: '76%',
             transformOrigin: '62% 14%',
-            transform: isPlaying ? 'rotate(16deg)' : 'rotate(-10deg)',
-            transition: 'transform 680ms var(--apple-spring)',
+            transform: isPlaying && vinylMode ? 'rotate(16deg)' : 'rotate(-10deg)',
+            transition: 'transform 680ms var(--apple-spring-snappy)',
           }}
         >
           {/* Counterweight */}
@@ -376,7 +411,6 @@ export function VinylTurntableCenter({
           </div>
         </div>
       </div>
-      )}
     </div>
   );
 }

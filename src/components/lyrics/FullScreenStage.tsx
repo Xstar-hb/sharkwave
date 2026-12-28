@@ -244,6 +244,7 @@ export function FullScreenStage({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onClick={handleBlankSpaceClick}
+      style={{ isolation: 'isolate' }}
       className={[
         'stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]',
         isWalnut ? 'stage-theme-walnut' : '',
@@ -302,7 +303,10 @@ export function FullScreenStage({
 
       {/* Center Stage: Turntable View OR Multi-Line Spatial Lyrics View */}
       {fullLyricsMode ? (
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden px-4 landscape:flex-row landscape:gap-5 sm:flex-row sm:gap-6 sm:px-8">
+        <div
+          className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden px-4 landscape:flex-row landscape:gap-5 sm:flex-row sm:gap-6 sm:px-8"
+          style={{ transform: 'translate3d(0, 0, 0)' }}
+        >
           <div className="flex shrink-0 items-center justify-center landscape:h-full landscape:w-[46%] sm:h-full sm:w-[46%]">
             <VinylTurntableCenter
               track={track}
@@ -330,7 +334,10 @@ export function FullScreenStage({
           </div>
         </div>
       ) : (
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 px-4">
+        <div
+          className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 px-4"
+          style={{ transform: 'translate3d(0, 0, 0)' }}
+        >
           <VinylTurntableCenter
             track={track}
             albumTitle={albumTitle || track?.album || ''}
@@ -381,6 +388,7 @@ export function FullScreenStage({
       {/* Bottom Corner Controls + Morphing Center Timeline / Expanded Transport Capsule */}
       <footer
         onClick={(e) => e.stopPropagation()}
+        style={{ transform: 'translate3d(0, 0, 0)', willChange: 'transform' }}
         className="hud-bottom-pad relative z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 pt-1 sm:gap-3"
       >
         {/* Bottom-left: Unified Audio Quality / EQ / DSP / Crossfade button + Bookmark */}
@@ -596,120 +604,126 @@ export function FullScreenStage({
             dockExpanded ? 'hidden sm:flex' : 'flex',
           ].join(' ')}
         >
-          {appearanceMenuOpen && (
-            <div
-              role="menu"
-              aria-label="外观与场景设置"
-              data-testid="stage-appearance-menu"
-              onClick={(e) => e.stopPropagation()}
-              className="apple-glass-panel modal-pop-in absolute right-0 bottom-full z-40 mb-2.5 flex w-[216px] flex-col gap-2 rounded-[16px] p-2.5 text-left"
-            >
-              {/* 播放背景 */}
-              <div className="flex flex-col gap-1.5">
-                <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
-                  播放背景
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={backdropStyle === 'ambient'}
-                    onClick={() => onChangeBackdropStyle?.('ambient')}
-                    className={[
-                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
-                      backdropStyle === 'ambient'
-                        ? 'apple-glass-segment-active text-white'
-                        : 'text-white/58 hover:text-white/90',
-                    ].join(' ')}
-                  >
-                    流光氛围
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={backdropStyle === 'ripple'}
-                    onClick={() => onChangeBackdropStyle?.('ripple')}
-                    className={[
-                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
-                      backdropStyle === 'ripple'
-                        ? 'apple-glass-segment-active text-white'
-                        : 'text-white/58 hover:text-white/90',
-                    ].join(' ')}
-                  >
-                    专辑水波纹
-                  </button>
-                </div>
-              </div>
-
-              {/* 唱机质感 */}
-              <div className="flex flex-col gap-1.5">
-                <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
-                  唱机质感
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={playerTheme === 'classic'}
-                    onClick={() => onChangePlayerTheme?.('classic')}
-                    className={[
-                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
-                      playerTheme === 'classic'
-                        ? 'apple-glass-segment-active text-white'
-                        : 'text-white/58 hover:text-white/90',
-                    ].join(' ')}
-                  >
-                    经典黑胶
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={playerTheme === 'walnut'}
-                    onClick={() => onChangePlayerTheme?.('walnut')}
-                    className={[
-                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
-                      playerTheme === 'walnut'
-                        ? 'border border-amber-200/35 bg-gradient-to-b from-[#7a4526]/90 to-[#4a2613]/95 text-amber-50 shadow-sm'
-                        : 'text-white/58 hover:text-white/90',
-                    ].join(' ')}
-                  >
-                    桃木唱机
-                  </button>
-                </div>
-              </div>
-
-              {/* 唱片模式 */}
-              <div className="flex flex-col gap-1.5">
-                <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
-                  唱片模式
-                </span>
-                <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
-                  <button
-                    type="button"
-                    aria-pressed={vinylMode}
-                    onClick={() => onSetVinylMode(true)}
-                    className={[
-                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
-                      vinylMode
-                        ? 'apple-glass-segment-active text-white'
-                        : 'text-white/58 hover:text-white/90',
-                    ].join(' ')}
-                  >
-                    黑胶唱片
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={!vinylMode}
-                    onClick={() => onSetVinylMode(false)}
-                    className={[
-                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
-                      !vinylMode
-                        ? 'apple-glass-segment-active text-white'
-                        : 'text-white/58 hover:text-white/90',
-                    ].join(' ')}
-                  >
-                    纯专辑封面
-                  </button>
-                </div>
+          <div
+            role="menu"
+            aria-label="外观与场景设置"
+            aria-hidden={!appearanceMenuOpen}
+            data-testid="stage-appearance-menu"
+            data-state={appearanceMenuOpen ? 'open' : 'closed'}
+            onClick={(e) => e.stopPropagation()}
+            className="apple-glass-panel apple-popover-origin-br absolute right-0 bottom-full z-40 mb-2.5 flex w-[216px] flex-col gap-2 rounded-[16px] p-2.5 text-left"
+          >
+            {/* 播放背景 */}
+            <div className="flex flex-col gap-1.5">
+              <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
+                播放背景
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
+                <button
+                  type="button"
+                  tabIndex={appearanceMenuOpen ? 0 : -1}
+                  aria-pressed={backdropStyle === 'ambient'}
+                  onClick={() => onChangeBackdropStyle?.('ambient')}
+                  className={[
+                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
+                    backdropStyle === 'ambient'
+                      ? 'apple-glass-segment-active text-white'
+                      : 'text-white/58 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  流光氛围
+                </button>
+                <button
+                  type="button"
+                  tabIndex={appearanceMenuOpen ? 0 : -1}
+                  aria-pressed={backdropStyle === 'ripple'}
+                  onClick={() => onChangeBackdropStyle?.('ripple')}
+                  className={[
+                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
+                    backdropStyle === 'ripple'
+                      ? 'apple-glass-segment-active text-white'
+                      : 'text-white/58 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  专辑水波纹
+                </button>
               </div>
             </div>
-          )}
+
+            {/* 唱机质感 */}
+            <div className="flex flex-col gap-1.5">
+              <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
+                唱机质感
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
+                <button
+                  type="button"
+                  tabIndex={appearanceMenuOpen ? 0 : -1}
+                  aria-pressed={playerTheme === 'classic'}
+                  onClick={() => onChangePlayerTheme?.('classic')}
+                  className={[
+                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
+                    playerTheme === 'classic'
+                      ? 'apple-glass-segment-active text-white'
+                      : 'text-white/58 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  经典黑胶
+                </button>
+                <button
+                  type="button"
+                  tabIndex={appearanceMenuOpen ? 0 : -1}
+                  aria-pressed={playerTheme === 'walnut'}
+                  onClick={() => onChangePlayerTheme?.('walnut')}
+                  className={[
+                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
+                    playerTheme === 'walnut'
+                      ? 'border border-amber-200/35 bg-gradient-to-b from-[#7a4526]/90 to-[#4a2613]/95 text-amber-50 shadow-sm'
+                      : 'text-white/58 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  胡桃木唱机
+                </button>
+              </div>
+            </div>
+
+            {/* 唱片模式 */}
+            <div className="flex flex-col gap-1.5">
+              <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
+                唱片模式
+              </span>
+              <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
+                <button
+                  type="button"
+                  tabIndex={appearanceMenuOpen ? 0 : -1}
+                  aria-pressed={vinylMode}
+                  onClick={() => onSetVinylMode(true)}
+                  className={[
+                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
+                    vinylMode
+                      ? 'apple-glass-segment-active text-white'
+                      : 'text-white/58 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  黑胶唱片
+                </button>
+                <button
+                  type="button"
+                  tabIndex={appearanceMenuOpen ? 0 : -1}
+                  aria-pressed={!vinylMode}
+                  onClick={() => onSetVinylMode(false)}
+                  className={[
+                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
+                    !vinylMode
+                      ? 'apple-glass-segment-active text-white'
+                      : 'text-white/58 hover:text-white/90',
+                  ].join(' ')}
+                >
+                  纯专辑封面
+                </button>
+              </div>
+            </div>
+          </div>
 
           <button
             type="button"

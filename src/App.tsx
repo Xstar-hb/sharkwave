@@ -339,8 +339,8 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [detailAlbum]);
 
-  // Automatically hydrate full online album tracklist when opening Fig 2 Album Detail or Fig 4 Sleeve Tracklist
-  const hydrationTargetCard = detailAlbum ?? (lyricsOpen ? stageAlbumCard : null);
+  // Automatically hydrate full online album tracklist when opening Fig 2 Album Detail, Fig 4 Sleeve Tracklist, or Album Wall
+  const hydrationTargetCard = detailAlbum ?? (lyricsOpen || wallView ? stageAlbumCard : null);
   const hydrationTargetId = hydrationTargetCard?.id ?? null;
   const hydrationTargetRef = useRef<AlbumCard | null>(null);
   hydrationTargetRef.current = hydrationTargetCard;
@@ -1023,7 +1023,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   );
 
   const handleSelectQueueTrack = useCallback(
-    (track: Track, list: Track[], _index: number, cardId?: string | null) => {
+    (
+      track: Track,
+      list: Track[],
+      _index: number,
+      cardId?: string | null,
+      openStage = true,
+    ) => {
       clearAutoSkipState();
       setStageInitialTracklistOpen(false);
       const lib = useLibraryStore.getState();
@@ -1035,7 +1041,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const source: PlaybackSource =
         matchedCard?.kind === 'playlist' ? 'playlist' : cardId ? 'album' : 'playlist';
       playTrack(track, list, cardId, source);
-      setLyricsOpen(true);
+      if (openStage) {
+        setLyricsOpen(true);
+      }
       void resolveAndPlayTrack(track);
     },
     [clearAutoSkipState, playTrack, resolveAndPlayTrack, setLyricsOpen],
@@ -1754,7 +1762,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           return;
         }
         if (lyricsOpen) {
-          if (document.querySelector('[data-testid="stage-appearance-menu"]')) {
+          if (document.querySelector('[data-testid="stage-appearance-menu"][data-state="open"]')) {
             return;
           }
           e.preventDefault();
@@ -1767,6 +1775,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           return;
         }
         if (wallView) {
+          if (document.querySelector('[data-testid="album-wall-center-tracklist"]')) {
+            return;
+          }
           e.preventDefault();
           setWallView(false);
           return;
@@ -1860,6 +1871,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           activeCardId={activeCard?.id ?? null}
           currentCardId={currentCardId}
           currentTrack={currentTrack}
+          albumTitle={stageAlbumCard?.title}
+          albumTracks={stageAlbumTracks}
+          publishYear={stageAlbumInfo?.publishYear}
+          albumLoading={Boolean(stageAlbumCard && albumLoadingId === stageAlbumCard.id)}
           rawLrc={activeRawLrc}
           isPlaying={isPlaying}
           isBookmarked={Boolean(currentTrack && likedTrackIds.has(currentTrack.id))}
@@ -1867,6 +1882,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             setActiveIndex(idx);
             setDetailAlbum(card);
           }}
+          onSelectTrack={(track, list) =>
+            handleSelectQueueTrack(track, list, list.indexOf(track), stageAlbumCard?.id ?? null, false)
+          }
           onCloseWall={() => setWallView(false)}
           onOpenSearch={() => setSearchOpen(true)}
           onTogglePlay={handleDockTogglePlay}
@@ -1876,10 +1894,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           onBookmarkTrack={handleBookmarkTrack}
           onExpandLyrics={() => {
             setStageInitialTracklistOpen(false);
-            setLyricsOpen(true);
-          }}
-          onOpenCenterAlbumTracklist={() => {
-            setStageInitialTracklistOpen(true);
             setLyricsOpen(true);
           }}
         />

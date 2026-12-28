@@ -8,10 +8,12 @@ import { FluidRippleBackdrop } from '../components/stage/FluidRippleBackdrop';
 import { StartupSplashOverlay } from '../components/stage/StartupSplashOverlay';
 import {
   CELESTIAL_STARDUST_DOTS,
-  DISC_CIRCLE_RX_PCT,
+  DISC_CIRCLE_RY_PCT,
   DISC_CUT_LEFT_PCT,
+  DISC_MASK_RX_PCT,
+  DISC_RY_PCT,
   DISC_SAMPLE_INNER_PCT,
-  DISC_VIDEO_ASPECT_X,
+  DISC_VIDEO_ASPECT_Y,
   DISC_VIDEO_RX_PCT,
   paintHalfVinylRotor,
 } from '../lib/splashRotorPainter';
@@ -175,7 +177,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(keepScreenSpy).toHaveBeenLastCalledWith(false);
   });
 
-  it('FluidRippleBackdrop animates continuously while playing and pauses smoothly when paused', () => {
+  it('FluidRippleBackdrop animates continuously in ambient mode and renders low-res caustic canvas in ripple mode', () => {
     const { rerender, container } = render(
       <FluidRippleBackdrop
         dominantColor="#b84245"
@@ -202,6 +204,22 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
       'data-motion-state',
       'paused',
     );
+
+    rerender(
+      <FluidRippleBackdrop
+        dominantColor="#2c7a8c"
+        artwork="https://example.com/cover.jpg"
+        isPlaying={true}
+        backdropStyle="ripple"
+      />,
+    );
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
+      'data-backdrop-style',
+      'ripple',
+    );
+    expect(screen.getByTestId('water-ripple-layer')).toBeInTheDocument();
+    expect(screen.getByTestId('water-ripple-canvas')).toBeInTheDocument();
+    expect(container.querySelectorAll('.water-ripple-ring')).toHaveLength(0);
   });
 
   it('CoverFlowStage keeps slot stability across steps and restores valid img.src after empty deck transition', () => {
@@ -387,7 +405,8 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(paintHalfVinylRotor(null, null)).toBe(false);
     expect(DISC_CUT_LEFT_PCT).toBe(52.583);
     expect(DISC_SAMPLE_INNER_PCT).toBe(DISC_CUT_LEFT_PCT);
-    expect(DISC_VIDEO_ASPECT_X).toBeCloseTo(DISC_VIDEO_RX_PCT / DISC_CIRCLE_RX_PCT, 4);
+    expect(DISC_MASK_RX_PCT).toBeLessThan(DISC_VIDEO_RX_PCT);
+    expect(DISC_VIDEO_ASPECT_Y).toBeCloseTo(DISC_RY_PCT / DISC_CIRCLE_RY_PCT, 4);
     expect(CELESTIAL_STARDUST_DOTS).toHaveLength(48);
     expect(CELESTIAL_STARDUST_DOTS.every((dot) => dot.radiusPct >= 39)).toBe(true);
     expect(CELESTIAL_STARDUST_DOTS.some((dot) => dot.tier === 'bright')).toBe(true);
@@ -467,14 +486,14 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(rotorFrame.style.width).toBeTruthy();
     expect(rotorFrame.style.height).toBeTruthy();
     expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'false');
-    expect(rotorFrame.style.transform).toContain(`scaleX(${DISC_VIDEO_ASPECT_X.toFixed(4)})`);
+    expect(rotorFrame.style.transform).toContain(`scaleY(${DISC_VIDEO_ASPECT_Y.toFixed(4)})`);
 
     fireEvent.error(screen.getByTestId('startup-splash-video'));
     act(() => {
       vi.advanceTimersByTime(260);
     });
     expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'true');
-    expect(rotorFrame.style.transform).toContain('scaleX(1)');
+    expect(rotorFrame.style.transform).toContain('scaleY(1)');
   });
 
   it('PlatformConnectPane shows inline SMS error alert and warns gracefully when post-login sync fails', async () => {

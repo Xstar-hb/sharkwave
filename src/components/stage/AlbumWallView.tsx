@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   Disc3,
   FileText,
   Heart,
+  Loader2,
   Maximize2,
   Pause,
   Play,
@@ -11,6 +12,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Star,
 } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
@@ -23,12 +25,17 @@ interface AlbumWallViewProps {
   activeCardId: string | null;
   currentCardId: string | null;
   currentTrack?: Track | null;
+  albumTitle?: string;
+  albumTracks?: Track[];
+  publishYear?: string;
+  albumLoading?: boolean;
   rawLrc?: string;
   currentTime?: number;
   duration?: number;
   isPlaying: boolean;
   isBookmarked?: boolean;
   onSelectCard: (card: AlbumCard, index: number) => void;
+  onSelectTrack?: (track: Track, list: Track[]) => void;
   onCloseWall?: () => void;
   onOpenSearch?: () => void;
   onTogglePlay?: () => void;
@@ -37,7 +44,6 @@ interface AlbumWallViewProps {
   onRandomPick?: () => void;
   onBookmarkTrack?: (track: Track) => void;
   onExpandLyrics?: () => void;
-  onOpenCenterAlbumTracklist?: () => void;
 }
 
 interface WallTileEntry {
@@ -121,12 +127,17 @@ export function AlbumWallView({
   activeCardId,
   currentCardId,
   currentTrack = null,
+  albumTitle,
+  albumTracks = [],
+  publishYear,
+  albumLoading = false,
   rawLrc,
   currentTime,
   duration,
   isPlaying,
   isBookmarked = false,
   onSelectCard,
+  onSelectTrack,
   onCloseWall,
   onOpenSearch,
   onTogglePlay,
@@ -135,13 +146,27 @@ export function AlbumWallView({
   onRandomPick,
   onBookmarkTrack,
   onExpandLyrics,
-  onOpenCenterAlbumTracklist,
 }: AlbumWallViewProps) {
   const [showOverlayLyrics, setShowOverlayLyrics] = useState(false);
+  const [centerTracklistOpen, setCenterTracklistOpen] = useState(false);
   const liveTime = usePlayerStore((s) => s.currentTime);
   const liveDuration = usePlayerStore((s) => s.duration);
   const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
   const resolvedDuration = typeof duration === 'number' ? duration : liveDuration;
+
+  useEffect(() => {
+    if (!centerTracklistOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setCenterTracklistOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [centerTracklistOpen]);
 
   const lyricLines = useMemo(() => (rawLrc ? parseLrc(rawLrc) : []), [rawLrc]);
   const activeLyricIdx = useMemo(
@@ -212,6 +237,20 @@ export function AlbumWallView({
     activeCardObj?.tracks[0] ??
     cards.find((c) => c.tracks.length > 0)?.tracks[0] ??
     null;
+  const effectiveAlbumTracks =
+    albumTracks.length > 0
+      ? albumTracks
+      : activeCardObj?.tracks.length
+        ? activeCardObj.tracks
+        : displayTrack
+          ? [displayTrack]
+          : [];
+  const totalAlbumSec = effectiveAlbumTracks.reduce(
+    (sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0),
+    0,
+  );
+  const resolvedAlbumTitle =
+    albumTitle || displayTrack?.album || activeCardObj?.title || displayTrack?.title || '专辑曲库';
   const displayCover = getOptimizedArtworkUrl(
     displayTrack?.artwork || activeCardObj?.artwork || cards[0]?.artwork,
     480,
@@ -367,11 +406,102 @@ export function AlbumWallView({
         </div>
       </div>
 
-      {/* Compact Square Cover-Forward Floating Center Card (Vinyl Album Wall style) */}
+      {/* Subtle click-catcher backdrop when in-place tracklist is open: tap blank area to return to cover */}
+      {centerTracklistOpen && (
+        <button
+          type="button"
+          data-testid="album-wall-tracklist-backdrop"
+          aria-label="收起专辑曲目列表"
+          onClick={() => setCenterTracklistOpen(false)}
+          className="fixed inset-0 z-15 cursor-default bg-black/32 backdrop-blur-[2px] transition-opacity duration-300"
+        />
+      )}
+
+      {/* Compact Square Cover-Forward Floating Center Card OR In-Place Frosted Album Tracklist */}
       {displayTrack && (
+        centerTracklistOpen ? (
+          <div
+            data-testid="album-wall-center-tracklist"
+            onClick={(e) => e.stopPropagation()}
+            className="modal-pop-in relative z-25 flex aspect-square w-[clamp(192px,58vh,276px)] flex-col overflow-hidden rounded-[14px] border border-white/22 bg-[#12141b]/82 p-3.5 text-left shadow-[0_28px_72px_-10px_rgba(0,0,0,0.92),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl"
+          >
+            <button
+              type="button"
+              aria-label="返回专辑封面"
+              onClick={() => setCenterTracklistOpen(false)}
+              className="mb-2 flex w-full flex-col gap-1 border-b border-white/12 pb-2 text-left transition-opacity hover:opacity-85 active:scale-[0.99]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-[13.5px] font-bold text-white/96">
+                  {resolvedAlbumTitle}
+                </span>
+                {albumLoading && (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/70" />
+                )}
+              </div>
+              <span className="truncate text-[10.5px] text-white/62">
+                {displayTrack.artist || effectiveAlbumTracks[0]?.artist || ''}
+              </span>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] text-white/66 tabular-nums">
+                {publishYear && (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5">{publishYear}</span>
+                )}
+                <span className="rounded bg-white/10 px-1.5 py-0.5">
+                  {effectiveAlbumTracks.length} 首
+                </span>
+                {totalAlbumSec > 0 && (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5">
+                    {formatTime(totalAlbumSec)}
+                  </span>
+                )}
+              </div>
+            </button>
+
+            <div className="glass-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+              {effectiveAlbumTracks.length === 0 ? (
+                <p className="py-5 text-center text-[11px] text-white/50">暂无可播放曲目</p>
+              ) : (
+                effectiveAlbumTracks.map((item, idx) => {
+                  const active = currentTrack?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectTrack?.(item, effectiveAlbumTracks)}
+                      className={[
+                        'flex w-full items-center gap-1.5 rounded-[7px] px-2 py-1.5 text-left transition-all duration-150 active:scale-[0.98]',
+                        active
+                          ? 'bg-white/18 text-white'
+                          : 'text-white/78 hover:bg-white/10 hover:text-white',
+                      ].join(' ')}
+                    >
+                      <span className="flex w-4 shrink-0 items-center justify-center text-[9.5px] tabular-nums">
+                        {active ? (
+                          <Star className="h-2.5 w-2.5 fill-amber-300 text-amber-300" />
+                        ) : (
+                          <span className="text-white/45">{String(idx + 1).padStart(2, '0')}</span>
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-medium">
+                        {item.title}
+                      </span>
+                      {active ? (
+                        <Play className="h-2.5 w-2.5 shrink-0 fill-current text-white/85" />
+                      ) : (
+                        <span className="shrink-0 text-[9.5px] text-white/48 tabular-nums">
+                          {formatTime(item.duration)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : (
         <div
           data-testid="album-wall-center-card"
-          className="relative z-20 flex aspect-square w-[clamp(174px,52vh,244px)] flex-col justify-between overflow-hidden rounded-[14px] border border-white/22 bg-[#0d0e13] shadow-[0_26px_70px_-10px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.08)]"
+          className="modal-pop-in relative z-20 flex aspect-square w-[clamp(174px,52vh,244px)] flex-col justify-between overflow-hidden rounded-[14px] border border-white/22 bg-[#0d0e13] shadow-[0_26px_70px_-10px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.08)]"
         >
           {/* Crisp, unblurred full-bleed album cover */}
           {displayCover ? (
@@ -436,19 +566,13 @@ export function AlbumWallView({
             </div>
           </div>
 
-          {/* Center area: clicking center album artwork opens Fig-3 tracklist view (not pause/play) */}
+          {/* Center area: clicking center album artwork opens in-place frosted album tracklist (stays on Album Wall) */}
           <button
             type="button"
             data-testid="album-wall-center-artwork-btn"
             aria-label="打开专辑曲目列表"
-            onClick={() => {
-              if (onOpenCenterAlbumTracklist) {
-                onOpenCenterAlbumTracklist();
-              } else {
-                onExpandLyrics?.();
-              }
-            }}
-            className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 text-left"
+            onClick={() => setCenterTracklistOpen(true)}
+            className="relative z-10 flex flex-1 cursor-pointer flex-col items-center justify-center px-3 text-left"
           >
             {showOverlayLyrics && currLine ? (
               <div className="w-full space-y-1">
@@ -541,6 +665,7 @@ export function AlbumWallView({
             </div>
           </div>
         </div>
+        )
       )}
 
       {/* Minimal Vinyl Bottom Chrome: tiny "正在播放" pill on left, expand button on right */}

@@ -12,8 +12,14 @@ export const DISC_RY_PCT = 27.894;
 export const DISC_CIRCLE_RX_PCT = DISC_RY_PCT * (9 / 16);
 // Exact X-axis scale factor to match the 4K video's settled ellipse at handoff (0.0px shift)
 export const DISC_VIDEO_ASPECT_X = DISC_VIDEO_RX_PCT / DISC_CIRCLE_RX_PCT;
-export const DISC_MASK_RX_PCT = 17.7;
-export const DISC_MASK_RY_PCT = 28.45;
+// True-circle vertical radius (% of 16:9 height) matching horizontal radius DISC_VIDEO_RX_PCT (% of width)
+// Keeps the right disc edge permanently connected to the right copper waveform (52.583% + 17.344% = 69.927%)
+export const DISC_CIRCLE_RY_PCT = DISC_VIDEO_RX_PCT * (16 / 9);
+// Exact Y-axis scale factor to match the 4K video's settled ellipse at handoff (0.0px shift)
+export const DISC_VIDEO_ASPECT_Y = DISC_RY_PCT / DISC_CIRCLE_RY_PCT;
+// Strictly smaller than DISC_VIDEO_RX_PCT so the black occlusion mask never bites into the right waveform
+export const DISC_MASK_RX_PCT = 17.26;
+export const DISC_MASK_RY_PCT = 28.2;
 
 const DEG_TO_RAD = Math.PI / 180;
 

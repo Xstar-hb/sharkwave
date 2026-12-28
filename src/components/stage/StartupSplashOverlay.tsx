@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import {
   CELESTIAL_STARDUST_DOTS,
-  DISC_CIRCLE_RX_PCT,
+  DISC_CIRCLE_RY_PCT,
   DISC_CY_PCT,
   DISC_CUT_LEFT_PCT,
   DISC_MASK_RX_PCT,
   DISC_MASK_RY_PCT,
-  DISC_RY_PCT,
-  DISC_VIDEO_ASPECT_X,
+  DISC_VIDEO_ASPECT_Y,
+  DISC_VIDEO_RX_PCT,
   paintHalfVinylRotor,
 } from '../../lib/splashRotorPainter';
 
@@ -169,7 +169,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   if (!open) return null;
 
   const clipRemainW = 100 - DISC_CUT_LEFT_PCT; // 47.417%
-  const rotorWidthInClipPct = ((DISC_CIRCLE_RX_PCT * 2) / clipRemainW) * 100;
+  const rotorWidthInClipPct = ((DISC_VIDEO_RX_PCT * 2) / clipRemainW) * 100;
   const maskWidthInClipPct = ((DISC_MASK_RX_PCT * 2) / clipRemainW) * 100;
 
   const orbitRings = [
@@ -353,8 +353,8 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
               left: '0%',
               top: `${DISC_CY_PCT}%`,
               width: `${rotorWidthInClipPct.toFixed(3)}%`,
-              height: `${(DISC_RY_PCT * 2).toFixed(3)}%`,
-              transform: `translate(-50%, -50%) scaleX(${rotorSettled ? '1' : DISC_VIDEO_ASPECT_X.toFixed(4)})`,
+              height: `${(DISC_CIRCLE_RY_PCT * 2).toFixed(3)}%`,
+              transform: `translate(-50%, -50%) scaleY(${rotorSettled ? '1' : DISC_VIDEO_ASPECT_Y.toFixed(4)})`,
               transition: 'transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
               willChange: 'transform',
             }}

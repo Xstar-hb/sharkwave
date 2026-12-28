@@ -667,7 +667,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     }
   });
 
-  it('Album Wall center artwork opens Fig-3 tracklist directly without toggling pause', () => {
+  it('Album Wall center artwork opens in-place frosted tracklist without leaving wall or toggling pause, and tapping blank area returns to cover', () => {
     const track = DEMO_ALBUMS[0].tracks[0];
     act(() => {
       usePlayerStore.setState({
@@ -686,11 +686,29 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     fireEvent.click(centerArtworkBtn);
 
     expect(usePlayerStore.getState().isPlaying).toBe(true);
-    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
-    expect(screen.getByTestId('vinyl-sleeve-tracklist')).toBeInTheDocument();
+    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+    expect(useLibraryStore.getState().wallView).toBe(true);
+    expect(screen.getByTestId('album-wall-view')).toBeInTheDocument();
+    expect(screen.getByTestId('album-wall-center-tracklist')).toBeInTheDocument();
+    expect(screen.getByTestId('album-wall-center-tracklist')).toHaveTextContent(
+      DEMO_ALBUMS[0].tracks[1].title,
+    );
+
+    // Tapping empty space around tracklist returns to cover card while keeping wall open
+    fireEvent.click(screen.getByTestId('album-wall-tracklist-backdrop'));
+    expect(screen.queryByTestId('album-wall-center-tracklist')).not.toBeInTheDocument();
+    expect(screen.getByTestId('album-wall-center-card')).toBeInTheDocument();
+    expect(useLibraryStore.getState().wallView).toBe(true);
+
+    // Escape closes in-place tracklist before exiting wall
+    fireEvent.click(screen.getByTestId('album-wall-center-artwork-btn'));
+    expect(screen.getByTestId('album-wall-center-tracklist')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('album-wall-center-tracklist')).not.toBeInTheDocument();
+    expect(useLibraryStore.getState().wallView).toBe(true);
   });
 
-  it('FullScreenStage merges audio settings into bottom-left HQ and puts backdrop, walnut theme, and disc mode in bottom-right submenu', () => {
+  it('FullScreenStage merges audio settings into bottom-left HQ and puts backdrop, walnut disc theme, and disc mode in animated bottom-right submenu', () => {
     const track = DEMO_ALBUMS[0].tracks[0];
     act(() => {
       usePlayerStore.setState({
@@ -715,12 +733,19 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       'data-player-theme',
       'classic',
     );
+    expect(screen.getByTestId('acrylic-vinyl-platter')).toHaveAttribute(
+      'data-disc-material',
+      'vinyl',
+    );
     expect(screen.queryByTestId('stage-backdrop-toggle')).not.toBeInTheDocument();
 
-    // Bottom-right appearance submenu controls backdrop, walnut turntable theme, and vinyl/cover mode
-    fireEvent.click(screen.getByTestId('stage-appearance-menu-btn'));
+    // Submenu starts mounted with data-state="closed" so it collapses back into the button on close
     const menu = screen.getByTestId('stage-appearance-menu');
-    expect(menu).toBeInTheDocument();
+    expect(menu).toHaveAttribute('data-state', 'closed');
+
+    // Bottom-right appearance submenu controls backdrop, walnut disc theme, and vinyl/cover mode
+    fireEvent.click(screen.getByTestId('stage-appearance-menu-btn'));
+    expect(menu).toHaveAttribute('data-state', 'open');
 
     fireEvent.click(screen.getByRole('button', { name: '专辑水波纹' }));
     expect(usePlayerStore.getState().stageBackdropStyle).toBe('ripple');
@@ -728,12 +753,17 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       'data-backdrop-style',
       'ripple',
     );
-    expect(screen.getAllByTestId('water-ripple-ring')).toHaveLength(5);
+    expect(screen.getByTestId('water-ripple-canvas')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('water-ripple-ring')).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole('button', { name: '桃木唱机' }));
+    fireEvent.click(screen.getByRole('button', { name: '胡桃木唱机' }));
     expect(usePlayerStore.getState().stagePlayerTheme).toBe('walnut');
     expect(screen.getByTestId('vinyl-turntable-center')).toHaveAttribute(
       'data-player-theme',
+      'walnut',
+    );
+    expect(screen.getByTestId('acrylic-vinyl-platter')).toHaveAttribute(
+      'data-disc-material',
       'walnut',
     );
     expect(screen.getByTestId('vinyl-fullscreen-stage')).toHaveAttribute(
@@ -741,15 +771,31 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       'walnut',
     );
 
+    // Disc retracts/fades cleanly while staying mounted for smooth reverse animation
     fireEvent.click(screen.getByRole('button', { name: '纯专辑封面' }));
     expect(usePlayerStore.getState().vinylMode).toBe(false);
-    expect(screen.queryByTestId('acrylic-vinyl-platter')).not.toBeInTheDocument();
+    expect(screen.getByTestId('vinyl-turntable-center')).toHaveAttribute(
+      'data-vinyl-mode',
+      'false',
+    );
+    expect(screen.getByTestId('acrylic-vinyl-platter')).toHaveAttribute(
+      'data-visible',
+      'false',
+    );
+    expect(screen.getByTestId('acrylic-vinyl-platter')).toHaveAttribute(
+      'aria-hidden',
+      'true',
+    );
     fireEvent.click(screen.getByRole('button', { name: '黑胶唱片' }));
     expect(usePlayerStore.getState().vinylMode).toBe(true);
+    expect(screen.getByTestId('acrylic-vinyl-platter')).toHaveAttribute(
+      'data-visible',
+      'true',
+    );
 
-    // Escape closes the submenu first while keeping FullScreenStage open
+    // Escape closes the submenu first (data-state="closed") while keeping FullScreenStage open
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('stage-appearance-menu')).not.toBeInTheDocument();
+    expect(screen.getByTestId('stage-appearance-menu')).toHaveAttribute('data-state', 'closed');
     expect(usePlayerStore.getState().lyricsOpen).toBe(true);
 
     // Bottom-left HQ button opens unified AudioSettingsModal

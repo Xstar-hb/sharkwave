@@ -2,6 +2,8 @@
 
 :root {
   --apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --apple-spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --apple-spring-snappy: cubic-bezier(0.25, 1.28, 0.45, 1);
   --apple-glass-ink: rgba(245, 245, 247, 0.94);
   --apple-glass-muted: rgba(235, 235, 245, 0.56);
   --apple-glass-subtle: rgba(235, 235, 245, 0.36);
@@ -28,11 +30,16 @@
     background-color 280ms var(--apple-spring),
     border-color 280ms var(--apple-spring),
     box-shadow 280ms var(--apple-spring),
-    transform 220ms var(--apple-spring);
+    transform 320ms var(--apple-spring-bouncy);
 }
 
 .apple-glass-pill:hover {
   border-color: rgba(255, 255, 255, 0.2);
+}
+
+.apple-glass-pill:active {
+  transform: scale(0.93);
+  transition-duration: 110ms;
 }
 
 /* Subtle secondary micro-pill used beneath top segmented navigation (zero-FBO optical glass) */
@@ -50,7 +57,7 @@
     background 240ms var(--apple-spring),
     border-color 240ms var(--apple-spring),
     color 240ms var(--apple-spring),
-    transform 200ms var(--apple-spring);
+    transform 320ms var(--apple-spring-bouncy);
 }
 
 .apple-glass-chip:hover {
@@ -63,7 +70,8 @@
 }
 
 .apple-glass-chip:active {
-  transform: scale(0.95);
+  transform: scale(0.92);
+  transition-duration: 110ms;
 }
 
 /* Luminous frosted capsule for active tab inside segmented control */
@@ -182,7 +190,7 @@
   border-radius: 9999px;
   color: rgba(245, 245, 247, 0.78);
   transition:
-    transform 220ms var(--apple-spring),
+    transform 320ms var(--apple-spring-bouncy),
     background-color 220ms var(--apple-spring),
     color 200ms var(--apple-spring);
 }
@@ -190,11 +198,12 @@
 .apple-dock-btn:hover {
   color: rgba(255, 255, 255, 0.98);
   background-color: rgba(255, 255, 255, 0.11);
-  transform: scale(1.06);
+  transform: scale(1.07);
 }
 
 .apple-dock-btn:active {
-  transform: scale(0.92);
+  transform: scale(0.9);
+  transition-duration: 100ms;
 }
 
 .apple-dock-btn:focus-visible,
@@ -469,8 +478,6 @@
   .fluid-mesh-orbit-b,
   .fluid-aurora-glide-a,
   .fluid-aurora-glide-b,
-  .water-ripple-ring,
-  .water-ripple-caustic,
   .album-wall-row-left,
   .album-wall-row-right {
     animation: none !important;
@@ -629,49 +636,28 @@
   will-change: transform, opacity;
 }
 
-/* Dynamic blurred album-colored concentric water-ripple waves (optional FullScreenStage backdrop) */
-@keyframes water-ripple-wave {
-  0% {
-    transform: translate(-50%, -50%) scale(0.18);
-    opacity: 0;
-  }
-  16% {
-    opacity: 0.72;
-  }
-  60% {
-    opacity: 0.36;
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(1.75);
-    opacity: 0;
-  }
+/* Origin-anchored bottom-right Liquid Glass popover ("from where it came, to where it goes") */
+.apple-popover-origin-br {
+  transform-origin: calc(100% - 14px) calc(100% + 12px);
+  transition:
+    opacity 240ms var(--apple-spring),
+    transform 360ms var(--apple-spring-snappy);
+  will-change: transform, opacity;
 }
 
-@keyframes water-ripple-caustic {
-  0%,
-  100% {
-    transform: scale(1) rotate(0deg);
-    opacity: 0.42;
-  }
-  50% {
-    transform: scale(1.08) rotate(8deg);
-    opacity: 0.68;
-  }
+.apple-popover-origin-br[data-state='open'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
 }
 
-.water-ripple-ring {
-  position: absolute;
-  left: 50%;
-  top: 48%;
-  border-radius: 9999px;
+.apple-popover-origin-br[data-state='closed'] {
+  opacity: 0;
+  transform: translate3d(6px, 12px, 0) scale(0.76);
   pointer-events: none;
-  animation: water-ripple-wave 8.5s cubic-bezier(0.2, 0.55, 0.35, 1) infinite;
-  will-change: transform, opacity;
-}
-
-.water-ripple-caustic {
-  animation: water-ripple-caustic 14s ease-in-out infinite;
-  will-change: transform, opacity;
+  transition:
+    opacity 180ms ease-out,
+    transform 240ms cubic-bezier(0.32, 0, 0.67, 0);
 }
 
 /* Rose-gold smoked Liquid Glass CTA capsule for 4K startup splash overlay */
@@ -779,13 +765,13 @@
 }
 
 .stage-reveal-up {
-  animation: stage-reveal-up 380ms var(--apple-spring) both;
+  animation: stage-reveal-up 440ms var(--apple-spring-snappy) both;
 }
 
 @keyframes modal-pop-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.97);
+    transform: translate3d(0, 12px, 0) scale(0.92);
   }
   to {
     opacity: 1;
@@ -794,7 +780,7 @@
 }
 
 .modal-pop-in {
-  animation: modal-pop-in 260ms var(--apple-spring) both;
+  animation: modal-pop-in 340ms var(--apple-spring-snappy) both;
 }
 
 @keyframes drawer-slide-in {
@@ -809,7 +795,7 @@
 }
 
 .drawer-slide-in {
-  animation: drawer-slide-in 280ms var(--apple-spring) both;
+  animation: drawer-slide-in 340ms var(--apple-spring-snappy) both;
 }
 
 /* Transparent crystal-acrylic platter with micro-grooves & subtle optical rim */
@@ -934,56 +920,46 @@
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18), 0 2px 6px rgba(0, 0, 0, 0.65);
 }
 
-/* Peachwood / Walnut analog turntable plinth texture (zero external image, crisp SVG woodgrain) */
-.vinyl-walnut-plinth {
-  background-color: #4d2918;
+/* Walnut Wood-Grain Spinning Vinyl Disc (NO rectangular desk plinth — texture applied directly to the disc!) */
+.vinyl-walnut-disc {
+  background-color: #542d1a;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(244, 208, 162, 0.42),
+    inset 0 0 26px rgba(20, 8, 2, 0.65),
+    0 24px 52px -12px rgba(0, 0, 0, 0.8),
+    0 0 28px -8px rgba(186, 118, 62, 0.28);
+}
+
+.vinyl-walnut-grain {
+  background-color: #5c321d;
   background-image:
-    linear-gradient(
-      142deg,
-      rgba(255, 214, 172, 0.14) 0%,
-      rgba(255, 198, 148, 0.03) 28%,
-      rgba(20, 8, 2, 0.22) 64%,
-      rgba(12, 4, 1, 0.42) 100%
+    radial-gradient(
+      circle at 50% 50%,
+      rgba(24, 10, 3, 0.42) 0%,
+      rgba(128, 72, 36, 0.16) 44%,
+      rgba(255, 214, 168, 0.08) 68%,
+      rgba(28, 12, 4, 0.48) 100%
     ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='240' viewBox='0 0 480 240'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M0 12 C120 8 240 16 360 11 C420 8 450 13 480 12' stroke='%23291107' stroke-opacity='0.42' stroke-width='2.2'/%3E%3Cpath d='M0 24 C100 30 220 18 340 26 C410 31 445 21 480 25' stroke='%238c5130' stroke-opacity='0.28' stroke-width='1.5'/%3E%3Cpath d='M0 39 C150 32 280 46 410 36 C445 33 465 39 480 38' stroke='%23230d05' stroke-opacity='0.36' stroke-width='3'/%3E%3Cpath d='M0 54 C90 48 185 62 300 52 C380 45 430 57 480 53' stroke='%23a4633c' stroke-opacity='0.24' stroke-width='1.2'/%3E%3Cpath d='M0 72 C140 80 260 64 395 75 C440 78 462 71 480 73' stroke='%23291107' stroke-opacity='0.46' stroke-width='2.8'/%3E%3Cpath d='M0 89 C110 82 230 98 355 86 C415 80 450 92 480 88' stroke='%23784326' stroke-opacity='0.3' stroke-width='1.8'/%3E%3Cpath d='M0 108 C160 100 290 116 420 105 C450 102 468 109 480 107' stroke='%231d0a04' stroke-opacity='0.4' stroke-width='2.5'/%3E%3Cpath d='M0 124 C130 132 250 116 380 127 C430 131 458 122 480 125' stroke='%23b57146' stroke-opacity='0.22' stroke-width='1.4'/%3E%3Cpath d='M0 142 C105 135 215 150 335 140 C405 134 445 146 480 142' stroke='%23240e06' stroke-opacity='0.44' stroke-width='3.2'/%3E%3Cpath d='M0 160 C150 168 270 152 400 162 C440 165 464 158 480 161' stroke='%238c5130' stroke-opacity='0.28' stroke-width='1.5'/%3E%3Cpath d='M0 179 C120 171 245 186 370 176 C425 171 455 182 480 178' stroke='%23200c05' stroke-opacity='0.38' stroke-width='2.4'/%3E%3Cpath d='M0 196 C140 203 265 189 390 198 C435 201 460 194 480 196' stroke='%23a2613b' stroke-opacity='0.24' stroke-width='1.3'/%3E%3Cpath d='M0 214 C110 207 235 222 360 212 C420 207 450 218 480 214' stroke='%231e0a04' stroke-opacity='0.46' stroke-width='2.9'/%3E%3Cpath d='M0 230 C130 236 250 224 375 231 C425 234 455 228 480 230' stroke='%237e4628' stroke-opacity='0.26' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E"),
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 224, 184, 0.08) 0px,
+      rgba(255, 224, 184, 0.08) 1px,
+      rgba(18, 7, 2, 0.18) 1.6px,
+      rgba(18, 7, 2, 0.18) 3.4px
+    ),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360' viewBox='0 0 360 360'%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cpath d='M0 18 C90 10 180 28 270 16 C315 10 340 20 360 18' stroke='%23250f06' stroke-opacity='0.52' stroke-width='3.2'/%3E%3Cpath d='M0 40 C80 48 165 30 250 42 C305 49 335 35 360 40' stroke='%23a6643a' stroke-opacity='0.34' stroke-width='2.1'/%3E%3Cpath d='M0 64 C105 54 205 76 305 60 C335 55 348 65 360 64' stroke='%231e0b04' stroke-opacity='0.48' stroke-width='4'/%3E%3Cpath d='M0 88 C75 78 150 98 235 84 C290 76 330 92 360 88' stroke='%23b97548' stroke-opacity='0.28' stroke-width='1.8'/%3E%3Cpath d='M0 116 C115 128 215 102 315 118 C340 122 352 113 360 116' stroke='%23240d05' stroke-opacity='0.55' stroke-width='3.6'/%3E%3Cpath d='M0 144 C85 132 180 156 270 140 C315 132 342 148 360 144' stroke='%238f532f' stroke-opacity='0.36' stroke-width='2.4'/%3E%3Cpath d='M0 172 C100 184 200 160 300 174 C330 178 346 168 360 172' stroke='%231a0903' stroke-opacity='0.52' stroke-width='4.2'/%3E%3Cpath d='M0 202 C95 190 190 214 285 198 C322 192 345 206 360 202' stroke='%23c17d4d' stroke-opacity='0.26' stroke-width='1.9'/%3E%3Cpath d='M0 230 C110 242 205 216 305 232 C335 236 348 226 360 230' stroke='%23260f06' stroke-opacity='0.54' stroke-width='3.8'/%3E%3Cpath d='M0 258 C80 246 175 270 265 254 C310 246 338 262 360 258' stroke='%23995933' stroke-opacity='0.34' stroke-width='2.2'/%3E%3Cpath d='M0 288 C105 300 205 276 305 290 C335 294 348 284 360 288' stroke='%231d0a04' stroke-opacity='0.5' stroke-width='3.6'/%3E%3Cpath d='M0 318 C90 306 185 330 275 314 C318 306 342 322 360 318' stroke='%23b57245' stroke-opacity='0.28' stroke-width='1.8'/%3E%3Cpath d='M0 344 C100 352 200 336 300 346 C332 349 348 342 360 344' stroke='%23240d05' stroke-opacity='0.48' stroke-width='3'/%3E%3C/g%3E%3C/svg%3E"),
     linear-gradient(
-      180deg,
-      #6e3c23 0%,
-      #542d1a 26%,
-      #3d1f11 58%,
-      #5b2f1b 84%,
-      #3a1d10 100%
+      145deg,
+      #8b5230 0%,
+      #60341c 28%,
+      #3f2010 58%,
+      #734124 84%,
+      #462413 100%
     );
-  background-size: 100% 100%, 480px 240px, 100% 100%;
-  border: 1px solid rgba(232, 184, 136, 0.28);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 224, 188, 0.36),
-    inset 0 -3px 12px rgba(14, 5, 2, 0.8),
-    inset 1px 0 0 rgba(255, 206, 162, 0.16),
-    inset -1px 0 0 rgba(20, 7, 2, 0.48),
-    0 32px 72px -16px rgba(0, 0, 0, 0.86),
-    0 10px 28px -6px rgba(24, 9, 2, 0.62);
+  background-size: 100% 100%, 100% 100%, 360px 360px, 100% 100%;
 }
 
-.vinyl-walnut-rivet {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: radial-gradient(circle at 35% 30%, #f7e1ba 0%, #c89456 58%, #5e3b17 100%);
-  box-shadow:
-    inset 0 0.5px 0.5px rgba(255, 244, 222, 0.8),
-    0 1px 2px rgba(0, 0, 0, 0.65);
-}
-
-.vinyl-walnut-well {
-  box-shadow:
-    inset 0 0 0 1px rgba(244, 204, 158, 0.26),
-    inset 0 4px 16px rgba(12, 4, 1, 0.68),
-    0 0 0 4px rgba(26, 10, 4, 0.46),
-    0 18px 40px -10px rgba(0, 0, 0, 0.78);
-}
-
-/* Warm champagne-brass accenting for footer pills when walnut turntable theme is active */
+/* Warm champagne-brass accenting for footer pills when walnut disc theme is active */
 .stage-theme-walnut .apple-glass-pill {
   border-color: rgba(232, 184, 134, 0.28);
   box-shadow:
