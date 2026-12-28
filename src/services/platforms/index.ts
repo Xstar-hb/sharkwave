@@ -9,6 +9,7 @@ import {
   pollKuGouQr,
   sendKuGouSmsCode,
   syncKuGouAccount,
+  toggleKuGouTrackLike,
 } from './kugouService';
 import {
   createNeteaseQr,
@@ -19,6 +20,7 @@ import {
   lookupNeteaseByUid,
   pollNeteaseQr,
   syncNeteaseAccount,
+  toggleNeteaseTrackLike,
 } from './neteaseService';
 import {
   createQQQr,
@@ -29,9 +31,11 @@ import {
   lookupQQByUin,
   pollQQQr,
   syncQQAccount,
+  toggleQQTrackLike,
 } from './qqService';
 import type {
   CloudPlatformId,
+  FavoriteSyncResult,
   PlatformAccount,
   PlatformSyncResult,
   QrPollResult,
@@ -132,4 +136,80 @@ export async function fetchDirectPlatformLyric(
     return fetchKuGouLyric(hash, accounts.kugou?.cookie, requester);
   }
   return null;
+}
+
+export async function syncPlatformTrackFavorite(
+  track: Track,
+  like: boolean,
+  accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
+  requester?: HttpRequester,
+): Promise<FavoriteSyncResult> {
+  if (track.platform === 'netease') {
+    const acc = accounts.netease;
+    if (!acc?.cookie) {
+      return {
+        synced: false,
+        liked: like,
+        platformLabel: '网易云',
+        playlistName: '我喜欢的音乐',
+        reason: 'auth-required',
+      };
+    }
+    const ok = await toggleNeteaseTrackLike(track.id, like, acc.cookie, requester);
+    return {
+      synced: ok,
+      liked: like,
+      platformLabel: '网易云',
+      playlistName: '我喜欢的音乐',
+      reason: ok ? 'ok' : 'failed',
+    };
+  }
+
+  if (track.platform === 'qq') {
+    const acc = accounts.qq;
+    if (!acc?.cookie) {
+      return {
+        synced: false,
+        liked: like,
+        platformLabel: 'QQ音乐',
+        playlistName: '我喜欢',
+        reason: 'auth-required',
+      };
+    }
+    const ok = await toggleQQTrackLike(track, like, acc, requester);
+    return {
+      synced: ok,
+      liked: like,
+      platformLabel: 'QQ音乐',
+      playlistName: '我喜欢',
+      reason: ok ? 'ok' : 'failed',
+    };
+  }
+
+  if (track.platform === 'kugou') {
+    const acc = accounts.kugou;
+    if (!acc?.token && !acc?.cookie) {
+      return {
+        synced: false,
+        liked: like,
+        platformLabel: '酷狗',
+        playlistName: '我喜欢',
+        reason: 'auth-required',
+      };
+    }
+    const ok = await toggleKuGouTrackLike(track, like, acc, requester);
+    return {
+      synced: ok,
+      liked: like,
+      platformLabel: '酷狗',
+      playlistName: '我喜欢',
+      reason: ok ? 'ok' : 'failed',
+    };
+  }
+
+  return {
+    synced: false,
+    liked: like,
+    reason: track.platform === 'local' || track.platform === 'demo' ? 'local-only' : 'unsupported',
+  };
 }

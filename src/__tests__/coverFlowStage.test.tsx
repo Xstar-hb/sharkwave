@@ -139,9 +139,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(filteredCards.every((c) => c.colorBucket === 'ocean')).toBe(true);
     expect(screen.getByTestId('palette-radio-view')).toBeInTheDocument();
     expect(screen.getByTestId('palette-radio-view')).toHaveTextContent(filteredCards[0].title);
-    expect(screen.getByTestId('dock-index-readout')).toHaveTextContent(
-      `01 / ${String(filteredCards.length).padStart(2, '0')}`,
-    );
+    expect(screen.queryByTestId('dock-index-readout')).not.toBeInTheDocument();
   });
 
   it('empty library renders serene empty state and displays 00 / 00 without NaN', () => {

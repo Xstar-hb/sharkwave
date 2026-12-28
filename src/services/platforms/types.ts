@@ -40,3 +40,12 @@ export interface PlatformSyncResult {
   albums: AlbumCard[];
   trackCount: number;
 }
+
+export interface FavoriteSyncResult {
+  synced: boolean;
+  liked: boolean;
+  platformLabel?: string;
+  playlistName?: string;
+  reason?: 'ok' | 'auth-required' | 'local-only' | 'unsupported' | 'failed';
+  error?: string;
+}

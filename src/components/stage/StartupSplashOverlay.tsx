@@ -354,6 +354,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
               top: `${DISC_CY_PCT}%`,
               width: `${rotorWidthInClipPct.toFixed(3)}%`,
               height: `${(DISC_CIRCLE_RY_PCT * 2).toFixed(3)}%`,
+              isolation: 'isolate',
               transform: `translate(-50%, -50%) scaleY(${rotorSettled ? '1' : DISC_VIDEO_ASPECT_Y.toFixed(4)})`,
               transition: 'transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
               willChange: 'transform',
@@ -364,6 +365,22 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
               data-testid="startup-vinyl-rotor"
               className="startup-vinyl-spin h-full w-full rounded-full"
               style={{ animationPlayState: rotorActive ? 'running' : 'paused' }}
+            />
+            {/* Stationary fixed-angle anisotropic studio light sheen using overlay blend
+                so rotating #000000 sawtooth cutouts remain pure black */}
+            <div
+              aria-hidden="true"
+              data-testid="startup-vinyl-fixed-sheen"
+              className="pointer-events-none absolute inset-0 rounded-full"
+              style={{
+                mixBlendMode: 'overlay',
+                background:
+                  'conic-gradient(from -32deg at 50% 50%, rgba(255,238,220,0.62) 0deg, rgba(255,228,200,0.16) 28deg, rgba(0,0,0,0.42) 76deg, rgba(0,0,0,0.08) 120deg, rgba(255,232,208,0.48) 172deg, rgba(255,224,196,0.12) 208deg, rgba(0,0,0,0.42) 258deg, rgba(0,0,0,0.1) 310deg, rgba(255,238,220,0.62) 360deg)',
+                maskImage:
+                  'radial-gradient(circle, transparent 28.5%, black 30%, black 98%, transparent 100%)',
+                WebkitMaskImage:
+                  'radial-gradient(circle, transparent 28.5%, black 30%, black 98%, transparent 100%)',
+              }}
             />
           </div>
         </div>

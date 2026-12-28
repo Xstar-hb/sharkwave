@@ -31,6 +31,7 @@ import {
   fetchDirectPlatformLyric,
   fetchFullAlbumDetails,
   resolveDirectPlatformTrack,
+  syncPlatformTrackFavorite,
   type CloudPlatformId,
   type HydratedAlbumInfo,
   type PlatformAccount,
@@ -70,7 +71,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const addOrUpdatePlaylist = useLibraryStore((s) => s.addOrUpdatePlaylist);
   const syncPlatformLibrary = useLibraryStore((s) => s.syncPlatformLibrary);
   const removePlatformLibrary = useLibraryStore((s) => s.removePlatformLibrary);
-  const bookmarkTrack = useLibraryStore((s) => s.bookmarkTrack);
+  const toggleFavoriteTrack = useLibraryStore((s) => s.toggleFavoriteTrack);
 
   const accounts = useAccountStore((s) => s.accounts);
   const setAccount = useAccountStore((s) => s.setAccount);
@@ -1114,10 +1115,54 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handleBookmarkTrack = useCallback(
     (track: Track) => {
-      bookmarkTrack(track);
-      setStatusMessage(`已收藏「${track.title}」到书架`);
+      const nowLiked = toggleFavoriteTrack(track);
+      const isCloudTrack =
+        track.platform === 'netease' || track.platform === 'qq' || track.platform === 'kugou';
+      if (!isCloudTrack) {
+        setStatusMessage(
+          nowLiked ? `已收藏「${track.title}」到本地我喜欢` : `已取消收藏「${track.title}」`,
+        );
+        return;
+      }
+
+      setStatusMessage(
+        nowLiked
+          ? `已收藏「${track.title}」，正在同步到平台歌单...`
+          : `已取消收藏「${track.title}」，正在同步...`,
+      );
+      void syncPlatformTrackFavorite(track, nowLiked, useAccountStore.getState().accounts)
+        .then((res) => {
+          const label = res.platformLabel || '对应平台';
+          const plName = res.playlistName || '我喜欢的音乐';
+          if (res.synced) {
+            setStatusMessage(
+              nowLiked
+                ? `已同步收藏「${track.title}」到${label}「${plName}」`
+                : `已从${label}「${plName}」移除「${track.title}」`,
+            );
+          } else if (res.reason === 'auth-required') {
+            setStatusMessage(
+              nowLiked
+                ? `已收藏到本地「我喜欢的音乐」（登录${label}后可同步云端）`
+                : `已取消本地收藏（登录${label}后可同步云端）`,
+            );
+          } else {
+            setStatusMessage(
+              nowLiked
+                ? `已收藏到本地「我喜欢的音乐」（${label}云端同步未完成）`
+                : `已取消本地收藏（${label}云端同步未完成）`,
+            );
+          }
+        })
+        .catch(() => {
+          setStatusMessage(
+            nowLiked
+              ? `已收藏到本地「我喜欢的音乐」（云端同步失败）`
+              : `已取消本地收藏（云端同步失败）`,
+          );
+        });
     },
-    [bookmarkTrack, setStatusMessage],
+    [setStatusMessage, toggleFavoriteTrack],
   );
 
   const handleSyncedPlaylist = useCallback(
@@ -1961,6 +2006,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           activeIndex={safeIndex}
           cardCount={visibleCards.length}
           immersiveHidden={immersiveHud}
+          hideIndexScrubber={activeTab === 'palette'}
           onOpenSources={handleOpenSources}
           onExpandLyrics={handleExpandLyrics}
           onCyclePlayMode={cyclePlayMode}
@@ -2129,11 +2175,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       />
 
       {statusMessage && (
-        <div
-          role="status"
-          className="apple-glass-pill pointer-events-none fixed left-1/2 bottom-20 z-[95] -translate-x-1/2 rounded-full px-4 py-1.5 text-[12px] text-white/88"
-        >
-          {statusMessage}
+        <div className="pointer-events-none fixed inset-x-0 bottom-16 z-[95] flex justify-center px-4">
+          <div
+            role="status"
+            className="apple-glass-pill max-w-[85vw] truncate rounded-full px-4 py-1.5 text-[12px] text-white/90"
+          >
+            {statusMessage}
+          </div>
         </div>
       )}
     </main>

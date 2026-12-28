@@ -397,3 +397,76 @@ export async function fetchKuGouLyric(
   }
   return text;
 }
+
+export async function toggleKuGouTrackLike(
+  track: Track,
+  like: boolean,
+  account: PlatformAccount,
+  requester: HttpRequester = httpRequest,
+): Promise<boolean> {
+  const cookiePairs = parseCookiePairs(account.cookie || '');
+  const token = account.token || cookiePairs.token;
+  const uid = account.uid && account.uid !== 'kugou' ? account.uid : cookiePairs.userid || '';
+  if (!token || !uid || !/^\d+$/.test(uid)) {
+    return false;
+  }
+  const rawItem = track.rawPluginItem as { hash?: string; mixsongid?: number | string } | undefined;
+  const hash = String(rawItem?.hash || track.id.replace(/^kugou:/, '')).trim();
+  if (!hash) return false;
+
+  const mid = cookiePairs.kg_mid || cookiePairs.KUGOU_API_MID || KUGOU_MID;
+  const dfid = cookiePairs.kg_dfid || cookiePairs.dfid || '-';
+  const clienttime = Math.floor(Date.now() / 1000);
+  const bodyObj = like
+    ? {
+        listid: 2,
+        type: 0,
+        data: [
+          {
+            filename: `${track.artist} - ${track.title}`,
+            hash,
+            timelen: Math.max(0, Math.round((track.duration || 0) * 1000)),
+            ...(rawItem?.mixsongid ? { mixsongid: Number(rawItem.mixsongid) } : {}),
+          },
+        ],
+      }
+    : {
+        listid: 2,
+        type: 0,
+        data: [{ hash }],
+      };
+  const bodyText = JSON.stringify(bodyObj);
+  const liteParams: Record<string, string | number> = {
+    dfid,
+    mid,
+    uuid: '-',
+    appid: KUGOU_LITE_APPID,
+    clientver: KUGOU_LITE_CLIENTVER,
+    clienttime,
+    plat: 1,
+    userid: Number(uid),
+    token,
+  };
+  const signature = signatureKuGouLiteAndroid(liteParams, bodyText);
+  const qs = new URLSearchParams(
+    Object.entries({ ...liteParams, signature }).map(([k, v]) => [k, String(v)]),
+  ).toString();
+  const endpoint = like ? 'https://gateway.kugou.com/v4/add_song' : 'https://gateway.kugou.com/v4/del_song';
+  const res = await requester<{ status?: number }>({
+    url: `${endpoint}?${qs}`,
+    method: 'POST',
+    headers: {
+      'User-Agent': KUGOU_LITE_USER_AGENT || KUGOU_GATEWAY_UA,
+      dfid,
+      mid,
+      clienttime: String(clienttime),
+      'x-router': 'cloudlist.service.kugou.com',
+      'Content-Type': 'application/json',
+      Cookie: account.cookie || `token=${token}; userid=${uid}`,
+    },
+    data: bodyText,
+    responseType: 'json',
+    timeout: 12_000,
+  }).catch(() => null);
+  return res?.data?.status === 1;
+}

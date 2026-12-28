@@ -36,6 +36,8 @@ import {
 } from '../services/platforms/kugouSmsAuth';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
+import { syncPlatformTrackFavorite } from '../services/platforms';
+import { computeQQGtk } from '../services/platforms/qqService';
 
 describe('platform account sync (NetEase / QQ / KuGou)', () => {
   it('encrypts NetEase weapi payload into URL-encoded params and 256-hex encSecKey', () => {
@@ -446,5 +448,127 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
       liteSyncReq,
     );
     expect(h5Stream?.url).toBe('https://fs.ios.kugou.com/fallback.mp3');
+  });
+
+  it('syncs track favorites to NetEase, QQ, and KuGou default liked playlists and falls back cleanly when unauthenticated', async () => {
+    const neteaseTrack = {
+      id: 'netease:123456',
+      title: '晴天',
+      artist: '周杰伦',
+      album: '叶惠美',
+      artwork: '',
+      duration: 269,
+      platform: 'netease' as const,
+    };
+    const qqTrack = {
+      id: 'qq:0039MnYb0qxYhV',
+      title: '晴天',
+      artist: '周杰伦',
+      album: '叶惠美',
+      artwork: '',
+      duration: 269,
+      platform: 'qq' as const,
+      rawPluginItem: { id: 97773, songmid: '0039MnYb0qxYhV' },
+    };
+    const kugouTrack = {
+      id: 'kugou:AABBCCDD11223344',
+      title: '晴天',
+      artist: '周杰伦',
+      album: '叶惠美',
+      artwork: '',
+      duration: 269,
+      platform: 'kugou' as const,
+      rawPluginItem: { hash: 'AABBCCDD11223344' },
+    };
+
+    const req: HttpRequester = vi.fn(async (cfg) => {
+      if (cfg.url.includes('/weapi/radio/like')) {
+        return { status: 200, headers: {}, data: { code: 200 } as never };
+      }
+      if (cfg.url.includes('fcg_music_add2songdir.fcg') || cfg.url.includes('fcg_music_delbatchsong.fcg')) {
+        return { status: 200, headers: {}, data: { code: 0 } as never };
+      }
+      if (cfg.url.includes('gateway.kugou.com/v4/add_song') || cfg.url.includes('gateway.kugou.com/v4/del_song')) {
+        return { status: 200, headers: {}, data: { status: 1 } as never };
+      }
+      throw new Error(`Unexpected favorite URL: ${cfg.url}`);
+    });
+
+    expect(computeQQGtk('skeytest')).toBeGreaterThan(0);
+
+    // Unauthenticated returns auth-required
+    const unauth = await syncPlatformTrackFavorite(neteaseTrack, true, {}, req);
+    expect(unauth.synced).toBe(false);
+    expect(unauth.reason).toBe('auth-required');
+
+    // Authenticated calls on all 3 cloud platforms succeed
+    const accounts = {
+      netease: {
+        platform: 'netease' as const,
+        uid: '100',
+        nickname: 'NE',
+        cookie: 'MUSIC_U=abc',
+        loginMethod: 'cookie' as const,
+        connectedAt: 1,
+        visible: true,
+      },
+      qq: {
+        platform: 'qq' as const,
+        uid: '123456',
+        nickname: 'QQ',
+        cookie: 'uin=o123456; p_skey=skeytest',
+        loginMethod: 'cookie' as const,
+        connectedAt: 1,
+        visible: true,
+      },
+      kugou: {
+        platform: 'kugou' as const,
+        uid: '654321',
+        nickname: 'KG',
+        token: 'tok123',
+        cookie: 'token=tok123; userid=654321',
+        loginMethod: 'sms' as const,
+        connectedAt: 1,
+        visible: true,
+      },
+    };
+
+    expect((await syncPlatformTrackFavorite(neteaseTrack, true, accounts, req)).synced).toBe(true);
+    expect((await syncPlatformTrackFavorite(neteaseTrack, false, accounts, req)).synced).toBe(true);
+    expect((await syncPlatformTrackFavorite(qqTrack, true, accounts, req)).synced).toBe(true);
+    expect((await syncPlatformTrackFavorite(qqTrack, false, accounts, req)).synced).toBe(true);
+    expect((await syncPlatformTrackFavorite(kugouTrack, true, accounts, req)).synced).toBe(true);
+    expect((await syncPlatformTrackFavorite(kugouTrack, false, accounts, req)).synced).toBe(true);
+
+    // Local toggle mirrors onto matching synced platform liked playlist
+    useLibraryStore.setState({
+      playlists: [
+        {
+          id: 'synced:netease:999',
+          title: '我喜欢的音乐',
+          subtitle: 'NE · 0 首',
+          artwork: '',
+          dominantColor: '#C8324B',
+          colorBucket: 'crimson',
+          platform: 'netease',
+          kind: 'playlist',
+          tracks: [],
+        },
+      ],
+    });
+    expect(useLibraryStore.getState().toggleFavoriteTrack(neteaseTrack)).toBe(true);
+    expect(
+      useLibraryStore
+        .getState()
+        .playlists.find((p) => p.id === 'synced:netease:999')
+        ?.tracks.some((t) => t.id === neteaseTrack.id),
+    ).toBe(true);
+    expect(useLibraryStore.getState().toggleFavoriteTrack(neteaseTrack)).toBe(false);
+    expect(
+      useLibraryStore
+        .getState()
+        .playlists.find((p) => p.id === 'synced:netease:999')
+        ?.tracks.some((t) => t.id === neteaseTrack.id),
+    ).toBe(false);
   });
 });

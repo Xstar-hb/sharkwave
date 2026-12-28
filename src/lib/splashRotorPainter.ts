@@ -97,12 +97,13 @@ function paintCopperSectorFallback(
   size: number,
   half: number,
 ): void {
-  const sheen = ctx.createLinearGradient(0, 0, size, size);
-  sheen.addColorStop(0, '#734a31');
-  sheen.addColorStop(0.28, '#d99e74');
-  sheen.addColorStop(0.52, '#f0be96');
-  sheen.addColorStop(0.76, '#9b6544');
-  sheen.addColorStop(1, '#68412a');
+  // Radially symmetric brushed copper base so no directional glare spins with the disc
+  const sheen = ctx.createRadialGradient(half, half, size * 0.14, half, half, half);
+  sheen.addColorStop(0, '#966140');
+  sheen.addColorStop(0.28, '#c58b64');
+  sheen.addColorStop(0.62, '#cf946d');
+  sheen.addColorStop(0.86, '#bc815a');
+  sheen.addColorStop(1, '#9c6644');
   ctx.fillStyle = sheen;
   ctx.beginPath();
   ctx.arc(half, half, half - 2, 0, Math.PI * 2);
@@ -111,7 +112,7 @@ function paintCopperSectorFallback(
   for (let r = size * 0.18; r < half - 8; r += 8) {
     ctx.beginPath();
     ctx.arc(half, half, r, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
@@ -185,13 +186,83 @@ export function paintHalfVinylRotor(
       // Right half mapped from the exact settled video half-disc bounding box -> (half, 0, half, size)
       ctx.drawImage(video, sampleX, cy - rySrc, rxSrc, rySrc * 2, half, 0, half, size);
 
-      // Synthesize the left half cleanly from the sawtooth-free copper sectors [-88..-52] & [+52..+88]
+      // Read right half-disc and equalize baked directional glare rings into uniform brushed copper
+      // so light sheen stays stationary on the overlay instead of spinning noisily with the disc.
       const imgData = ctx.getImageData(0, 0, size, size);
       const px = imgData.data;
       const minR = size * 0.142;
       const maxR = half - 1;
       const maxIdx = size - 1;
+      const ringBins = Math.ceil(maxR) + 2;
+      const sumR = new Float32Array(ringBins);
+      const sumG = new Float32Array(ringBins);
+      const sumB = new Float32Array(ringBins);
+      const cnt = new Uint32Array(ringBins);
 
+      // Pass 1: accumulate per-radius average copper color across lit right-half pixels
+      for (let y = 0; y < size; y += 1) {
+        const dy = y - half;
+        for (let x = half; x < size; x += 1) {
+          const dx = x - half;
+          const r = Math.hypot(dx, dy);
+          if (r < minR || r >= maxR) continue;
+          const off = (y * size + x) * 4;
+          const pr = px[off];
+          const pg = px[off + 1];
+          const pb = px[off + 2];
+          const luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+          if (luma > 55) {
+            const rBin = Math.min(ringBins - 1, Math.floor(r));
+            sumR[rBin] += pr;
+            sumG[rBin] += pg;
+            sumB[rBin] += pb;
+            cnt[rBin] += 1;
+          }
+        }
+      }
+
+      const avgR = new Float32Array(ringBins);
+      const avgG = new Float32Array(ringBins);
+      const avgB = new Float32Array(ringBins);
+      let lastR = 196;
+      let lastG = 140;
+      let lastB = 104;
+      for (let rBin = Math.floor(minR); rBin < ringBins; rBin += 1) {
+        if (cnt[rBin] > 0) {
+          lastR = sumR[rBin] / cnt[rBin];
+          lastG = sumG[rBin] / cnt[rBin];
+          lastB = sumB[rBin] / cnt[rBin];
+        }
+        avgR[rBin] = lastR;
+        avgG[rBin] = lastG;
+        avgB[rBin] = lastB;
+      }
+
+      // Pass 2: angularly equalize lit copper pixels while keeping black sawtooth cutout crisp
+      for (let y = 0; y < size; y += 1) {
+        const dy = y - half;
+        for (let x = half; x < size; x += 1) {
+          const dx = x - half;
+          const r = Math.hypot(dx, dy);
+          if (r < minR || r >= maxR) continue;
+          const off = (y * size + x) * 4;
+          const pr = px[off];
+          const pg = px[off + 1];
+          const pb = px[off + 2];
+          const luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+          if (luma <= 32) continue;
+          const lt = Math.max(0, Math.min(1, (luma - 32) / (85 - 32)));
+          const smoothLt = lt * lt * (3 - 2 * lt);
+          const blend = 0.84 * smoothLt;
+          const rBin = Math.min(ringBins - 1, Math.floor(r));
+          px[off] = Math.round(pr + (avgR[rBin] - pr) * blend);
+          px[off + 1] = Math.round(pg + (avgG[rBin] - pg) * blend);
+          px[off + 2] = Math.round(pb + (avgB[rBin] - pb) * blend);
+          px[off + 3] = 255;
+        }
+      }
+
+      // Synthesize the left half cleanly from the now-equalized sawtooth-free copper sectors
       for (let y = 0; y < size; y += 1) {
         const dy = y - half;
         for (let x = 0; x < half; x += 1) {
@@ -223,17 +294,10 @@ export function paintHalfVinylRotor(
           const botOff = (botY * size + botX) * 4;
           const dstOff = (y * size + x) * 4;
 
-          // Multiplier is strictly 1.00 at u=0 and u=1 (seamless 12 & 6 o'clock joins)
-          const sheen = 1.0 + 0.06 * Math.sin(Math.PI * clampedU);
-          px[dstOff] = Math.min(255, Math.round(((1 - w) * px[topOff] + w * px[botOff]) * sheen));
-          px[dstOff + 1] = Math.min(
-            255,
-            Math.round(((1 - w) * px[topOff + 1] + w * px[botOff + 1]) * sheen),
-          );
-          px[dstOff + 2] = Math.min(
-            255,
-            Math.round(((1 - w) * px[topOff + 2] + w * px[botOff + 2]) * sheen),
-          );
+          // Strictly uniform sheen=1.0 so no directional bright spot spins with the left half
+          px[dstOff] = Math.min(255, Math.round((1 - w) * px[topOff] + w * px[botOff]));
+          px[dstOff + 1] = Math.min(255, Math.round((1 - w) * px[topOff + 1] + w * px[botOff + 1]));
+          px[dstOff + 2] = Math.min(255, Math.round((1 - w) * px[topOff + 2] + w * px[botOff + 2]));
           px[dstOff + 3] = 255;
         }
       }

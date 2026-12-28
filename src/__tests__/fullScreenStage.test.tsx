@@ -862,4 +862,78 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       expect.objectContaining({ id: 'wyy-opt', enabled: false }),
     ]);
   });
+
+  it('hides bottom-right index scrubber on Palette tab while keeping it visible on Albums tab', () => {
+    render(<App />);
+    expect(screen.getByTestId('dock-index-readout')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
+    expect(screen.queryByTestId('dock-index-readout')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '专辑' }));
+    expect(screen.getByTestId('dock-index-readout')).toBeInTheDocument();
+  });
+
+  it('FullScreenStage bottom-left Heart button toggles favorite and invokes platform cloud sync', async () => {
+    const neteaseTrack: Track = {
+      id: 'netease:888999',
+      title: '海屿你',
+      artist: 'Sea',
+      album: '蓝调时刻',
+      artwork: '',
+      duration: 210,
+      platform: 'netease',
+    };
+    const syncFavSpy = vi
+      .spyOn(platformServices, 'syncPlatformTrackFavorite')
+      .mockResolvedValue({
+        synced: true,
+        liked: true,
+        platformLabel: '网易云',
+        playlistName: '我喜欢的音乐',
+        reason: 'ok',
+      });
+
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: neteaseTrack,
+        currentCardId: null,
+        queue: [neteaseTrack],
+        queueIndex: 0,
+        isPlaying: true,
+        lyricsOpen: true,
+      });
+    });
+
+    render(<App />);
+    const favBtn = screen.getByTestId('stage-favorite-btn');
+    expect(favBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(favBtn).toHaveAttribute('aria-label', '收藏到我喜欢的音乐');
+
+    fireEvent.click(favBtn);
+    expect(favBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(favBtn).toHaveAttribute('aria-label', '取消收藏');
+    await waitFor(() => {
+      expect(syncFavSpy).toHaveBeenCalledWith(neteaseTrack, true, expect.anything());
+    });
+    expect(
+      useLibraryStore
+        .getState()
+        .playlists.find((p) => p.id === 'liked-collection')
+        ?.tracks.some((t) => t.id === neteaseTrack.id),
+    ).toBe(true);
+
+    // Clicking again unlikes locally and syncs unlike to cloud
+    fireEvent.click(favBtn);
+    expect(favBtn).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => {
+      expect(syncFavSpy).toHaveBeenCalledWith(neteaseTrack, false, expect.anything());
+    });
+    expect(
+      useLibraryStore
+        .getState()
+        .playlists.find((p) => p.id === 'liked-collection')
+        ?.tracks.some((t) => t.id === neteaseTrack.id),
+    ).toBe(false);
+  });
 });

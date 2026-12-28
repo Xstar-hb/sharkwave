@@ -444,3 +444,22 @@ export async function fetchNeteaseLyric(
   if (!main) return null;
   return trans ? `${main}\n${trans}` : main;
 }
+
+export async function toggleNeteaseTrackLike(
+  songId: string,
+  like: boolean,
+  cookie?: string,
+  requester: HttpRequester = httpRequest,
+): Promise<boolean> {
+  const cleanId = songId.replace(/^netease:/, '').trim();
+  if (!/^\d+$/.test(cleanId) || !cookie?.trim()) {
+    return false;
+  }
+  const res = await postWeapi<{ code?: number }>(
+    '/weapi/radio/like',
+    { alg: 'itembased', trackId: Number(cleanId), like, time: '3' },
+    cookie,
+    requester,
+  ).catch(() => null);
+  return res?.data?.code === 200;
+}

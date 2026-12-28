@@ -437,6 +437,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
           lineTo: vi.fn(),
           closePath: vi.fn(),
           createLinearGradient: vi.fn(() => gradient),
+          createRadialGradient: vi.fn(() => gradient),
           drawImage,
           getImageData: vi.fn(() => {
             if (throwOnGetImageData) {
@@ -487,6 +488,9 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(rotorFrame.style.height).toBeTruthy();
     expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'false');
     expect(rotorFrame.style.transform).toContain(`scaleY(${DISC_VIDEO_ASPECT_Y.toFixed(4)})`);
+    const fixedSheen = screen.getByTestId('startup-vinyl-fixed-sheen');
+    expect(rotorFrame.contains(fixedSheen)).toBe(true);
+    expect(fixedSheen.className).not.toContain('startup-vinyl-spin');
 
     fireEvent.error(screen.getByTestId('startup-splash-video'));
     act(() => {

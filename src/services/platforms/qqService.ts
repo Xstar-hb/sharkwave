@@ -417,3 +417,100 @@ export async function fetchQQLyric(
   if (!main) return null;
   return trans ? `${main}\n${trans}` : main;
 }
+
+export function computeQQGtk(skey: string): number {
+  let hash = 5381;
+  for (let i = 0; i < skey.length; i += 1) {
+    hash += (hash << 5) + skey.charCodeAt(i);
+  }
+  return hash & 2147483647;
+}
+
+export async function toggleQQTrackLike(
+  track: Track,
+  like: boolean,
+  account: PlatformAccount,
+  requester: HttpRequester = httpRequest,
+): Promise<boolean> {
+  const cookie = account.cookie?.trim() || '';
+  if (!cookie) return false;
+  const pairs = parseCookiePairs(cookie);
+  const skey = pairs.p_skey || pairs.skey || pairs.qqmusic_key || pairs.qm_keyst || '';
+  if (!skey) return false;
+
+  const rawItem = track.rawPluginItem as { id?: number | string; songmid?: string; mid?: string } | undefined;
+  const mid = String(rawItem?.songmid || rawItem?.mid || track.id.replace(/^qq:/, '')).trim();
+  const numericId = rawItem?.id ? String(rawItem.id).trim() : '';
+  const uin = (pairs.uin || pairs.p_uin || pairs.wxuin || account.uid || '').replace(/^o0*/i, '');
+  if (!mid && !numericId) return false;
+
+  const gtk = computeQQGtk(skey);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Referer: 'https://y.qq.com/',
+    'User-Agent': QQ_UA,
+    Cookie: cookie,
+  };
+
+  if (like) {
+    const body = new URLSearchParams({
+      loginUin: uin || '0',
+      hostUin: '0',
+      format: 'json',
+      inCharset: 'utf8',
+      outCharset: 'utf-8',
+      notice: '0',
+      platform: 'yqq.post',
+      needNewCode: '0',
+      uin: uin || '0',
+      midlist: mid,
+      typelist: '13',
+      dirid: '201',
+      addtype: '',
+      formsender: '4',
+      source: '153',
+      r2: '0',
+      r3: '1',
+      utf8: '1',
+      g_tk: String(gtk),
+    }).toString();
+    const res = await requester<{ code?: number }>({
+      url: `https://c.y.qq.com/splcloud/fcgi-bin/fcg_music_add2songdir.fcg?g_tk=${gtk}`,
+      method: 'POST',
+      headers,
+      data: body,
+      responseType: 'json',
+      timeout: 12_000,
+    }).catch(() => null);
+    return res?.data?.code === 0;
+  }
+
+  const body = new URLSearchParams({
+    loginUin: uin || '0',
+    hostUin: '0',
+    format: 'json',
+    inCharset: 'utf8',
+    outCharset: 'utf-8',
+    notice: '0',
+    platform: 'yqq.post',
+    needNewCode: '0',
+    dirid: '201',
+    ids: numericId || mid,
+    source: '103',
+    types: '3',
+    formsender: '4',
+    flag: '2',
+    utf8: '1',
+    from: '3',
+    g_tk: String(gtk),
+  }).toString();
+  const res = await requester<{ code?: number }>({
+    url: `https://c.y.qq.com/qzone/fcg-bin/fcg_music_delbatchsong.fcg?g_tk=${gtk}`,
+    method: 'POST',
+    headers,
+    data: body,
+    responseType: 'json',
+    timeout: 12_000,
+  }).catch(() => null);
+  return res?.data?.code === 0;
+}

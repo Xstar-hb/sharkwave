@@ -29,6 +29,7 @@ interface BottomLiquidDockProps {
   activeIndex: number;
   cardCount: number;
   immersiveHidden?: boolean;
+  hideIndexScrubber?: boolean;
   onOpenSources: () => void;
   onExpandLyrics: () => void;
   onCyclePlayMode: () => void;
@@ -98,6 +99,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
   activeIndex,
   cardCount,
   immersiveHidden = false,
+  hideIndexScrubber = false,
   onOpenSources,
   onExpandLyrics,
   onCyclePlayMode,
@@ -383,56 +385,60 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
           </div>
         </div>
 
-        {/* Bottom-right quick-scrub index slider pill (fades out in immersive mode) */}
-        <div
-          className={[
-            'bottom-hud-index flex min-w-0 max-w-full overflow-hidden items-center justify-self-end transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
-            immersiveHidden
-              ? 'pointer-events-none translate-y-2 opacity-0'
-              : 'pointer-events-auto translate-y-0 opacity-100',
-          ].join(' ')}
-        >
-          <div className="apple-glass-pill flex h-9 sm:h-10 max-w-full items-center gap-1.5 rounded-full px-2.5 sm:px-3">
-            <span
-              data-testid="dock-index-readout"
-              className="min-w-[40px] sm:min-w-[44px] text-center text-[11px] font-medium tracking-wider text-white/78 tabular-nums"
-            >
-              {displayCurrent} / {displayTotal}
-            </span>
+        {/* Bottom-right quick-scrub index slider pill (hidden on Palette tab or in immersive mode) */}
+        {hideIndexScrubber ? (
+          <div aria-hidden="true" />
+        ) : (
+          <div
+            className={[
+              'bottom-hud-index flex min-w-0 max-w-full overflow-hidden items-center justify-self-end transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              immersiveHidden
+                ? 'pointer-events-none translate-y-2 opacity-0'
+                : 'pointer-events-auto translate-y-0 opacity-100',
+            ].join(' ')}
+          >
+            <div className="apple-glass-pill flex h-9 sm:h-10 max-w-full items-center gap-1.5 rounded-full px-2.5 sm:px-3">
+              <span
+                data-testid="dock-index-readout"
+                className="min-w-[40px] sm:min-w-[44px] text-center text-[11px] font-medium tracking-wider text-white/78 tabular-nums"
+              >
+                {displayCurrent} / {displayTotal}
+              </span>
 
-            <button
-              type="button"
-              aria-label="上一张唱片"
-              disabled={safeCount <= 1 || safeCurrentIdx <= 0}
-              onClick={() => onScrubIndex(Math.max(0, safeCurrentIdx - 1))}
-              className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 lg:inline-flex"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
-            </button>
+              <button
+                type="button"
+                aria-label="上一张唱片"
+                disabled={safeCount <= 1 || safeCurrentIdx <= 0}
+                onClick={() => onScrubIndex(Math.max(0, safeCurrentIdx - 1))}
+                className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 lg:inline-flex"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
+              </button>
 
-            <input
-              type="range"
-              aria-label="切换唱片索引"
-              min={0}
-              max={safeCount > 0 ? safeCount - 1 : 0}
-              step={1}
-              value={safeCurrentIdx}
-              disabled={safeCount <= 1}
-              onChange={(e) => onScrubIndex(Number(e.target.value))}
-              className="apple-glass-range hidden w-12 min-[740px]:block sm:w-14 lg:w-20 disabled:opacity-35"
-            />
+              <input
+                type="range"
+                aria-label="切换唱片索引"
+                min={0}
+                max={safeCount > 0 ? safeCount - 1 : 0}
+                step={1}
+                value={safeCurrentIdx}
+                disabled={safeCount <= 1}
+                onChange={(e) => onScrubIndex(Number(e.target.value))}
+                className="apple-glass-range hidden w-12 min-[740px]:block sm:w-14 lg:w-20 disabled:opacity-35"
+              />
 
-            <button
-              type="button"
-              aria-label="下一张唱片"
-              disabled={safeCount <= 1 || safeCurrentIdx >= safeCount - 1}
-              onClick={() => onScrubIndex(Math.min(safeCount - 1, safeCurrentIdx + 1))}
-              className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 lg:inline-flex"
-            >
-              <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
-            </button>
+              <button
+                type="button"
+                aria-label="下一张唱片"
+                disabled={safeCount <= 1 || safeCurrentIdx >= safeCount - 1}
+                onClick={() => onScrubIndex(Math.min(safeCount - 1, safeCurrentIdx + 1))}
+                className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 lg:inline-flex"
+              >
+                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </footer>
   );

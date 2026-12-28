@@ -14,14 +14,14 @@ interface FluidRippleBackdropProps {
   backdropStyle?: StageBackdropStyle;
 }
 
-const CAUSTIC_WIDTH = 200;
-const CAUSTIC_HEIGHT = 112;
+const CAUSTIC_WIDTH = 240;
+const CAUSTIC_HEIGHT = 135;
 const CAUSTIC_FRAME_INTERVAL_MS = 1000 / 24;
 
 /**
- * Apple Music-inspired dynamic ambient fluid backdrop & shimmering pool-caustic ripple mode:
+ * Apple Music-inspired dynamic ambient fluid backdrop & flowing fluid-mist ripple mode:
  * - 'ambient': dual rotating blurred 96px cover meshes + soft harmonic aurora orbs (no mix-blend-screen FBO).
- * - 'ripple': single low-res GPU-upscaled canvas rendering softly blurred album-colored pool caustics
+ * - 'ripple': single low-res GPU-upscaled canvas rendering organic billowing album-colored fluid plumes
  *   at ~24fps with zero CSS blur rings, eliminating Android WebView Skia tile clipping & dock flicker.
  */
 export function FluidRippleBackdrop({
@@ -120,11 +120,11 @@ export function FluidRippleBackdrop({
               willChange: 'auto',
             }}
           />
-          {/* Gentle moody tint veil keeping lyrics and turntable crisp without dimming the caustic web */}
+          {/* Subtle depth tint veil keeping typography crisp while preserving vivid flowing plumes */}
           <div
             className="absolute inset-0"
             style={{
-              background: `radial-gradient(ellipse 95% 88% at 50% 48%, rgba(${deepR}, ${deepG}, ${deepB}, 0.08) 0%, rgba(4, 6, 10, 0.28) 100%)`,
+              background: `radial-gradient(ellipse 96% 90% at 50% 48%, rgba(${deepR}, ${deepG}, ${deepB}, 0.04) 0%, rgba(4, 6, 10, 0.2) 100%)`,
             }}
           />
         </div>
@@ -178,8 +178,9 @@ export function FluidRippleBackdrop({
       <div
         className="absolute inset-0"
         style={{
-          background:
-            'radial-gradient(ellipse 84% 78% at 50% 48%, rgba(4,6,10,0.08) 0%, rgba(4,6,10,0.5) 100%)',
+          background: rippleMode
+            ? 'radial-gradient(ellipse 88% 82% at 50% 48%, rgba(4,6,10,0.03) 0%, rgba(4,6,10,0.28) 100%)'
+            : 'radial-gradient(ellipse 84% 78% at 50% 48%, rgba(4,6,10,0.08) 0%, rgba(4,6,10,0.5) 100%)',
         }}
       />
     </div>

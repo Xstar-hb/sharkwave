@@ -120,6 +120,7 @@ export interface LibraryState {
   syncPlatformLibrary: (platform: string, playlists: AlbumCard[], albums: AlbumCard[]) => void;
   removePlatformLibrary: (platform: string) => void;
   bookmarkTrack: (track: Track) => void;
+  toggleFavoriteTrack: (track: Track) => boolean;
   setLocalTracks: (tracks: Track[]) => void;
   setExploreCards: (cards: AlbumCard[]) => void;
   setPlugins: (plugins: PluginMeta[]) => void;
@@ -318,6 +319,83 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         ),
       };
     }),
+
+  toggleFavoriteTrack: (track) => {
+    let added = true;
+    set((state) => {
+      const existing = state.playlists.find((item) => item.id === LIKED_PLAYLIST_ID);
+      const alreadyLiked = Boolean(existing?.tracks.some((item) => item.id === track.id));
+      added = !alreadyLiked;
+
+      const dominantColor = track.dominantColor ?? existing?.dominantColor ?? '#C8324B';
+      const likedTracks = added
+        ? [track, ...(existing?.tracks ?? []).filter((item) => item.id !== track.id)]
+        : (existing?.tracks ?? []).filter((item) => item.id !== track.id);
+
+      const likedCard: AlbumCard = {
+        id: LIKED_PLAYLIST_ID,
+        title: existing?.title ?? '我喜欢的音乐',
+        subtitle: `已收藏 ${likedTracks.length} 首`,
+        artwork: existing?.artwork || track.artwork,
+        dominantColor,
+        colorBucket: classifyColorBucket(dominantColor),
+        platform: 'local',
+        kind: 'playlist',
+        tracks: likedTracks,
+        syncedAt: Date.now(),
+      };
+
+      const isMatchingLikedPlaylist = (card: AlbumCard): boolean => {
+        if (card.id === LIKED_PLAYLIST_ID) return false;
+        if (card.kind !== 'playlist' || card.platform !== track.platform) return false;
+        return card.title.includes('我喜欢的音乐') || card.title.includes('我喜欢');
+      };
+
+      const updatedPlaylists = existing
+        ? state.playlists.map((item) => {
+            if (item.id === LIKED_PLAYLIST_ID) return likedCard;
+            if (isMatchingLikedPlaylist(item)) {
+              const nextTracks = added
+                ? [track, ...item.tracks.filter((t) => t.id !== track.id)]
+                : item.tracks.filter((t) => t.id !== track.id);
+              return {
+                ...item,
+                tracks: nextTracks,
+                subtitle: item.subtitle.includes('·')
+                  ? `${item.subtitle.split('·')[0].trim()} · ${nextTracks.length} 首`
+                  : `${nextTracks.length} 首`,
+              };
+            }
+            return item;
+          })
+        : [
+            likedCard,
+            ...state.playlists.map((item) => {
+              if (!isMatchingLikedPlaylist(item)) return item;
+              const nextTracks = added
+                ? [track, ...item.tracks.filter((t) => t.id !== track.id)]
+                : item.tracks.filter((t) => t.id !== track.id);
+              return {
+                ...item,
+                tracks: nextTracks,
+                subtitle: item.subtitle.includes('·')
+                  ? `${item.subtitle.split('·')[0].trim()} · ${nextTracks.length} 首`
+                  : `${nextTracks.length} 首`,
+              };
+            }),
+          ];
+
+      saveJson(STORAGE_KEYS.playlists, updatedPlaylists);
+      return {
+        playlists: updatedPlaylists,
+        activeIndex: clampCardIndex(
+          state.activeIndex,
+          selectVisibleCards({ ...state, playlists: updatedPlaylists }).length,
+        ),
+      };
+    });
+    return added;
+  },
 
   setLocalTracks: (tracks) =>
     set((state) => {

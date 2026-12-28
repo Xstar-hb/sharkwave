@@ -65,62 +65,52 @@ export function shiftHueColor({ r, g, b }: Rgb, deltaDeg: number, lightnessBoost
 const imageDataCache = new WeakMap<CanvasRenderingContext2D, ImageData>();
 
 /**
- * Computes a domain-warped Voronoi cellular edge distance field (classic pool caustics).
- * Bright shimmering ribbons trace the borders where refracted water-wave cells meet,
- * closely matching sunlit swimming-pool caustics while staying soft and moody.
+ * Fast deterministic integer hash returning [0..1] for smooth 2D value noise.
  */
-function samplePoolCausticWeb(x: number, y: number, t: number): number {
-  // Subtle organic domain warp so cells ripple smoothly like real water surface
-  const wx =
-    x +
-    0.26 * Math.sin(y * 1.45 + t * 0.62) +
-    0.14 * Math.cos((x + y) * 1.15 - t * 0.44);
-  const wy =
-    y +
-    0.26 * Math.cos(x * 1.38 - t * 0.56) +
-    0.14 * Math.sin((x - y) * 1.12 + t * 0.48);
-
-  const ix = Math.floor(wx);
-  const iy = Math.floor(wy);
-  const fx = wx - ix;
-  const fy = wy - iy;
-
-  let d1 = 99;
-  let d2 = 99;
-
-  for (let oy = -1; oy <= 1; oy += 1) {
-    for (let ox = -1; ox <= 1; ox += 1) {
-      const cx = ix + ox;
-      const cy = iy + oy;
-      // Deterministic pseudo-random seed per cell
-      const h1 = Math.sin(cx * 127.1 + cy * 311.7) * 43758.5453123;
-      const h2 = Math.sin(cx * 269.5 + cy * 183.3) * 43758.5453123;
-      const rx = h1 - Math.floor(h1);
-      const ry = h2 - Math.floor(h2);
-
-      // Gently animate each Voronoi caustic nucleus in a smooth Lissajous orbit
-      const px = ox + 0.5 + 0.38 * Math.sin(t * 0.65 + rx * 6.2831853) - fx;
-      const py = oy + 0.5 + 0.38 * Math.cos(t * 0.58 + ry * 6.2831853) - fy;
-      const distSq = px * px + py * py;
-
-      if (distSq < d1) {
-        d2 = d1;
-        d1 = distSq;
-      } else if (distSq < d2) {
-        d2 = distSq;
-      }
-    }
-  }
-
-  // Distance to cell ridge (0 exactly on shimmering caustic web line, larger inside water cell)
-  const edge = Math.sqrt(d2) - Math.sqrt(d1);
-  return Math.exp(-edge * 6.2);
+function hash2D(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
 /**
- * Renders a restrained, softly blurred, album-colored shimmering pool-caustic frame
- * directly into a low-res canvas (e.g. 200x112). GPU bilinear upscaling produces silky
- * blur with zero CSS blur FBO cost on Android WebView.
+ * Smooth Hermite-interpolated 2D value noise returning [0..1].
+ */
+function valueNoise2D(x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+
+  const a = hash2D(ix, iy);
+  const b = hash2D(ix + 1, iy);
+  const c = hash2D(ix, iy + 1);
+  const d = hash2D(ix + 1, iy + 1);
+
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+/**
+ * 3-octave fractal Brownian motion (FBM) for broad organic fluid-mist plumes.
+ */
+function fbm3(x: number, y: number): number {
+  let value = 0;
+  let amp = 0.52;
+  let freq = 1;
+  for (let i = 0; i < 3; i += 1) {
+    value += amp * valueNoise2D(x * freq, y * freq);
+    freq *= 2.04;
+    amp *= 0.49;
+  }
+  return value;
+}
+
+/**
+ * Renders slow-moving, billowing, organic album-colored fluid-mist currents (matching Fig 4)
+ * directly into a low-res canvas (e.g. 240x135). GPU bilinear upscaling produces soft,
+ * un-muddied optical smoothness with zero CSS blur FBO cost on Android WebView.
  */
 export function renderWaterCausticFrame(
   ctx: CanvasRenderingContext2D,
@@ -138,64 +128,70 @@ export function renderWaterCausticFrame(
   }
   const data = imageData.data;
 
-  // Slowly drift album hue (±18 deg) for calm organic color breathing
-  const hueDrift = Math.sin(timeSec * 0.16) * 18;
+  // Slowly drift album hue (±14 deg) for calm organic color breathing
+  const hueDrift = Math.sin(timeSec * 0.14) * 14;
   const rawBase = hexToRgb(dominantColor);
-  const deepTint = shiftHueColor(rawBase, hueDrift * 0.4, -0.18);
-  const waterMid = shiftHueColor(rawBase, hueDrift, 0.02);
-  const causticGlow = shiftHueColor(rawBase, hueDrift * 1.15 + 14, 0.28);
+  const deepTint = shiftHueColor(rawBase, hueDrift * 0.35, -0.22);
+  const fluidMid = shiftHueColor(rawBase, hueDrift, -0.02);
+  const mistCrest = shiftHueColor(rawBase, hueDrift * 1.1 + 10, 0.22);
 
-  const deepR = Math.max(10, Math.round(deepTint.r * 0.56));
-  const deepG = Math.max(12, Math.round(deepTint.g * 0.56));
-  const deepB = Math.max(16, Math.round(deepTint.b * 0.6));
+  const deepR = Math.max(8, Math.round(deepTint.r * 0.44));
+  const deepG = Math.max(12, Math.round(deepTint.g * 0.48));
+  const deepB = Math.max(16, Math.round(deepTint.b * 0.52));
 
-  // Softly luminous, non-glaring caustic ribbon color tinted by the album
-  const specR = Math.min(238, Math.round(causticGlow.r * 0.72 + 54));
-  const specG = Math.min(238, Math.round(causticGlow.g * 0.72 + 54));
-  const specB = Math.min(242, Math.round(causticGlow.b * 0.72 + 58));
+  const midR = Math.min(210, Math.round(fluidMid.r * 0.86));
+  const midG = Math.min(218, Math.round(fluidMid.g * 0.9));
+  const midB = Math.min(224, Math.round(fluidMid.b * 0.92));
+
+  // Softly luminous mist ribbons tinted by the album (clear organic detail, never glaring)
+  const crestR = Math.min(228, Math.round(mistCrest.r * 0.78 + 38));
+  const crestG = Math.min(234, Math.round(mistCrest.g * 0.8 + 42));
+  const crestB = Math.min(238, Math.round(mistCrest.b * 0.82 + 44));
 
   const aspect = width / height;
   const invW = 1 / width;
   const invH = 1 / height;
+  const t = timeSec * 0.85;
 
   for (let py = 0; py < height; py += 1) {
     const ny = py * invH;
-    const wy = ny * 3.8;
-    const dy = (ny - 0.48) * 1.15;
+    const baseY = ny * 2.15;
+    const dy = (ny - 0.5) * 1.05;
     const dy2 = dy * dy;
 
     for (let px = 0; px < width; px += 1) {
       const nx = px * invW;
-      const wx = nx * 3.8 * aspect;
+      const baseX = nx * 2.15 * aspect;
 
-      // Primary pool-caustic cell network + offset secondary interference web (Image-1 layered shimmer)
-      const w1 = samplePoolCausticWeb(wx, wy, timeSec * 0.68);
-      const w2 = samplePoolCausticWeb(wx * 1.48 + 3.7, wy * 1.48 - 2.1, -timeSec * 0.48 + 4.3);
+      // 2-level domain-warped FBM creating billowing underwater silk / mist plumes
+      const qx = fbm3(baseX + t * 0.07, baseY + t * 0.045);
+      const qy = fbm3(baseX + 5.2 - t * 0.055, baseY + 1.3 + t * 0.06);
 
-      // Gentle swell beneath the caustic ribbons so water depth reads clearly
-      const swell =
-        0.5 +
-        0.5 *
-          Math.sin(wx * 0.9 + timeSec * 0.35 + Math.cos(wy * 1.1 - timeSec * 0.28));
+      const rx = fbm3(baseX + 2.1 * qx + 1.7 + t * 0.045, baseY + 2.1 * qy + 9.2 - t * 0.038);
+      const plume = fbm3(baseX + 1.65 * rx - t * 0.03, baseY + 1.65 * qy + t * 0.028);
 
-      // Combine layered shimmering ribbons with soft restraint (never glaringly bright)
-      const ribbon = Math.min(1, w1 * 0.72 + w2 * 0.52);
-      const shaped = ribbon * ribbon * 0.78 + ribbon * 0.22;
+      // Shape billowing mid-currents and luminous silk crests with soft contrast
+      const bodyRaw = Math.max(0, Math.min(1, (plume - 0.22) / 0.62));
+      const bodyMix = bodyRaw * bodyRaw * (3 - 2 * bodyRaw);
 
-      const dx = (nx - 0.5) * 1.12;
-      const vig = Math.max(0.55, Math.min(1, 1.06 - (dx * dx + dy2) * 0.46));
+      const crestSignal = Math.max(0, Math.min(1, (plume * 0.68 + rx * 0.36 - 0.46) / 0.4));
+      const crestMix = crestSignal * crestSignal * (3 - 2 * crestSignal) * 0.66;
 
-      const bodyMix = (0.34 + swell * 0.32) * vig;
-      const ribMix = Math.min(0.46, shaped * 0.5 * vig);
+      // Subtle atmospheric depth framing (keeps flowing plumes vivid across the full frame)
+      const dx = (nx - 0.48) * 1.08;
+      const vig = Math.max(0.68, Math.min(1.0, 1.06 - (dx * dx + dy2) * 0.34));
 
-      const rCol = deepR + (waterMid.r - deepR) * bodyMix;
-      const gCol = deepG + (waterMid.g - deepG) * bodyMix;
-      const bCol = deepB + (waterMid.b - deepB) * bodyMix;
+      const bFactor = Math.min(1, bodyMix * vig);
+      const cFactor = Math.min(0.64, crestMix * vig);
+
+      const rCol = deepR + (midR - deepR) * bFactor;
+      const gCol = deepG + (midG - deepG) * bFactor;
+      const bCol = deepB + (midB - deepB) * bFactor;
 
       const idx = (py * width + px) * 4;
-      data[idx] = Math.min(255, Math.round(rCol * (1 - ribMix) + specR * ribMix));
-      data[idx + 1] = Math.min(255, Math.round(gCol * (1 - ribMix) + specG * ribMix));
-      data[idx + 2] = Math.min(255, Math.round(bCol * (1 - ribMix) + specB * ribMix));
+      data[idx] = Math.min(255, Math.round(rCol * (1 - cFactor) + crestR * cFactor));
+      data[idx + 1] = Math.min(255, Math.round(gCol * (1 - cFactor) + crestG * cFactor));
+      data[idx + 2] = Math.min(255, Math.round(bCol * (1 - cFactor) + crestB * cFactor));
       data[idx + 3] = 255;
     }
   }

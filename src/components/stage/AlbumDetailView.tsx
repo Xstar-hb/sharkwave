@@ -94,34 +94,40 @@ export function AlbumDetailView({
       aria-modal="true"
       data-testid="album-detail-view"
       aria-label={`专辑详情 ${album.title}`}
-      className="stage-reveal-up fixed inset-0 z-[55] flex flex-col overflow-hidden bg-[#07090c] text-[#f5f5f7]"
+      className="stage-reveal-up fixed inset-0 z-[55] flex flex-col overflow-hidden bg-[#06090c] text-[#f5f5f7]"
     >
-      {!obscuredByStage && <FluidRippleBackdrop dominantColor={dominantColor} artwork={coverSrc} />}
+      {!obscuredByStage && (
+        <FluidRippleBackdrop
+          dominantColor={dominantColor}
+          artwork={coverSrc}
+          isPlaying={true}
+          backdropStyle="ripple"
+        />
+      )}
 
-      {/* Top-left circular back button (Vinyl Album Detail style) */}
+      {/* Minimal top-left translucent circular back button (Fig 4 style) */}
       <header className="hud-top-pad relative z-20 flex shrink-0 items-center justify-between">
         <button
           type="button"
           aria-label="返回上一页"
           onClick={onBack}
-          className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/86 hover:text-white"
+          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-white/82 transition-colors hover:bg-white/[0.14] hover:text-white active:scale-95"
         >
-          <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+          <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} />
         </button>
 
-        <div className="apple-glass-chip flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] text-white/70 tabular-nums">
-          {loadingFullAlbum && <Loader2 className="h-3 w-3 animate-spin text-white/75" />}
-          <span>{tracks.length} 首曲目</span>
-        </div>
+        {loadingFullAlbum && (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-white/65" aria-label="加载专辑曲目中" />
+        )}
       </header>
 
-      {/* Main Centered Two-Column Album Detail Stage */}
-      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-center gap-4 overflow-hidden px-5 pb-2 min-[560px]:flex-row min-[560px]:gap-8 sm:px-10">
+      {/* Main Centered Two-Column Album Detail Stage (Fig 4 proportions & open translucent layout) */}
+      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-6 pb-2 min-[560px]:flex-row min-[560px]:gap-10 sm:px-10">
         {/* Left: Crisp square album sleeve */}
         <div className="relative shrink-0">
           <div
-            className="relative aspect-square overflow-hidden rounded-[8px] border border-white/16 bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.78)]"
-            style={{ width: 'clamp(146px, 44vh, 256px)' }}
+            className="relative aspect-square overflow-hidden rounded-[6px] border border-white/14 bg-[#101218] shadow-[0_24px_60px_-10px_rgba(0,0,0,0.68)]"
+            style={{ width: 'clamp(132px, 42vh, 212px)' }}
           >
             {coverSrc ? (
               <img
@@ -132,80 +138,82 @@ export function AlbumDetailView({
               />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-white/35">
-                <Disc3 className="h-14 w-14" strokeWidth={1.2} />
+                <Disc3 className="h-12 w-12" strokeWidth={1.2} />
               </div>
             )}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]"
+              className="pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
             />
           </div>
         </div>
 
-        {/* Right: Metadata, pill action row, and numbered tracklist */}
-        <div className="flex min-h-0 w-full max-w-md flex-1 flex-col gap-3 overflow-hidden">
-          <div className="text-center min-[560px]:text-left">
-            <h2 className="truncate text-[clamp(17px,3.2vh,24px)] font-bold tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.45)]">
+        {/* Right: Compact centered metadata, slim outline glass pills, airy tracklist directly over flowing backdrop */}
+        <div className="flex min-h-0 w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
+          <div className="text-center">
+            <h2 className="truncate text-[clamp(14px,2.5vh,18px)] font-semibold tracking-wide text-white/95 drop-shadow-[0_1px_10px_rgba(0,0,0,0.4)]">
               {album.title}
             </h2>
-            <p className="mt-0.5 truncate text-[12px] text-white/72">{artist}</p>
-            <p className="mt-0.5 text-[10.5px] text-white/50 tabular-nums">
+            <p className="mt-0.5 truncate text-[11px] text-white/70">{artist}</p>
+            <p className="mt-0.5 text-[9.5px] text-white/48 tabular-nums">
               {[publishYear, `${tracks.length} 首曲目`].filter(Boolean).join(' · ')}
             </p>
           </div>
 
-          {/* Vinyl-style frosted glass action pills */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5 min-[560px]:justify-start">
+          {/* 4 slim translucent outline glass pills matching Fig 4 */}
+          <div className="grid grid-cols-4 gap-1.5">
             <button
               type="button"
               data-testid="album-detail-play-btn"
               disabled={tracks.length === 0}
               onClick={() => firstTrack && onPlayTrackAndOpenStage(firstTrack, tracks)}
-              className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full bg-white/16 px-4 text-[11.5px] font-semibold text-white hover:bg-white/24 disabled:opacity-40"
+              className="inline-flex h-[27px] items-center justify-center gap-1 rounded-full border border-white/18 bg-white/[0.07] px-2.5 text-[10px] font-medium text-white/88 transition-colors hover:bg-white/[0.15] active:scale-95 disabled:opacity-40"
             >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              播放
+              <Play className="h-2.5 w-2.5 shrink-0 fill-current" />
+              <span className="truncate">播放</span>
             </button>
 
             <button
               type="button"
               disabled={tracks.length === 0}
               onClick={() => onShufflePlayAndOpenStage(tracks)}
-              className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-medium text-white/85 hover:text-white disabled:opacity-40"
+              className="inline-flex h-[27px] items-center justify-center gap-1 rounded-full border border-white/18 bg-white/[0.07] px-2.5 text-[10px] font-medium text-white/88 transition-colors hover:bg-white/[0.15] active:scale-95 disabled:opacity-40"
             >
-              <Shuffle className="h-3 w-3" />
-              随机播放
+              <Shuffle className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">随机播放</span>
             </button>
 
             <button
               type="button"
               disabled={tracks.length === 0}
               onClick={() => onAddAllToQueue(tracks)}
-              className="apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium text-white/82 hover:text-white disabled:opacity-40"
+              className="inline-flex h-[27px] items-center justify-center gap-1 rounded-full border border-white/18 bg-white/[0.07] px-2.5 text-[10px] font-medium text-white/88 transition-colors hover:bg-white/[0.15] active:scale-95 disabled:opacity-40"
             >
-              <ListPlus className="h-3.5 w-3.5" />
-              加入队列
+              <ListPlus className="h-2.5 w-2.5 shrink-0" />
+              <span className="truncate">加入队列</span>
             </button>
 
-            {firstTrack && (
-              <button
-                type="button"
-                aria-label="收藏专辑曲目"
-                onClick={() => onBookmarkTrack(firstTrack)}
-                className={`apple-glass-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ${
-                  firstLiked ? 'text-rose-300' : 'text-white/82 hover:text-white'
-                }`}
-              >
-                <Heart className={`h-3 w-3 ${firstLiked ? 'fill-current' : ''}`} />
-                收藏
-              </button>
-            )}
+            <button
+              type="button"
+              aria-label="收藏专辑曲目"
+              disabled={!firstTrack}
+              onClick={() => firstTrack && onBookmarkTrack(firstTrack)}
+              className={[
+                'inline-flex h-[27px] items-center justify-center gap-1 rounded-full border px-2.5 text-[10px] font-medium transition-colors active:scale-95 disabled:opacity-40',
+                firstLiked
+                  ? 'border-rose-300/35 bg-rose-400/14 text-rose-300'
+                  : 'border-white/18 bg-white/[0.07] text-white/88 hover:bg-white/[0.15]',
+              ].join(' ')}
+            >
+              <Heart className={`h-2.5 w-2.5 shrink-0 ${firstLiked ? 'fill-current' : ''}`} />
+              <span className="truncate">收藏</span>
+            </button>
           </div>
 
-          {/* Scrollable numbered tracklist */}
-          <div className="glass-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-1">
+          {/* Airy numbered tracklist directly over the visible flowing backdrop */}
+          <div className="glass-scroll mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-1">
             {tracks.length === 0 ? (
-              <p className="py-6 text-center text-[12px] text-white/55">该专辑暂无可播放曲目</p>
+              <p className="py-6 text-center text-[11px] text-white/55">该专辑暂无可播放曲目</p>
             ) : (
               tracks.map((track, idx) => {
                 const active = currentTrack?.id === track.id;
@@ -214,11 +222,11 @@ export function AlbumDetailView({
                   <div
                     key={track.id}
                     className={[
-                      'group flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors',
-                      active ? 'bg-white/14' : 'hover:bg-white/[0.08]',
+                      'group flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors',
+                      active ? 'bg-white/[0.09]' : 'hover:bg-white/[0.06]',
                     ].join(' ')}
                   >
-                    <span className="w-5 shrink-0 text-center text-[10.5px] font-medium text-white/48 tabular-nums">
+                    <span className="w-4 shrink-0 text-center text-[9.5px] font-medium text-white/44 tabular-nums">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
                     <button
@@ -228,27 +236,27 @@ export function AlbumDetailView({
                     >
                       <span
                         className={[
-                          'truncate text-[12px] font-medium',
-                          active ? 'text-white' : 'text-white/90',
+                          'truncate text-[11px] font-medium',
+                          active ? 'text-white' : 'text-white/88',
                         ].join(' ')}
                       >
                         {track.title}
                       </span>
                       {track.artist !== artist && (
-                        <span className="truncate text-[10px] text-white/52">{track.artist}</span>
+                        <span className="truncate text-[9.5px] text-white/48">{track.artist}</span>
                       )}
                     </button>
                     <button
                       type="button"
                       aria-label={`收藏 ${track.title}`}
                       onClick={() => onBookmarkTrack(track)}
-                      className={`apple-dock-btn h-6 w-6 ${
-                        liked ? 'text-rose-400' : 'text-white/40 opacity-80 group-hover:opacity-100'
+                      className={`apple-dock-btn h-5 w-5 ${
+                        liked ? 'text-rose-400' : 'text-white/38 opacity-75 group-hover:opacity-100'
                       }`}
                     >
-                      <Heart className={`h-3 w-3 ${liked ? 'fill-current' : ''}`} />
+                      <Heart className={`h-2.5 w-2.5 ${liked ? 'fill-current' : ''}`} />
                     </button>
-                    <span className="w-10 shrink-0 text-right text-[10.5px] text-white/52 tabular-nums">
+                    <span className="w-9 shrink-0 text-right text-[9.5px] text-white/48 tabular-nums">
                       {formatTime(track.duration)}
                     </span>
                   </div>
@@ -259,11 +267,11 @@ export function AlbumDetailView({
         </div>
       </div>
 
-      {/* Bottom-center Liquid Glass mini playback dock (matches Fig 2) */}
+      {/* Compact bottom-center Liquid Glass mini playback dock matching Fig 4 */}
       <footer className="hud-bottom-pad relative z-20 flex shrink-0 justify-center pt-1">
         <div
           onClick={onOpenStage}
-          className="apple-liquid-dock flex h-[44px] w-[clamp(290px,42vw,420px)] cursor-pointer items-center justify-between gap-2 px-3"
+          className="apple-liquid-dock flex h-[38px] w-[clamp(240px,36vw,340px)] cursor-pointer items-center justify-between gap-1.5 px-2.5"
         >
           <button
             type="button"
@@ -272,14 +280,14 @@ export function AlbumDetailView({
               e.stopPropagation();
               onCyclePlayMode();
             }}
-            className="apple-dock-btn relative z-10 h-7 w-7 text-white/68"
+            className="apple-dock-btn relative z-10 h-6 w-6 text-white/64"
           >
             {playMode === 'loop-one' ? (
-              <Repeat1 className="h-3.5 w-3.5" />
+              <Repeat1 className="h-3 w-3" />
             ) : playMode === 'shuffle' ? (
-              <Shuffle className="h-3.5 w-3.5" />
+              <Shuffle className="h-3 w-3" />
             ) : (
-              <Repeat className="h-3.5 w-3.5" />
+              <Repeat className="h-3 w-3" />
             )}
           </button>
 
@@ -290,22 +298,22 @@ export function AlbumDetailView({
               e.stopPropagation();
               onOpenStage();
             }}
-            className="relative z-10 flex min-w-0 flex-1 items-center gap-2 text-left"
+            className="relative z-10 flex min-w-0 flex-1 items-center gap-1.5 text-left"
           >
-            <span className="h-7 w-7 shrink-0 overflow-hidden rounded-[6px] border border-white/18 bg-[#121318]">
+            <span className="h-6 w-6 shrink-0 overflow-hidden rounded-[5px] border border-white/18 bg-[#121318]">
               {dockArt ? (
                 <img src={dockArt} alt="" className="h-full w-full object-cover" />
               ) : (
                 <span className="flex h-full w-full items-center justify-center text-white/45">
-                  <Disc3 className="h-3.5 w-3.5" />
+                  <Disc3 className="h-3 w-3" />
                 </span>
               )}
             </span>
             <span className="min-w-0 flex-1 leading-tight">
-              <span className="block truncate text-[11.5px] font-medium text-white/94">
+              <span className="block truncate text-[10.5px] font-medium text-white/94">
                 {dockTitle}
               </span>
-              <span className="block truncate text-[9.5px] text-white/55">{dockArtist}</span>
+              <span className="block truncate text-[8.5px] text-white/52">{dockArtist}</span>
             </span>
           </button>
 
@@ -317,9 +325,9 @@ export function AlbumDetailView({
                 e.stopPropagation();
                 onPrev();
               }}
-              className="apple-dock-btn h-7 w-7"
+              className="apple-dock-btn h-6 w-6"
             >
-              <SkipBack className="h-3 w-3 fill-current" />
+              <SkipBack className="h-2.5 w-2.5 fill-current" />
             </button>
             <button
               type="button"
@@ -328,12 +336,12 @@ export function AlbumDetailView({
                 e.stopPropagation();
                 onTogglePlay();
               }}
-              className="apple-dock-btn h-7 w-7 bg-white/12 text-white"
+              className="apple-dock-btn h-6 w-6 bg-white/12 text-white"
             >
               {isPlaying ? (
-                <Pause className="h-3.5 w-3.5 fill-current" />
+                <Pause className="h-3 w-3 fill-current" />
               ) : (
-                <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                <Play className="h-3 w-3 translate-x-[0.5px] fill-current" />
               )}
             </button>
             <button
@@ -343,9 +351,9 @@ export function AlbumDetailView({
                 e.stopPropagation();
                 onNext();
               }}
-              className="apple-dock-btn h-7 w-7"
+              className="apple-dock-btn h-6 w-6"
             >
-              <SkipForward className="h-3 w-3 fill-current" />
+              <SkipForward className="h-2.5 w-2.5 fill-current" />
             </button>
             <button
               type="button"
@@ -354,15 +362,15 @@ export function AlbumDetailView({
                 e.stopPropagation();
                 onOpenQueue();
               }}
-              className="apple-dock-btn h-7 w-7 text-white/68"
+              className="apple-dock-btn h-6 w-6 text-white/64"
             >
-              <ListMusic className="h-3.5 w-3.5" />
+              <ListMusic className="h-3 w-3" />
             </button>
           </div>
 
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-6 bottom-[2px] z-10 h-[2px] overflow-hidden rounded-full bg-white/10"
+            className="pointer-events-none absolute inset-x-5 bottom-[1.5px] z-10 h-[1.5px] overflow-hidden rounded-full bg-white/10"
           >
             <div
               className="h-full rounded-full bg-white/80 transition-[width] duration-250 ease-linear"

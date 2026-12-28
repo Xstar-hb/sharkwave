@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bookmark,
   ChevronLeft,
   Disc3,
   FileText,
+  Heart,
   Home,
   LayoutGrid,
   ListMusic,
@@ -423,17 +423,20 @@ export function FullScreenStage({
           </button>
           <button
             type="button"
-            aria-label="收藏到书架"
+            data-testid="stage-favorite-btn"
+            aria-label={isBookmarked ? '取消收藏' : '收藏到我喜欢的音乐'}
+            aria-pressed={isBookmarked}
+            title={isBookmarked ? '取消收藏' : '收藏到我喜欢的音乐'}
             disabled={!track}
             onClick={() => {
               setAppearanceMenuOpen(false);
               if (track) onBookmarkTrack(track);
             }}
             className={`apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35 ${
-              isBookmarked ? 'text-rose-300' : 'text-white/75 hover:text-white'
+              isBookmarked ? 'text-rose-400' : 'text-white/75 hover:text-white'
             }`}
           >
-            <Bookmark
+            <Heart
               className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`}
               strokeWidth={1.8}
             />
