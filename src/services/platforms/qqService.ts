@@ -123,8 +123,11 @@ export async function loginQQWithCookie(
   const cookie = rawCookie.trim();
   const pairs = parseCookiePairs(cookie);
   const uin = (pairs.uin || pairs.p_uin || pairs.wxuin || '').replace(/^o0*/i, '');
-  if (!uin && !pairs.qqmusic_key && !pairs.qm_keyst) {
-    throw new Error('未在 QQ 音乐 Cookie 中识别到 uin 或 qqmusic_key/qm_keyst');
+  const hasAuthCookie = Boolean(
+    pairs.qqmusic_key || pairs.qm_keyst || pairs.p_skey || pairs.skey,
+  );
+  if (!uin && !hasAuthCookie) {
+    throw new Error('未在 QQ 音乐 Cookie 中识别到 uin 或有效登录凭据');
   }
   const nickname = uin ? `QQ音乐 · ${uin}` : 'QQ音乐用户';
   const profileRes = uin

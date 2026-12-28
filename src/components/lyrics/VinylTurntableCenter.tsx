@@ -1,7 +1,7 @@
 import { Disc3, Loader2, Play, Star } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { formatTime } from '../../lib/platformMeta';
-import type { Track } from '../../types/music';
+import type { StagePlayerTheme, Track } from '../../types/music';
 
 interface VinylTurntableCenterProps {
   track: Track | null;
@@ -12,6 +12,7 @@ interface VinylTurntableCenterProps {
   dominantColor: string;
   isPlaying: boolean;
   vinylMode?: boolean;
+  playerTheme?: StagePlayerTheme;
   showTracklist: boolean;
   onToggleTracklist: () => void;
   onTogglePlay: () => void;
@@ -48,11 +49,13 @@ export function VinylTurntableCenter({
   dominantColor,
   isPlaying,
   vinylMode = true,
+  playerTheme = 'classic',
   showTracklist,
   onToggleTracklist,
   onTogglePlay,
   onSelectTrack,
 }: VinylTurntableCenterProps) {
+  const isWalnut = playerTheme === 'walnut';
   const { r, g, b } = hexToRgb(dominantColor);
   const brightR = Math.min(255, Math.round(r * 1.25 + 48));
   const brightG = Math.min(255, Math.round(g * 1.25 + 48));
@@ -62,21 +65,48 @@ export function VinylTurntableCenter({
 
   return (
     <div
-      className="relative flex items-center justify-center select-none"
+      data-testid="vinyl-turntable-center"
+      data-player-theme={playerTheme}
       onClick={(e) => e.stopPropagation()}
+      className={[
+        'relative flex items-center justify-center select-none transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+        isWalnut
+          ? 'vinyl-walnut-plinth rounded-[20px] px-4 py-3.5 sm:px-5 sm:py-4'
+          : '',
+      ].join(' ')}
     >
+      {/* Four brushed champagne-brass corner rivets on walnut turntable plinth */}
+      {isWalnut && (
+        <>
+          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute top-2.5 left-2.5" />
+          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute top-2.5 right-2.5" />
+          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute bottom-2.5 left-2.5" />
+          <span aria-hidden="true" className="vinyl-walnut-rivet pointer-events-none absolute bottom-2.5 right-2.5" />
+          {/* Subtle top sheen along wood bevel */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-4 top-0 h-px rounded-full bg-gradient-to-r from-transparent via-amber-200/45 to-transparent"
+          />
+        </>
+      )}
+
       {/* Left Square Sleeve / Frosted Album Tracklist (Fig 3 <-> Fig 4) */}
       <div
         className="relative z-20 shrink-0"
         style={{
-          width: 'clamp(160px, 50vh, 268px)',
-          height: 'clamp(160px, 50vh, 268px)',
+          width: isWalnut ? 'clamp(146px, 44vh, 246px)' : 'clamp(160px, 50vh, 268px)',
+          height: isWalnut ? 'clamp(146px, 44vh, 246px)' : 'clamp(160px, 50vh, 268px)',
         }}
       >
         {showTracklist ? (
           <div
             data-testid="vinyl-sleeve-tracklist"
-            className="flex h-full w-full flex-col overflow-hidden rounded-[8px] border border-white/18 bg-white/[0.09] p-3 text-left shadow-[0_26px_64px_-12px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
+            className={[
+              'flex h-full w-full flex-col overflow-hidden rounded-[8px] border p-3 text-left shadow-[0_26px_64px_-12px_rgba(0,0,0,0.72)] backdrop-blur-2xl',
+              isWalnut
+                ? 'border-amber-200/24 bg-[#261209]/76'
+                : 'border-white/18 bg-white/[0.09]',
+            ].join(' ')}
           >
             {/* Clicking header flips back to crisp album cover */}
             <button
@@ -154,7 +184,10 @@ export function VinylTurntableCenter({
             data-testid="vinyl-left-cover"
             aria-label="查看专辑曲库"
             onClick={onToggleTracklist}
-            className="group relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border border-white/16 bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+            className={[
+              'group relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 hover:scale-[1.015] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+              isWalnut ? 'border-amber-200/30' : 'border-white/16',
+            ].join(' ')}
           >
             {coverSrc ? (
               <img
@@ -181,8 +214,8 @@ export function VinylTurntableCenter({
       <div
         className="relative z-10 -ml-[16%] flex shrink-0 items-center"
         style={{
-          width: 'clamp(162px, 50vh, 272px)',
-          height: 'clamp(154px, 48vh, 260px)',
+          width: isWalnut ? 'clamp(148px, 44vh, 250px)' : 'clamp(162px, 50vh, 272px)',
+          height: isWalnut ? 'clamp(142px, 42vh, 238px)' : 'clamp(154px, 48vh, 260px)',
         }}
       >
         <button
@@ -190,7 +223,10 @@ export function VinylTurntableCenter({
           data-testid="acrylic-vinyl-platter"
           aria-label={isPlaying ? '暂停播放' : '继续播放'}
           onClick={onTogglePlay}
-          className="relative h-full aspect-square cursor-pointer rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60"
+          className={[
+            'relative h-full aspect-square cursor-pointer rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+            isWalnut ? 'vinyl-walnut-well' : '',
+          ].join(' ')}
           style={{
             background: `
               radial-gradient(circle at 50% 50%,
@@ -210,8 +246,9 @@ export function VinylTurntableCenter({
             `,
             backdropFilter: 'blur(6px) saturate(145%)',
             WebkitBackdropFilter: 'blur(6px) saturate(145%)',
-            boxShadow:
-              'inset 0 0 0 1px rgba(255,255,255,0.34), inset 0 0 24px rgba(255,255,255,0.12), 0 22px 48px -12px rgba(0,0,0,0.72)',
+            boxShadow: isWalnut
+              ? undefined
+              : 'inset 0 0 0 1px rgba(255,255,255,0.34), inset 0 0 24px rgba(255,255,255,0.12), 0 22px 48px -12px rgba(0,0,0,0.72)',
           }}
         >
           {/* Rotating colored vinyl grooves + center record label */}
@@ -268,7 +305,7 @@ export function VinylTurntableCenter({
           </span>
         </button>
 
-        {/* Articulated brushed-metal turntable tonearm on top-right */}
+        {/* Articulated metallic turntable tonearm (switches to warm brushed champagne-brass on walnut theme) */}
         <div
           aria-hidden="true"
           data-testid="vinyl-tonearm"
@@ -283,19 +320,59 @@ export function VinylTurntableCenter({
           }}
         >
           {/* Counterweight */}
-          <div className="absolute left-[62%] -top-[4%] h-[11%] w-[20%] -translate-x-1/2 rounded-[3px] border border-white/25 bg-gradient-to-r from-zinc-700 via-zinc-300/90 to-zinc-800 shadow-md" />
+          <div
+            className={[
+              'absolute left-[62%] -top-[4%] h-[11%] w-[20%] -translate-x-1/2 rounded-[3px] border shadow-md',
+              isWalnut
+                ? 'border-amber-200/45 bg-gradient-to-r from-[#6a451f] via-[#f4d7a8] to-[#7a5024]'
+                : 'border-white/25 bg-gradient-to-r from-zinc-700 via-zinc-300/90 to-zinc-800',
+            ].join(' ')}
+          />
 
           {/* Tapered metallic arm wand */}
-          <div className="absolute left-[62%] top-[14%] h-[62%] w-[3.5px] -translate-x-1/2 rounded-full bg-gradient-to-b from-zinc-100 via-zinc-300 to-zinc-400 shadow-[0_2px_8px_rgba(0,0,0,0.65)]" />
+          <div
+            className={[
+              'absolute left-[62%] top-[14%] h-[62%] w-[3.5px] -translate-x-1/2 rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.65)]',
+              isWalnut
+                ? 'bg-gradient-to-b from-[#f4d7a8] via-[#c79455] to-[#6a451f]'
+                : 'bg-gradient-to-b from-zinc-100 via-zinc-300 to-zinc-400',
+            ].join(' ')}
+          />
 
           {/* Precision gimbal pivot centered on transformOrigin (62%, 14%) */}
-          <div className="absolute left-[62%] top-[14%] flex aspect-square h-[24%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/30 bg-gradient-to-br from-zinc-300/60 via-zinc-700/80 to-zinc-950 shadow-[0_8px_18px_rgba(0,0,0,0.7)]">
-            <div className="h-[46%] w-[46%] rounded-full border border-white/35 bg-gradient-to-b from-zinc-200 to-zinc-700" />
+          <div
+            className={[
+              'absolute left-[62%] top-[14%] flex aspect-square h-[24%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border shadow-[0_8px_18px_rgba(0,0,0,0.7)]',
+              isWalnut
+                ? 'border-amber-200/45 bg-gradient-to-br from-[#f4d7a8]/80 via-[#8d5f2c]/90 to-[#3c230f]'
+                : 'border-white/30 bg-gradient-to-br from-zinc-300/60 via-zinc-700/80 to-zinc-950',
+            ].join(' ')}
+          >
+            <div
+              className={[
+                'h-[46%] w-[46%] rounded-full border',
+                isWalnut
+                  ? 'border-amber-100/55 bg-gradient-to-b from-[#f4d7a8] to-[#6a451f]'
+                  : 'border-white/35 bg-gradient-to-b from-zinc-200 to-zinc-700',
+              ].join(' ')}
+            />
           </div>
 
           {/* Angled cartridge headshell */}
-          <div className="absolute left-[62%] top-[73%] h-[19%] w-[24%] -translate-x-1/2 origin-top rotate-[20deg] rounded-[4px] border border-white/30 bg-gradient-to-b from-zinc-800 via-zinc-900 to-black shadow-[0_6px_14px_rgba(0,0,0,0.75)]">
-            <div className="mx-auto mt-[54%] h-[20%] w-[42%] rounded-full bg-white/85" />
+          <div
+            className={[
+              'absolute left-[62%] top-[73%] h-[19%] w-[24%] -translate-x-1/2 origin-top rotate-[20deg] rounded-[4px] border shadow-[0_6px_14px_rgba(0,0,0,0.75)]',
+              isWalnut
+                ? 'border-amber-200/40 bg-gradient-to-b from-[#4c2e16] via-[#2a170a] to-[#120903]'
+                : 'border-white/30 bg-gradient-to-b from-zinc-800 via-zinc-900 to-black',
+            ].join(' ')}
+          >
+            <div
+              className={[
+                'mx-auto mt-[54%] h-[20%] w-[42%] rounded-full',
+                isWalnut ? 'bg-[#f4d7a8]/90' : 'bg-white/85',
+              ].join(' ')}
+            />
           </div>
         </div>
       </div>

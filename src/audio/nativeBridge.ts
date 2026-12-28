@@ -62,6 +62,15 @@ export interface VinylAudioNativePlugin {
   openWebLogin?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<{ cookie: string }>;
   setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   syncPlaybackContext?(opts: SyncPlaybackContextOptions): Promise<void>;
+  updateAudioEffects?(opts: {
+    eqBands: number[];
+    spatialAudio: boolean;
+    concertHall: boolean;
+    stereoReverb: boolean;
+    compressor: boolean;
+    volumeNormalize: boolean;
+    crossfadeSec: number;
+  }): Promise<void>;
   getState?(): Promise<VinylAudioNativeState>;
   addListener(
     eventName: 'gravityTilt',

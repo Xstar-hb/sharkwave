@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
@@ -60,7 +60,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     resetStores();
   });
 
-  it('clicking the centered 3D card starts playback in place without opening lyrics', () => {
+  it('clicking the centered 3D card starts and pauses playback in place without opening FullScreenStage', () => {
     render(<App />);
 
     const heroCardBtn = screen.getByTestId('coverflow-active-card');
@@ -76,8 +76,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(player.currentTrack?.id).toBe(DEMO_ALBUMS[0].tracks[0].id);
     expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
 
-    // Clicking the active centered card again pauses in place, still keeping lyrics closed
-    fireEvent.click(heroCardBtn);
+    // Clicking the active centered card again pauses in place
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
     expect(usePlayerStore.getState().isPlaying).toBe(false);
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
     expect(audioEngine.pause).toHaveBeenCalledTimes(1);
@@ -86,7 +86,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
   it('dock body expands full-screen lyrics while transport buttons toggle playback without opening lyrics', () => {
     render(<App />);
 
-    // First start playback via the centered card
+    // First start playback via the centered card (stays in CoverFlow)
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
     expect(usePlayerStore.getState().isPlaying).toBe(true);
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
@@ -116,18 +116,20 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(usePlayerStore.getState().lyricsOpen).toBe(true);
   });
 
-  it('switching from 专辑 to 色盘 renders palette swatches and filters cards accurately', () => {
+  it('switching from 专辑 to 色盘 renders palette swatches, density dots, and filters cards accurately', () => {
     render(<App />);
 
-    // Palette bar should not be rendered on default 'albums' tab
-    expect(screen.queryByRole('button', { name: '深海' })).not.toBeInTheDocument();
+    // Palette view should not be rendered on default 'albums' tab
+    expect(screen.queryByTestId('palette-radio-view')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
     expect(useLibraryStore.getState().activeTab).toBe('palette');
 
-    const oceanSwatch = screen.getByRole('button', { name: '深海' });
+    const filterGroup = screen.getByRole('group', { name: '色盘筛选' });
+    const oceanSwatch = within(filterGroup).getByRole('button', { name: /深海/ });
     expect(oceanSwatch).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '全部' })).toBeInTheDocument();
+    expect(within(filterGroup).getByRole('button', { name: '全部' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('palette-density-dot').length).toBeGreaterThan(0);
 
     fireEvent.click(oceanSwatch);
     expect(useLibraryStore.getState().colorFilter).toBe('ocean');
@@ -200,7 +202,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
     expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
 
-    // Move to the empty card and click it (no floating title above covers; hero aria-label reflects 空歌单)
+    // Dismiss Fig-5 stage before navigating CoverFlow to the empty card
+    fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(screen.queryByTestId('coverflow-active-title')).not.toBeInTheDocument();
     expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute('aria-label', '播放 空歌单');
@@ -430,7 +433,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     });
   });
 
-  it('silences previous audio via stopForSwitch when switching to an unresolvable track', async () => {
+  it('silences previous audio via stopForSwitch and auto-skips unresolvable track to adjacent playable album', async () => {
     const stopSpy = vi.spyOn(audioEngine, 'stopForSwitch');
     vi.spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback').mockResolvedValue(null);
 
@@ -464,14 +467,31 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
-    // Switch to the second card and attempt playback
+    // Switch to the second (unresolvable) card and attempt playback -> auto-skips back to playable DEMO_ALBUMS[0]
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
 
     await waitFor(() => {
-      expect(usePlayerStore.getState().isPlaying).toBe(false);
+      expect(usePlayerStore.getState().statusMessage).toContain('无法播放');
     });
     expect(stopSpy).toHaveBeenCalled();
+    expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
+
+    // When the entire library has only unplayable tracks, playback stops cleanly at 0
+    act(() => {
+      useLibraryStore.setState({ albums: [brokenRemote], activeIndex: 0 });
+      usePlayerStore.setState({
+        currentCardId: null,
+        currentTrack: null,
+        queue: [],
+        queueIndex: -1,
+        isPlaying: false,
+      });
+    });
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    await waitFor(() => {
+      expect(usePlayerStore.getState().isPlaying).toBe(false);
+    });
     expect(usePlayerStore.getState().currentTime).toBe(0);
   });
 
@@ -532,6 +552,9 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       render(<App />);
       fireEvent.click(screen.getByTestId('coverflow-active-card'));
       expect(usePlayerStore.getState().isPlaying).toBe(true);
+      // Close Fig-5 stage to stay on CoverFlow and test the 5s auto-morph to Dynamic Island
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(usePlayerStore.getState().lyricsOpen).toBe(false);
 
       const header = document.querySelector('header[data-immersive-hidden]') as HTMLElement;
       const dock = screen.getByTestId('bottom-liquid-dock');
@@ -552,8 +575,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       fireEvent.click(islandPauseBtn);
       expect(usePlayerStore.getState().isPlaying).toBe(false);
 
-      // Restart playback and verify tapping outside the dock wakes the HUD back up
-      fireEvent.click(screen.getByTestId('coverflow-active-card'));
+      // Restart playback via dock Play button (stays in CoverFlow) and verify tapping outside wakes HUD
+      fireEvent.click(screen.getByRole('button', { name: '播放' }));
       act(() => {
         vi.advanceTimersByTime(5100);
       });

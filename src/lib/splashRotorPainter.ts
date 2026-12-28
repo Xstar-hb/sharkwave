@@ -1,36 +1,88 @@
 // Sub-pixel calibrated half-vinyl geometry inside the 16:9 4K animation frame
-export const DISC_CUT_LEFT_PCT = 52.54;
-export const DISC_SAMPLE_INNER_PCT = 52.98;
-export const DISC_CY_PCT = 36.923;
-export const DISC_RX_PCT = 17.26;
-export const DISC_RY_PCT = 28.02;
-export const DISC_MASK_RX_PCT = 17.42;
-export const DISC_MASK_RY_PCT = 28.22;
+// Measured directly from sharkwave-startup-4k.mp4 (3840x2160 settled frame):
+// center (cx=2019.2px / 52.583%, cy=797.5px / 36.921%), rx=666.0px (17.344%), ry=602.5px (27.894%)
+export const DISC_CUT_LEFT_PCT = 52.583;
+export const DISC_SAMPLE_INNER_PCT = 52.583;
+export const DISC_CY_PCT = 36.921;
+export const DISC_VIDEO_RX_PCT = 17.344;
+// Backwards-compatible alias for any callers referencing the settled video horizontal radius
+export const DISC_RX_PCT = DISC_VIDEO_RX_PCT;
+export const DISC_RY_PCT = 27.894;
+// True-circle horizontal radius (% of 16:9 width) matching vertical radius DISC_RY_PCT (% of height)
+export const DISC_CIRCLE_RX_PCT = DISC_RY_PCT * (9 / 16);
+// Exact X-axis scale factor to match the 4K video's settled ellipse at handoff (0.0px shift)
+export const DISC_VIDEO_ASPECT_X = DISC_VIDEO_RX_PCT / DISC_CIRCLE_RX_PCT;
+export const DISC_MASK_RX_PCT = 17.7;
+export const DISC_MASK_RY_PCT = 28.45;
 
 const DEG_TO_RAD = Math.PI / 180;
 
+export type StardustTier = 'micro' | 'medium' | 'bright';
+
 export interface StardustDotSpec {
   id: number;
-  ring: 'a' | 'b';
+  ring: 'a' | 'b' | 'c';
+  tier: StardustTier;
   angleDeg: number;
   radiusPct: number;
   sizePx: number;
   opacity: number;
   tone: 'copper' | 'starlight';
+  twinkleDelaySec: number;
 }
 
-// 18 subtle micro-stardust dots in two slow outer orbits that never obscure the central vinyl or wordmark
+// 48 multi-tier celestial stars across 3 slow concentric orbital rings (micro / medium / bright)
 export const CELESTIAL_STARDUST_DOTS: readonly StardustDotSpec[] = Array.from(
-  { length: 18 },
+  { length: 48 },
   (_, idx) => {
-    const ring: 'a' | 'b' = idx % 2 === 0 ? 'a' : 'b';
-    const slotInRing = Math.floor(idx / 2);
-    const baseAngle = slotInRing * 40 + (ring === 'b' ? 21 : 4);
-    const radiusPct = ring === 'a' ? 36 + (idx % 3) * 4.5 : 41 + ((idx + 1) % 3) * 3.8;
-    const sizePx = idx % 5 === 0 ? 2.5 : idx % 2 === 0 ? 1.9 : 1.5;
-    const opacity = +(0.22 + (idx % 4) * 0.08).toFixed(2);
-    const tone: 'copper' | 'starlight' = idx % 3 === 0 ? 'starlight' : 'copper';
-    return { id: idx, ring, angleDeg: baseAngle, radiusPct, sizePx, opacity, tone };
+    const ring: 'a' | 'b' | 'c' = idx < 16 ? 'a' : idx < 32 ? 'b' : 'c';
+    const slotInRing = idx % 16;
+    const baseAngle =
+      slotInRing * (360 / 16) +
+      (ring === 'b' ? 11.25 : ring === 'c' ? 5.6 : 2.2) +
+      ((idx * 17) % 9) -
+      4;
+    const radiusPct =
+      ring === 'a'
+        ? 39.5 + (idx % 3) * 3.8
+        : ring === 'b'
+          ? 42 + ((idx + 1) % 3) * 3.4
+          : 44 + ((idx + 2) % 3) * 2.8;
+
+    let tier: StardustTier = 'micro';
+    let sizePx = 1.4 + (idx % 3) * 0.4;
+    let opacity = 0.26 + (idx % 4) * 0.06;
+
+    if (idx % 6 === 0) {
+      tier = 'bright';
+      sizePx = 4.4 + (idx % 3) * 0.6;
+      opacity = 0.85 + (idx % 3) * 0.05;
+    } else if (idx % 3 === 1) {
+      tier = 'medium';
+      sizePx = 2.8 + (idx % 3) * 0.45;
+      opacity = 0.54 + (idx % 3) * 0.09;
+    }
+
+    const tone: 'copper' | 'starlight' =
+      tier === 'bright'
+        ? idx % 12 === 0
+          ? 'starlight'
+          : 'copper'
+        : idx % 3 === 0
+          ? 'starlight'
+          : 'copper';
+
+    return {
+      id: idx,
+      ring,
+      tier,
+      angleDeg: baseAngle,
+      radiusPct: +radiusPct.toFixed(2),
+      sizePx: +sizePx.toFixed(2),
+      opacity: +opacity.toFixed(2),
+      tone,
+      twinkleDelaySec: +((idx * 0.37) % 4.5).toFixed(2),
+    };
   },
 );
 
@@ -77,6 +129,8 @@ function paintCopperSectorFallback(
  * Samples the settled 4K frame's copper half-vinyl semicircle onto a 720x720 circular canvas.
  * Preserves ONLY the original single sawtooth waveform on the right half while synthesizing
  * C1-continuous clean brushed-copper grooves onto the left half via polar pixel interpolation.
+ * Crops the exact video half-disc bounding box (rxVideo, ry) so handoff at scaleX(DISC_VIDEO_ASPECT_X)
+ * aligns pixel-for-pixel with zero shift before smoothly relaxing to a strict 1:1 circle.
  */
 export function paintHalfVinylRotor(
   canvas: HTMLCanvasElement | null,
@@ -116,13 +170,14 @@ export function paintHalfVinylRotor(
     try {
       const sampleX = video.videoWidth * (DISC_SAMPLE_INNER_PCT / 100);
       const cy = video.videoHeight * (DISC_CY_PCT / 100);
-      const rxSrc =
-        video.videoWidth *
-        ((DISC_CUT_LEFT_PCT + DISC_RX_PCT - DISC_SAMPLE_INNER_PCT) / 100);
+      const rxSrc = Math.min(
+        video.videoWidth * (DISC_VIDEO_RX_PCT / 100),
+        Math.max(1, video.videoWidth - sampleX),
+      );
       const rySrc = video.videoHeight * (DISC_RY_PCT / 100);
 
-      // Right half from live 4K frame (keeps exact original single sawtooth & vinyl grooves)
-      ctx.drawImage(video, sampleX, cy - rySrc, rxSrc, rySrc * 2, half - 1, 0, half + 1, size);
+      // Right half mapped from the exact settled video half-disc bounding box -> (half, 0, half, size)
+      ctx.drawImage(video, sampleX, cy - rySrc, rxSrc, rySrc * 2, half, 0, half, size);
 
       // Synthesize the left half cleanly from the sawtooth-free copper sectors [-88..-52] & [+52..+88]
       const imgData = ctx.getImageData(0, 0, size, size);
@@ -142,18 +197,20 @@ export function paintHalfVinylRotor(
           const theta = Math.atan2(dy, dx);
           const u =
             theta <= 0
-              ? (theta + Math.PI * 0.5) / (-Math.PI * 0.5) * 0.5
-              : 0.5 + (Math.PI - theta) / (Math.PI * 0.5) * 0.5;
+              ? ((theta + Math.PI * 0.5) / (-Math.PI * 0.5)) * 0.5
+              : 0.5 + ((Math.PI - theta) / (Math.PI * 0.5)) * 0.5;
           const clampedU = Math.max(0, Math.min(1, u));
           const w = clampedU * clampedU * (3 - 2 * clampedU);
 
           const arcSweep = 22 * Math.sin(Math.PI * clampedU);
-          const topRad = (-86.5 + arcSweep) * DEG_TO_RAD;
-          const botRad = (86.5 - arcSweep) * DEG_TO_RAD;
+          // Stay slightly inside the right half-disc cut line so 12 & 6 o'clock joins never sample dark edge pixels
+          const topRad = (-81 + arcSweep) * DEG_TO_RAD;
+          const botRad = (81 - arcSweep) * DEG_TO_RAD;
 
-          const topX = Math.max(half, Math.min(maxIdx, Math.round(half + Math.cos(topRad) * r)));
+          const minSampleX = half + 8;
+          const topX = Math.max(minSampleX, Math.min(maxIdx, Math.round(half + Math.cos(topRad) * r)));
           const topY = Math.max(0, Math.min(maxIdx, Math.round(half + Math.sin(topRad) * r)));
-          const botX = Math.max(half, Math.min(maxIdx, Math.round(half + Math.cos(botRad) * r)));
+          const botX = Math.max(minSampleX, Math.min(maxIdx, Math.round(half + Math.cos(botRad) * r)));
           const botY = Math.max(0, Math.min(maxIdx, Math.round(half + Math.sin(botRad) * r)));
 
           const topOff = (topY * size + topX) * 4;
@@ -171,6 +228,26 @@ export function paintHalfVinylRotor(
             255,
             Math.round(((1 - w) * px[topOff + 2] + w * px[botOff + 2]) * sheen),
           );
+          px[dstOff + 3] = 255;
+        }
+      }
+      // Feather the vertical seam [half-2..half+6] so the synthesized left half blends invisibly into the 4K right half
+      for (let y = 0; y < size; y += 1) {
+        const dy = y - half;
+        for (let x = half - 2; x <= half + 6; x += 1) {
+          const dx = x - half;
+          const r = Math.hypot(dx, dy);
+          if (r < minR || r >= maxR) continue;
+          const refLeftX = Math.max(0, half - 4);
+          const refRightX = Math.min(maxIdx, half + 8);
+          const leftOff = (y * size + refLeftX) * 4;
+          const rightOff = (y * size + refRightX) * 4;
+          const t = (x - (half - 2)) / 8;
+          const smooth = t * t * (3 - 2 * t);
+          const dstOff = (y * size + x) * 4;
+          px[dstOff] = Math.round((1 - smooth) * px[leftOff] + smooth * px[rightOff]);
+          px[dstOff + 1] = Math.round((1 - smooth) * px[leftOff + 1] + smooth * px[rightOff + 1]);
+          px[dstOff + 2] = Math.round((1 - smooth) * px[leftOff + 2] + smooth * px[rightOff + 2]);
           px[dstOff + 3] = 255;
         }
       }

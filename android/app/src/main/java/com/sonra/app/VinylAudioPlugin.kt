@@ -660,6 +660,47 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun updateAudioEffects(call: PluginCall) {
+        val rawBands = call.getArray("eqBands")
+        val bands = IntArray(5) { idx ->
+            if (rawBands != null && idx < rawBands.length()) {
+                rawBands.optInt(idx, 0).coerceIn(-8, 8)
+            } else {
+                0
+            }
+        }
+        val cfg = NativeAudioEffectsConfig(
+            eqBandsDb = bands,
+            spatialAudio = call.getBoolean("spatialAudio", false) ?: false,
+            concertHall = call.getBoolean("concertHall", false) ?: false,
+            stereoReverb = call.getBoolean("stereoReverb", false) ?: false,
+            compressor = call.getBoolean("compressor", false) ?: false,
+            volumeNormalize = call.getBoolean("volumeNormalize", false) ?: false,
+            crossfadeSec = (call.getDouble("crossfadeSec", 0.0) ?: 0.0).toFloat().coerceIn(0f, 8f),
+        )
+        NativeAudioEffectsController.latestConfig = cfg
+        val args = Bundle().apply {
+            putIntArray(VinylMediaService.EXTRA_FX_EQ_BANDS, cfg.eqBandsDb)
+            putBoolean(VinylMediaService.EXTRA_FX_SPATIAL, cfg.spatialAudio)
+            putBoolean(VinylMediaService.EXTRA_FX_HALL, cfg.concertHall)
+            putBoolean(VinylMediaService.EXTRA_FX_REVERB, cfg.stereoReverb)
+            putBoolean(VinylMediaService.EXTRA_FX_COMPRESSOR, cfg.compressor)
+            putBoolean(VinylMediaService.EXTRA_FX_NORMALIZE, cfg.volumeNormalize)
+            putFloat(VinylMediaService.EXTRA_FX_CROSSFADE_SEC, cfg.crossfadeSec)
+        }
+        mainHandler.post {
+            val ctrl = mediaController
+            if (!destroyed && ctrl != null && ctrl.isConnected) {
+                ctrl.sendCustomCommand(
+                    SessionCommand(VinylMediaService.ACTION_UPDATE_AUDIO_FX, Bundle.EMPTY),
+                    args,
+                )
+            }
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun getState(call: PluginCall) {
         withController(call) { ctrl ->
             val snapshot = NativePlaybackQueueStore.getSnapshot()

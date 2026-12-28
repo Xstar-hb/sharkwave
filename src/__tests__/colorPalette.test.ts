@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { COLOR_BUCKETS, classifyColorBucket } from '../lib/colorPalette';
+import {
+  COLOR_BUCKETS,
+  classifyColorBucket,
+  computePaletteRingMarkers,
+  hexToPaletteWheelAngle,
+} from '../lib/colorPalette';
 
 describe('colorPalette', () => {
   it('exposes all 7 ordered color buckets with localized labels', () => {
@@ -49,5 +54,25 @@ describe('colorPalette', () => {
     expect(classifyColorBucket('#GGGGGG')).toBe('obsidian');
     expect(classifyColorBucket('invalid')).toBe('obsidian');
     expect(classifyColorBucket('')).toBe('obsidian');
+  });
+
+  it('computes ring concentration markers and bucket counts accurately', () => {
+    const sample = [
+      { dominantColor: '#C8324B', colorBucket: 'crimson' as const },
+      { dominantColor: '#CC334F', colorBucket: 'crimson' as const },
+      { dominantColor: '#D03452', colorBucket: 'crimson' as const },
+      { dominantColor: '#0E78A8', colorBucket: 'ocean' as const },
+      { dominantColor: '#6B7280', colorBucket: 'obsidian' as const },
+    ];
+    const summary = computePaletteRingMarkers(sample);
+    expect(summary.bucketCounts.crimson).toBe(3);
+    expect(summary.bucketCounts.ocean).toBe(1);
+    expect(summary.bucketCounts.obsidian).toBe(1);
+    expect(summary.markers.length).toBeGreaterThanOrEqual(3);
+    const peak = summary.markers.reduce((a, b) => (a.count >= b.count ? a : b));
+    expect(peak.bucket).toBe('crimson');
+    expect(peak.density).toBe(1);
+    expect(peak.dotCount).toBe(3);
+    expect(hexToPaletteWheelAngle('#6B7280')).toBe(315);
   });
 });

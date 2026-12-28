@@ -13,6 +13,35 @@ export type ColorBucketId =
 
 export type PlayMode = 'sequence' | 'loop-one' | 'shuffle';
 
+export type PlaybackSource = 'album' | 'playlist';
+
+export type StageBackdropStyle = 'ambient' | 'ripple';
+
+export type StagePlayerTheme = 'classic' | 'walnut';
+
+export type EqPresetId =
+  | 'off'
+  | 'pop'
+  | 'rock'
+  | 'vocal'
+  | 'bass'
+  | 'classical'
+  | 'electronic'
+  | 'custom';
+
+export interface AudioEffectsConfig {
+  eqEnabled: boolean;
+  eqPreset: EqPresetId;
+  eqBands: [number, number, number, number, number];
+  spatialAudio: boolean;
+  concertHall: boolean;
+  stereoReverb: boolean;
+  compressor: boolean;
+  volumeNormalize: boolean;
+  replayGain: boolean;
+  crossfadeSec: number;
+}
+
 export type SourceScope = 'all' | 'local' | string;
 
 export interface LyricLine {

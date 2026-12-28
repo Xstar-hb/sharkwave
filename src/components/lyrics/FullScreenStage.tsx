@@ -14,16 +14,19 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
-import {
-  formatTime,
-  getQualityBadge,
-  QUALITY_OPTIONS,
-} from '../../lib/platformMeta';
+import { formatTime, getQualityBadge } from '../../lib/platformMeta';
 import { usePlayerStore } from '../../store/usePlayerStore';
-import type { AudioQuality, PlayMode, Track } from '../../types/music';
+import type {
+  AudioQuality,
+  PlayMode,
+  StageBackdropStyle,
+  StagePlayerTheme,
+  Track,
+} from '../../types/music';
 import { FluidRippleBackdrop } from '../stage/FluidRippleBackdrop';
 import { SpatialLyricsList } from './SpatialLyricsList';
 import { VinylTurntableCenter } from './VinylTurntableCenter';
@@ -45,6 +48,13 @@ interface FullScreenStageProps {
   quality: AudioQuality;
   vinylMode: boolean;
   isBookmarked: boolean;
+  initialTracklistOpen?: boolean;
+  backdropStyle?: StageBackdropStyle;
+  playerTheme?: StagePlayerTheme;
+  audioFxActive?: boolean;
+  onChangeBackdropStyle?: (style: StageBackdropStyle) => void;
+  onChangePlayerTheme?: (theme: StagePlayerTheme) => void;
+  onOpenAudioSettings?: () => void;
   onClose: () => void;
   onGoAlbumWall?: () => void;
   onGoHome?: () => void;
@@ -55,7 +65,6 @@ interface FullScreenStageProps {
   onCyclePlayMode: () => void;
   onSeek: (timeSec: number) => void;
   onSetVinylMode: (vinyl: boolean) => void;
-  onChangeQuality: (q: AudioQuality) => void;
   onBookmarkTrack: (track: Track) => void;
   onOpenQueue: () => void;
 }
@@ -77,6 +86,13 @@ export function FullScreenStage({
   quality,
   vinylMode,
   isBookmarked,
+  initialTracklistOpen = false,
+  backdropStyle = 'ambient',
+  playerTheme = 'classic',
+  audioFxActive = false,
+  onChangeBackdropStyle,
+  onChangePlayerTheme,
+  onOpenAudioSettings,
   onClose,
   onGoAlbumWall,
   onGoHome,
@@ -87,13 +103,13 @@ export function FullScreenStage({
   onCyclePlayMode,
   onSeek,
   onSetVinylMode,
-  onChangeQuality,
   onBookmarkTrack,
   onOpenQueue,
 }: FullScreenStageProps) {
   const [sleeveTracksOpen, setSleeveTracksOpen] = useState(false);
   const [fullLyricsMode, setFullLyricsMode] = useState(false);
   const [dockExpanded, setDockExpanded] = useState(false);
+  const [appearanceMenuOpen, setAppearanceMenuOpen] = useState(false);
   const dockAutoCollapseRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const liveTime = usePlayerStore((s) => (open ? s.currentTime : 0));
@@ -101,18 +117,37 @@ export function FullScreenStage({
   const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
   const resolvedDuration = typeof duration === 'number' ? duration : liveDuration;
 
-  // Reset transient overlays cleanly whenever stage re-opens
+  // Reset transient overlays cleanly whenever stage opens/closes
   useEffect(() => {
     if (!open) {
       setSleeveTracksOpen(false);
       setFullLyricsMode(false);
       setDockExpanded(false);
+      setAppearanceMenuOpen(false);
       if (dockAutoCollapseRef.current !== null) {
         window.clearTimeout(dockAutoCollapseRef.current);
         dockAutoCollapseRef.current = null;
       }
+    } else if (initialTracklistOpen) {
+      setSleeveTracksOpen(true);
+      setFullLyricsMode(false);
     }
-  }, [open]);
+  }, [initialTracklistOpen, open]);
+
+  // Dismiss appearance submenu on Escape before stage-level Escape closes the player
+  useEffect(() => {
+    if (!open || !appearanceMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setAppearanceMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [appearanceMenuOpen, open]);
 
   // Auto-collapse expanded Fig-2 bottom transport dock back to minimal Fig-3 timeline after 4.5s
   useEffect(() => {
@@ -156,12 +191,6 @@ export function FullScreenStage({
     safeDuration > 0 ? Math.min(100, Math.max(0, (clampedTime / safeDuration) * 100)) : 0;
   const coverSrc = getOptimizedArtworkUrl(track?.artwork, 480);
 
-  const cycleQuality = () => {
-    const idx = QUALITY_OPTIONS.findIndex((item) => item.id === quality);
-    const next = QUALITY_OPTIONS[(idx + 1) % QUALITY_OPTIONS.length];
-    onChangeQuality(next.id);
-  };
-
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('.glass-scroll, input[type="range"]')) {
@@ -186,6 +215,10 @@ export function FullScreenStage({
   };
 
   const handleBlankSpaceClick = () => {
+    if (appearanceMenuOpen) {
+      setAppearanceMenuOpen(false);
+      return;
+    }
     setDockExpanded((prev) => !prev);
   };
 
@@ -199,26 +232,36 @@ export function FullScreenStage({
     }
   };
 
+  const isWalnut = playerTheme === 'walnut';
+
   return (
     <section
       role="dialog"
       aria-modal="true"
       aria-label="黑胶沉浸播放器"
       data-testid="vinyl-fullscreen-stage"
+      data-stage-theme={playerTheme}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onClick={handleBlankSpaceClick}
-      className="stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]"
+      className={[
+        'stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]',
+        isWalnut ? 'stage-theme-walnut' : '',
+      ].join(' ')}
     >
       <FluidRippleBackdrop
         dominantColor={dominantColor}
         artwork={coverSrc}
         isPlaying={isPlaying}
+        backdropStyle={backdropStyle}
       />
 
-      {/* Top-left 3 Vinyl circular shortcuts: Back, Album Wall, Home (Fig 3 / Fig 4) */}
+      {/* Top-left 3 Vinyl circular shortcuts: Back, Album Wall, Home */}
       <header
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          setAppearanceMenuOpen(false);
+        }}
         className="hud-top-pad relative z-20 flex shrink-0 items-center justify-between gap-3 pb-1"
       >
         <div className="flex items-center gap-2">
@@ -255,48 +298,12 @@ export function FullScreenStage({
             </button>
           )}
         </div>
-
-        {/* Right subtle mode controls when in multi-line lyrics view */}
-        {fullLyricsMode && (
-          <div className="flex items-center gap-1.5">
-            <div
-              role="group"
-              aria-label="显示模式切换"
-              className="apple-glass-pill flex items-center rounded-full p-0.5"
-            >
-              <button
-                type="button"
-                aria-pressed={vinylMode}
-                onClick={() => onSetVinylMode(true)}
-                className={[
-                  'rounded-full px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-all',
-                  vinylMode ? 'apple-glass-segment-active text-white' : 'text-white/58 hover:text-white/90',
-                ].join(' ')}
-              >
-                黑胶
-              </button>
-              <button
-                type="button"
-                aria-pressed={!vinylMode}
-                onClick={() => onSetVinylMode(false)}
-                className={[
-                  'rounded-full px-2.5 py-0.5 text-[10.5px] font-medium whitespace-nowrap transition-all',
-                  !vinylMode ? 'apple-glass-segment-active text-white' : 'text-white/58 hover:text-white/90',
-                ].join(' ')}
-              >
-                封面
-              </button>
-            </div>
-          </div>
-        )}
       </header>
 
-      {/* Center Stage: Fig 3/Fig 4 Turntable View OR Multi-Line Spatial Lyrics View */}
+      {/* Center Stage: Turntable View OR Multi-Line Spatial Lyrics View */}
       {fullLyricsMode ? (
-        <div
-          className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden px-4 landscape:flex-row landscape:gap-5 sm:flex-row sm:gap-6 sm:px-8"
-        >
-          <div className="flex shrink-0 items-center justify-center landscape:h-full landscape:w-[44%] sm:h-full sm:w-[44%]">
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center gap-2 overflow-hidden px-4 landscape:flex-row landscape:gap-5 sm:flex-row sm:gap-6 sm:px-8">
+          <div className="flex shrink-0 items-center justify-center landscape:h-full landscape:w-[46%] sm:h-full sm:w-[46%]">
             <VinylTurntableCenter
               track={track}
               albumTitle={albumTitle || track?.album || ''}
@@ -306,6 +313,7 @@ export function FullScreenStage({
               dominantColor={dominantColor}
               isPlaying={isPlaying}
               vinylMode={vinylMode}
+              playerTheme={playerTheme}
               showTracklist={sleeveTracksOpen}
               onToggleTracklist={() => setSleeveTracksOpen((v) => !v)}
               onTogglePlay={onTogglePlay}
@@ -322,7 +330,7 @@ export function FullScreenStage({
           </div>
         </div>
       ) : (
-        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-4">
+        <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 px-4">
           <VinylTurntableCenter
             track={track}
             albumTitle={albumTitle || track?.album || ''}
@@ -332,18 +340,20 @@ export function FullScreenStage({
             dominantColor={dominantColor}
             isPlaying={isPlaying}
             vinylMode={vinylMode}
+            playerTheme={playerTheme}
             showTracklist={sleeveTracksOpen}
             onToggleTracklist={() => setSleeveTracksOpen((v) => !v)}
             onTogglePlay={onTogglePlay}
             onSelectTrack={(item, list) => onSelectTrack?.(item, list)}
           />
 
-          {/* Centered single-line live lyric beneath turntable (matches Fig 3) */}
+          {/* Centered single-line live lyric beneath turntable */}
           <button
             type="button"
             aria-label="展开多行歌词"
             onClick={(e) => {
               e.stopPropagation();
+              setAppearanceMenuOpen(false);
               setFullLyricsMode(true);
             }}
             className="flex min-h-[26px] max-w-[80vw] cursor-pointer flex-col items-center rounded-lg px-2 py-0.5 text-center transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/50"
@@ -368,12 +378,12 @@ export function FullScreenStage({
         </div>
       )}
 
-      {/* Bottom Corner Icons + Morphing Center Timeline / Fig-2 Expanded Transport Capsule */}
+      {/* Bottom Corner Controls + Morphing Center Timeline / Expanded Transport Capsule */}
       <footer
         onClick={(e) => e.stopPropagation()}
         className="hud-bottom-pad relative z-20 grid shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 pt-1 sm:gap-3"
       >
-        {/* Bottom-left subtle quality / bookmark icon (auto-collapses on narrow portrait when dock expands) */}
+        {/* Bottom-left: Unified Audio Quality / EQ / DSP / Crossfade button + Bookmark */}
         <div
           className={[
             'min-w-0 items-center gap-1.5 justify-self-start',
@@ -382,18 +392,35 @@ export function FullScreenStage({
         >
           <button
             type="button"
-            aria-label="切换音质"
-            title="点击切换播放音质"
-            onClick={cycleQuality}
-            className="apple-glass-pill flex h-8 items-center justify-center rounded-full px-2.5 text-[10px] font-semibold tracking-wide text-white/78 hover:text-white"
+            data-testid="stage-audio-settings-btn"
+            aria-label="音质与音效设置"
+            title="音质、音效与淡入淡出"
+            onClick={() => {
+              setAppearanceMenuOpen(false);
+              onOpenAudioSettings?.();
+            }}
+            className="apple-glass-pill relative flex h-8 items-center justify-center gap-1.5 rounded-full px-3 text-[10px] font-semibold tracking-wide text-white/82 hover:text-white"
           >
-            {getQualityBadge(quality)}
+            <span>{getQualityBadge(quality)}</span>
+            {audioFxActive && (
+              <span
+                aria-hidden="true"
+                data-testid="stage-audio-fx-dot"
+                className={[
+                  'h-1.5 w-1.5 rounded-full shadow-[0_0_6px_rgba(251,191,36,0.75)]',
+                  isWalnut ? 'bg-amber-300' : 'bg-sky-300',
+                ].join(' ')}
+              />
+            )}
           </button>
           <button
             type="button"
             aria-label="收藏到书架"
             disabled={!track}
-            onClick={() => track && onBookmarkTrack(track)}
+            onClick={() => {
+              setAppearanceMenuOpen(false);
+              if (track) onBookmarkTrack(track);
+            }}
             className={`apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35 ${
               isBookmarked ? 'text-rose-300' : 'text-white/75 hover:text-white'
             }`}
@@ -405,7 +432,7 @@ export function FullScreenStage({
           </button>
         </div>
 
-        {/* Bottom-center: Slim Fig-3 Timeline Pill OR Tap-Blank Expanded Fig-2 Transport Capsule */}
+        {/* Bottom-center: Slim Timeline Pill OR Tap-Blank Expanded Transport Capsule */}
         <div
           className={[
             'flex justify-center justify-self-center',
@@ -505,12 +532,16 @@ export function FullScreenStage({
                 </button>
               </div>
 
-              {/* Interactive hairline timeline along bottom of expanded Fig-2 capsule */}
+              {/* GPU scaleX hairline timeline along bottom of expanded capsule */}
               <div className="absolute inset-x-6 bottom-[2px] z-10 flex items-center">
                 <div className="pointer-events-none h-[2px] w-full overflow-hidden rounded-full bg-white/12">
                   <div
-                    className="h-full rounded-full bg-white/85 transition-[width] duration-250 ease-linear"
-                    style={{ width: `${progressPct}%` }}
+                    className="h-full w-full rounded-full bg-white/85"
+                    style={{
+                      transform: `scaleX(${(progressPct / 100).toFixed(4)})`,
+                      transformOrigin: 'left center',
+                      willChange: 'transform',
+                    }}
                   />
                 </div>
               </div>
@@ -530,8 +561,12 @@ export function FullScreenStage({
                   className="pointer-events-none absolute inset-x-0 h-[2.5px] overflow-hidden rounded-full bg-white/20"
                 >
                   <div
-                    className="h-full rounded-full bg-white/92 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
-                    style={{ width: `${progressPct}%` }}
+                    className="h-full w-full rounded-full bg-white/92 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+                    style={{
+                      transform: `scaleX(${(progressPct / 100).toFixed(4)})`,
+                      transformOrigin: 'left center',
+                      willChange: 'transform',
+                    }}
                   />
                 </div>
                 <input
@@ -554,18 +589,156 @@ export function FullScreenStage({
           )}
         </div>
 
-        {/* Bottom-right: Multi-line lyrics toggle & Queue icon (matches Fig 3 / Fig 4) */}
+        {/* Bottom-right: Appearance submenu (Backdrop + Player Theme + Disc Mode), Lyrics & Queue */}
         <div
           className={[
-            'min-w-0 items-center gap-1.5 justify-self-end',
+            'relative min-w-0 items-center gap-1.5 justify-self-end',
             dockExpanded ? 'hidden sm:flex' : 'flex',
           ].join(' ')}
         >
+          {appearanceMenuOpen && (
+            <div
+              role="menu"
+              aria-label="外观与场景设置"
+              data-testid="stage-appearance-menu"
+              onClick={(e) => e.stopPropagation()}
+              className="apple-glass-panel modal-pop-in absolute right-0 bottom-full z-40 mb-2.5 flex w-[216px] flex-col gap-2 rounded-[16px] p-2.5 text-left"
+            >
+              {/* 播放背景 */}
+              <div className="flex flex-col gap-1.5">
+                <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
+                  播放背景
+                </span>
+                <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={backdropStyle === 'ambient'}
+                    onClick={() => onChangeBackdropStyle?.('ambient')}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
+                      backdropStyle === 'ambient'
+                        ? 'apple-glass-segment-active text-white'
+                        : 'text-white/58 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    流光氛围
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={backdropStyle === 'ripple'}
+                    onClick={() => onChangeBackdropStyle?.('ripple')}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
+                      backdropStyle === 'ripple'
+                        ? 'apple-glass-segment-active text-white'
+                        : 'text-white/58 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    专辑水波纹
+                  </button>
+                </div>
+              </div>
+
+              {/* 唱机质感 */}
+              <div className="flex flex-col gap-1.5">
+                <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
+                  唱机质感
+                </span>
+                <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={playerTheme === 'classic'}
+                    onClick={() => onChangePlayerTheme?.('classic')}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
+                      playerTheme === 'classic'
+                        ? 'apple-glass-segment-active text-white'
+                        : 'text-white/58 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    经典黑胶
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={playerTheme === 'walnut'}
+                    onClick={() => onChangePlayerTheme?.('walnut')}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
+                      playerTheme === 'walnut'
+                        ? 'border border-amber-200/35 bg-gradient-to-b from-[#7a4526]/90 to-[#4a2613]/95 text-amber-50 shadow-sm'
+                        : 'text-white/58 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    桃木唱机
+                  </button>
+                </div>
+              </div>
+
+              {/* 唱片模式 */}
+              <div className="flex flex-col gap-1.5">
+                <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
+                  唱片模式
+                </span>
+                <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={vinylMode}
+                    onClick={() => onSetVinylMode(true)}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
+                      vinylMode
+                        ? 'apple-glass-segment-active text-white'
+                        : 'text-white/58 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    黑胶唱片
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!vinylMode}
+                    onClick={() => onSetVinylMode(false)}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-all',
+                      !vinylMode
+                        ? 'apple-glass-segment-active text-white'
+                        : 'text-white/58 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    纯专辑封面
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            data-testid="stage-appearance-menu-btn"
+            aria-label="背景与播放器外观设置"
+            title="背景、唱机质感与显示模式"
+            aria-expanded={appearanceMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => setAppearanceMenuOpen((v) => !v)}
+            className={[
+              'apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full',
+              appearanceMenuOpen
+                ? isWalnut
+                  ? 'border-amber-200/50 bg-amber-500/22 text-amber-100'
+                  : 'border-white/40 bg-white/22 text-white'
+                : 'text-white/78 hover:text-white',
+            ].join(' ')}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </button>
+
           <button
             type="button"
             aria-label="切换多行歌词"
             aria-pressed={fullLyricsMode}
-            onClick={() => setFullLyricsMode((v) => !v)}
+            onClick={() => {
+              setAppearanceMenuOpen(false);
+              setFullLyricsMode((v) => !v);
+            }}
             className={[
               'apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full',
               fullLyricsMode ? 'border-white/40 bg-white/22 text-white' : 'text-white/78 hover:text-white',
@@ -577,7 +750,10 @@ export function FullScreenStage({
           <button
             type="button"
             aria-label="打开播放队列"
-            onClick={onOpenQueue}
+            onClick={() => {
+              setAppearanceMenuOpen(false);
+              onOpenQueue();
+            }}
             className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/78 hover:text-white"
           >
             <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />

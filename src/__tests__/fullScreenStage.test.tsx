@@ -666,4 +666,154 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       vi.useRealTimers();
     }
   });
+
+  it('Album Wall center artwork opens Fig-3 tracklist directly without toggling pause', () => {
+    const track = DEMO_ALBUMS[0].tracks[0];
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: track,
+        currentCardId: DEMO_ALBUMS[0].id,
+        queue: DEMO_ALBUMS[0].tracks,
+        queueIndex: 0,
+        isPlaying: true,
+        lyricsOpen: false,
+      });
+      useLibraryStore.setState({ wallView: true });
+    });
+
+    render(<App />);
+    const centerArtworkBtn = screen.getByTestId('album-wall-center-artwork-btn');
+    fireEvent.click(centerArtworkBtn);
+
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+    expect(screen.getByTestId('vinyl-sleeve-tracklist')).toBeInTheDocument();
+  });
+
+  it('FullScreenStage merges audio settings into bottom-left HQ and puts backdrop, walnut theme, and disc mode in bottom-right submenu', () => {
+    const track = DEMO_ALBUMS[0].tracks[0];
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: track,
+        currentCardId: DEMO_ALBUMS[0].id,
+        queue: DEMO_ALBUMS[0].tracks,
+        queueIndex: 0,
+        isPlaying: true,
+        lyricsOpen: true,
+        stageBackdropStyle: 'ambient',
+        stagePlayerTheme: 'classic',
+        vinylMode: true,
+      });
+    });
+
+    render(<App />);
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
+      'data-backdrop-style',
+      'ambient',
+    );
+    expect(screen.getByTestId('vinyl-turntable-center')).toHaveAttribute(
+      'data-player-theme',
+      'classic',
+    );
+    expect(screen.queryByTestId('stage-backdrop-toggle')).not.toBeInTheDocument();
+
+    // Bottom-right appearance submenu controls backdrop, walnut turntable theme, and vinyl/cover mode
+    fireEvent.click(screen.getByTestId('stage-appearance-menu-btn'));
+    const menu = screen.getByTestId('stage-appearance-menu');
+    expect(menu).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '专辑水波纹' }));
+    expect(usePlayerStore.getState().stageBackdropStyle).toBe('ripple');
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
+      'data-backdrop-style',
+      'ripple',
+    );
+    expect(screen.getAllByTestId('water-ripple-ring')).toHaveLength(5);
+
+    fireEvent.click(screen.getByRole('button', { name: '桃木唱机' }));
+    expect(usePlayerStore.getState().stagePlayerTheme).toBe('walnut');
+    expect(screen.getByTestId('vinyl-turntable-center')).toHaveAttribute(
+      'data-player-theme',
+      'walnut',
+    );
+    expect(screen.getByTestId('vinyl-fullscreen-stage')).toHaveAttribute(
+      'data-stage-theme',
+      'walnut',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '纯专辑封面' }));
+    expect(usePlayerStore.getState().vinylMode).toBe(false);
+    expect(screen.queryByTestId('acrylic-vinyl-platter')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '黑胶唱片' }));
+    expect(usePlayerStore.getState().vinylMode).toBe(true);
+
+    // Escape closes the submenu first while keeping FullScreenStage open
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('stage-appearance-menu')).not.toBeInTheDocument();
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+
+    // Bottom-left HQ button opens unified AudioSettingsModal
+    fireEvent.click(screen.getByTestId('stage-audio-settings-btn'));
+    expect(screen.getByTestId('audio-settings-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Hi-Res/ }));
+    expect(usePlayerStore.getState().quality).toBe('super');
+
+    fireEvent.click(screen.getByRole('button', { name: '摇滚' }));
+    expect(usePlayerStore.getState().audioEffects.eqPreset).toBe('rock');
+    expect(usePlayerStore.getState().audioEffects.eqEnabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('switch', { name: '耳机空间音效' }));
+    expect(usePlayerStore.getState().audioEffects.spatialAudio).toBe(true);
+
+    fireEvent.change(screen.getByRole('slider', { name: '歌曲淡入淡出时长' }), {
+      target: { value: '3.5' },
+    });
+    expect(usePlayerStore.getState().audioEffects.crossfadeSec).toBe(3.5);
+    expect(screen.getByTestId('crossfade-readout')).toHaveTextContent('3.5 秒');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('audio-settings-modal')).not.toBeInTheDocument();
+    expect(screen.getByTestId('stage-audio-fx-dot')).toBeInTheDocument();
+  });
+
+  it('clicking a CoverFlow card plays in place without auto-entering FullScreenStage', () => {
+    render(<App />);
+    fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
+    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+  });
+
+  it('redesigned PluginsTab renders Fig-7 hero summary, colored monogram card, and Apple switch', () => {
+    const mockPlugin: PluginMeta = {
+      id: 'wyy-opt',
+      name: 'wyy音乐源',
+      version: '1.1.6-opt',
+      platform: 'netease',
+      enabled: true,
+      code: 'module.exports = {};',
+      addedAt: Date.now(),
+    };
+    const onSetPlugins = vi.fn();
+    render(
+      <PluginsTab
+        plugins={[mockPlugin]}
+        sourceScope="all"
+        onSetSourceScope={vi.fn()}
+        onSetPlugins={onSetPlugins}
+        onStatusMessage={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('plugins-tab-v2')).toBeInTheDocument();
+    expect(screen.getByText('个播放源在用')).toBeInTheDocument();
+    expect(screen.getAllByText('wyy音乐源').length).toBeGreaterThanOrEqual(1);
+    const toggle = screen.getByRole('switch', { name: '启用或停用 wyy音乐源' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    expect(onSetPlugins).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'wyy-opt', enabled: false }),
+    ]);
+  });
 });

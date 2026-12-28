@@ -6,7 +6,15 @@ import { PlatformConnectPane } from '../components/drawers/PlatformConnectPane';
 import { CoverFlowStage } from '../components/stage/CoverFlowStage';
 import { FluidRippleBackdrop } from '../components/stage/FluidRippleBackdrop';
 import { StartupSplashOverlay } from '../components/stage/StartupSplashOverlay';
-import { CELESTIAL_STARDUST_DOTS, paintHalfVinylRotor } from '../lib/splashRotorPainter';
+import {
+  CELESTIAL_STARDUST_DOTS,
+  DISC_CIRCLE_RX_PCT,
+  DISC_CUT_LEFT_PCT,
+  DISC_SAMPLE_INNER_PCT,
+  DISC_VIDEO_ASPECT_X,
+  DISC_VIDEO_RX_PCT,
+  paintHalfVinylRotor,
+} from '../lib/splashRotorPainter';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 import * as httpBridge from '../plugins/httpBridge';
 import { useLibraryStore } from '../store/useLibraryStore';
@@ -81,7 +89,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(video.className).toContain('startup-video-clean');
     expect(video.className).toContain('opacity-0');
     expect(screen.getByTestId('startup-celestial-field')).toBeInTheDocument();
-    expect(screen.getAllByTestId('startup-stardust-dot')).toHaveLength(18);
+    expect(screen.getAllByTestId('startup-stardust-dot')).toHaveLength(48);
 
     // Video reveals cleanly on playing event and triggers rhythmic startup waveform haptics once
     fireEvent.playing(video);
@@ -377,8 +385,14 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
 
   it('paintHalfVinylRotor renders fallback single-sawtooth rotor, resets canvas black on read error, and keeps square stardust wrappers', () => {
     expect(paintHalfVinylRotor(null, null)).toBe(false);
-    expect(CELESTIAL_STARDUST_DOTS).toHaveLength(18);
-    expect(CELESTIAL_STARDUST_DOTS.every((dot) => dot.radiusPct >= 36)).toBe(true);
+    expect(DISC_CUT_LEFT_PCT).toBe(52.583);
+    expect(DISC_SAMPLE_INNER_PCT).toBe(DISC_CUT_LEFT_PCT);
+    expect(DISC_VIDEO_ASPECT_X).toBeCloseTo(DISC_VIDEO_RX_PCT / DISC_CIRCLE_RX_PCT, 4);
+    expect(CELESTIAL_STARDUST_DOTS).toHaveLength(48);
+    expect(CELESTIAL_STARDUST_DOTS.every((dot) => dot.radiusPct >= 39)).toBe(true);
+    expect(CELESTIAL_STARDUST_DOTS.some((dot) => dot.tier === 'bright')).toBe(true);
+    expect(CELESTIAL_STARDUST_DOTS.some((dot) => dot.tier === 'medium')).toBe(true);
+    expect(CELESTIAL_STARDUST_DOTS.some((dot) => dot.tier === 'micro')).toBe(true);
 
     const makeMockCtx = (throwOnGetImageData: boolean) => {
       const fillRect = vi.fn();
@@ -444,9 +458,23 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     const { container } = render(<StartupSplashOverlay open={true} onEnter={vi.fn()} />);
     const ringA = container.querySelector('.startup-stardust-orbit-a') as HTMLElement | null;
     const ringB = container.querySelector('.startup-stardust-orbit-b') as HTMLElement | null;
+    const ringC = container.querySelector('.startup-stardust-orbit-c') as HTMLElement | null;
     expect(ringA?.parentElement?.style.aspectRatio).toBe('1 / 1');
     expect(ringB?.parentElement?.style.aspectRatio).toBe('1 / 1');
+    expect(ringC?.parentElement?.style.aspectRatio).toBe('1 / 1');
     expect(ringA?.parentElement?.style.marginTop).toBe('');
+    const rotorFrame = screen.getByTestId('startup-vinyl-rotor-frame');
+    expect(rotorFrame.style.width).toBeTruthy();
+    expect(rotorFrame.style.height).toBeTruthy();
+    expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'false');
+    expect(rotorFrame.style.transform).toContain(`scaleX(${DISC_VIDEO_ASPECT_X.toFixed(4)})`);
+
+    fireEvent.error(screen.getByTestId('startup-splash-video'));
+    act(() => {
+      vi.advanceTimersByTime(260);
+    });
+    expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'true');
+    expect(rotorFrame.style.transform).toContain('scaleX(1)');
   });
 
   it('PlatformConnectPane shows inline SMS error alert and warns gracefully when post-login sync fails', async () => {

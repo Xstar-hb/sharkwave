@@ -1,7 +1,8 @@
 import type { PluginListenerHandle } from '@capacitor/core';
+import { DEFAULT_AUDIO_EFFECTS, EQ_BAND_FREQUENCIES } from '../lib/audioEffects';
 import { MEDIA_ALLOWED_HEADER_NAMES, sanitizeHeaders } from '../lib/proxyUtils';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
-import type { AudioQuality, PlayMode, Track } from '../types/music';
+import type { AudioEffectsConfig, AudioQuality, PlayMode, Track } from '../types/music';
 import {
   LocalAudio,
   VinylAudio,
@@ -136,6 +137,15 @@ export class AudioEngine {
   private lastHapticAt = 0;
   private wheelSoundEnabled = true;
   private tickAudioCtx: AudioContext | null = null;
+  private audioEffects: AudioEffectsConfig = {
+    ...DEFAULT_AUDIO_EFFECTS,
+    eqBands: [...DEFAULT_AUDIO_EFFECTS.eqBands],
+  };
+  private webFadeTimer: number | null = null;
+  private webFxCtx: AudioContext | null = null;
+  private webFxSource: MediaElementAudioSourceNode | null = null;
+  private webEqFilters: BiquadFilterNode[] = [];
+  private webCompressor: DynamicsCompressorNode | null = null;
   private gravityHandle: PluginListenerHandle | null = null;
   private gravityOpEpoch = 0;
   private readonly gravityListeners = new Set<(tiltDeg: number) => void>();
@@ -215,13 +225,23 @@ export class AudioEngine {
         Number.isFinite(el.duration) && el.duration > 0
           ? el.duration
           : this.currentTrack?.duration || 0;
+      const curTime = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+      const fadeSec = this.audioEffects.crossfadeSec;
+      if (fadeSec > 0 && duration > fadeSec * 2 && !el.paused && this.webFadeTimer === null) {
+        const remaining = duration - curTime;
+        if (remaining > 0 && remaining <= fadeSec) {
+          el.volume = Math.max(0.05, Math.min(1, remaining / fadeSec));
+        }
+      }
       this.emitTime({
-        currentTime: Number.isFinite(el.currentTime) ? el.currentTime : 0,
+        currentTime: curTime,
         duration,
       });
     };
     const onEnded = () => {
       if (!this.acceptingPlaybackEvents) return;
+      this.cancelWebFade();
+      el.volume = 1;
       this.emitState(false);
       this.emitEnded();
     };
@@ -351,8 +371,10 @@ export class AudioEngine {
       return;
     }
 
+    this.cancelWebFade();
     if (this.audioEl) {
       this.audioEl.pause();
+      this.audioEl.volume = 1;
     }
   }
 
@@ -420,10 +442,23 @@ export class AudioEngine {
     }
 
     this.updateWebMediaSession(track);
+    this.maybeAttachWebAudioFx(el, playbackUrl);
+    if (this.webFxCtx && this.webFxCtx.state === 'suspended') {
+      void this.webFxCtx.resume().catch(() => {});
+    }
+    this.syncWebFxNodes();
+
+    const fadeSec = this.audioEffects.crossfadeSec;
+    el.volume = fadeSec > 0 ? 0.08 : 1;
 
     try {
       await el.play();
+      if (fadeSec > 0 && this.playbackEpoch === epoch) {
+        this.startWebFadeIn(el, fadeSec);
+      }
     } catch (err) {
+      this.cancelWebFade();
+      el.volume = 1;
       if (this.playbackEpoch !== epoch) {
         return;
       }
@@ -450,6 +485,9 @@ export class AudioEngine {
     if (!el.src && !this.currentWebSrc) {
       return;
     }
+    if (this.webFxCtx && this.webFxCtx.state === 'suspended') {
+      void this.webFxCtx.resume().catch(() => {});
+    }
     try {
       await el.play();
     } catch (err) {
@@ -470,6 +508,10 @@ export class AudioEngine {
       return;
     }
 
+    this.cancelWebFade();
+    if (this.audioEl) {
+      this.audioEl.volume = 1;
+    }
     this.audioEl?.pause();
   }
 
@@ -497,6 +539,10 @@ export class AudioEngine {
         : this.lastKnownDuration;
     const target = knownDuration > 0 ? Math.min(rawSec, knownDuration) : rawSec;
 
+    this.cancelWebFade();
+    if (this.audioEl) {
+      this.audioEl.volume = 1;
+    }
     try {
       el.currentTime = target;
     } catch {
@@ -914,6 +960,143 @@ export class AudioEngine {
       .catch(() => {});
   }
 
+  async applyAudioEffects(cfg: AudioEffectsConfig): Promise<void> {
+    this.audioEffects = {
+      ...cfg,
+      eqBands: [...cfg.eqBands] as [number, number, number, number, number],
+    };
+    if (cfg.crossfadeSec <= 0) {
+      this.cancelWebFade();
+      if (this.audioEl) {
+        this.audioEl.volume = 1;
+      }
+    }
+    if (this.checkNative()) {
+      if (typeof this.vinylAudio.updateAudioEffects === 'function') {
+        const effectiveBands = cfg.eqEnabled ? [...cfg.eqBands] : [0, 0, 0, 0, 0];
+        await this.vinylAudio
+          .updateAudioEffects({
+            eqBands: effectiveBands,
+            spatialAudio: cfg.spatialAudio,
+            concertHall: cfg.concertHall,
+            stereoReverb: cfg.stereoReverb,
+            compressor: cfg.compressor,
+            volumeNormalize: cfg.volumeNormalize,
+            crossfadeSec: cfg.crossfadeSec,
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    if (this.audioEl && this.currentWebSrc) {
+      this.maybeAttachWebAudioFx(this.audioEl, this.currentWebSrc);
+    }
+    this.syncWebFxNodes();
+  }
+
+  private cancelWebFade(): void {
+    if (this.webFadeTimer !== null) {
+      window.clearInterval(this.webFadeTimer);
+      this.webFadeTimer = null;
+    }
+  }
+
+  private startWebFadeIn(el: HTMLAudioElement, fadeSec: number): void {
+    this.cancelWebFade();
+    const durationMs = Math.max(200, fadeSec * 1000);
+    const startAt = Date.now();
+    this.webFadeTimer = window.setInterval(() => {
+      if (el.paused) {
+        this.cancelWebFade();
+        el.volume = 1;
+        return;
+      }
+      const t = Math.min(1, (Date.now() - startAt) / durationMs);
+      el.volume = Math.max(0.08, Math.sin(t * Math.PI * 0.5));
+      if (t >= 1) {
+        el.volume = 1;
+        this.cancelWebFade();
+      }
+    }, 32);
+  }
+
+  private isSameOriginOrLocalUrl(url: string): boolean {
+    if (!url) return false;
+    if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('/')) {
+      return true;
+    }
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      return Boolean(origin) && new URL(url, origin).origin === origin;
+    } catch {
+      return false;
+    }
+  }
+
+  private hasActiveWebFx(cfg: AudioEffectsConfig): boolean {
+    return (
+      (cfg.eqEnabled && cfg.eqBands.some((b) => b !== 0)) ||
+      cfg.compressor ||
+      cfg.volumeNormalize
+    );
+  }
+
+  private maybeAttachWebAudioFx(el: HTMLAudioElement, src: string): void {
+    if (this.webFxSource || !this.hasActiveWebFx(this.audioEffects)) return;
+    if (!this.isSameOriginOrLocalUrl(src)) return;
+    if (typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
+      const source = ctx.createMediaElementSource(el);
+      const filters = EQ_BAND_FREQUENCIES.map((freq, idx) => {
+        const node = ctx.createBiquadFilter();
+        node.type = idx === 0 ? 'lowshelf' : idx === EQ_BAND_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
+        node.frequency.value = freq;
+        node.Q.value = 1.0;
+        node.gain.value = 0;
+        return node;
+      });
+      const compressor = ctx.createDynamicsCompressor();
+      let cursor: AudioNode = source;
+      for (const f of filters) {
+        cursor.connect(f);
+        cursor = f;
+      }
+      cursor.connect(compressor);
+      compressor.connect(ctx.destination);
+      this.webFxCtx = ctx;
+      this.webFxSource = source;
+      this.webEqFilters = filters;
+      this.webCompressor = compressor;
+    } catch {
+      // Ignore Web Audio graph failures on restricted browsers
+    }
+  }
+
+  private syncWebFxNodes(): void {
+    if (!this.webFxCtx) return;
+    const cfg = this.audioEffects;
+    this.webEqFilters.forEach((node, idx) => {
+      node.gain.value = cfg.eqEnabled ? cfg.eqBands[idx] ?? 0 : 0;
+    });
+    if (this.webCompressor) {
+      if (cfg.compressor || cfg.volumeNormalize) {
+        this.webCompressor.threshold.value = cfg.compressor ? -24 : -14;
+        this.webCompressor.ratio.value = cfg.compressor ? 4 : 2;
+      } else {
+        this.webCompressor.threshold.value = 0;
+        this.webCompressor.ratio.value = 1;
+      }
+    }
+  }
+
   async getNativeState(): Promise<VinylAudioNativeState | null> {
     if (!this.checkNative() || typeof this.vinylAudio.getState !== 'function') {
       return null;
@@ -963,11 +1146,24 @@ export class AudioEngine {
   }
 
   dispose(): void {
+    this.cancelWebFade();
     this.audioEventCleanup?.();
     this.audioEventCleanup = null;
-    this.audioEl?.pause();
+    if (this.audioEl) {
+      this.audioEl.pause();
+      this.audioEl.volume = 1;
+    }
     this.audioEl = null;
     this.currentWebSrc = '';
+    try {
+      void this.webFxCtx?.close();
+    } catch {
+      // Ignore
+    }
+    this.webFxCtx = null;
+    this.webFxSource = null;
+    this.webEqFilters = [];
+    this.webCompressor = null;
 
     for (const handle of this.nativeHandles) {
       void handle.remove();
