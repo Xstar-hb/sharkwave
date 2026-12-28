@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
@@ -22,6 +23,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.lang.ref.WeakReference
 
 class PlatformWebLoginDialog(
     private val activity: Activity,
@@ -32,8 +34,10 @@ class PlatformWebLoginDialog(
     private val handler = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
     private var webView: WebView? = null
+    private var pendingPopupWebView: WebView? = null
     private var finished = false
     private var reachedYqq = false
+    private var warmupStarted = false
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -43,6 +47,7 @@ class PlatformWebLoginDialog(
                 completeWithCookie(captured)
                 return
             }
+            maybeTriggerQqWarmup()
             handler.postDelayed(this, 750L)
         }
     }
@@ -68,7 +73,7 @@ class PlatformWebLoginDialog(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.parseColor("#14151B"))
-            val padH = dp(14)
+            val padH = dp(12)
             val padV = dp(8)
             setPadding(padH, padV, padH, padV)
         }
@@ -96,6 +101,23 @@ class PlatformWebLoginDialog(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
+        val pwdBtn = if (platform == "qq") {
+            Button(activity).apply {
+                text = "账密登录"
+                setTextColor(Color.parseColor("#93C5FD"))
+                setBackgroundColor(Color.TRANSPARENT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setOnClickListener {
+                    webView?.evaluateJavascript(
+                        "window.pt&&window.pt.plogin&&window.pt.plogin.switchpwd?window.pt.plogin.switchpwd():void 0;",
+                        null,
+                    )
+                }
+            }
+        } else {
+            null
+        }
+
         val confirmBtn = Button(activity).apply {
             text = "读取登录"
             setTextColor(Color.parseColor("#34D399"))
@@ -113,6 +135,9 @@ class PlatformWebLoginDialog(
 
         bar.addView(cancelBtn)
         bar.addView(titleView)
+        if (pwdBtn != null) {
+            bar.addView(pwdBtn)
+        }
         bar.addView(confirmBtn)
         root.addView(bar)
 
@@ -126,9 +151,80 @@ class PlatformWebLoginDialog(
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            settings.userAgentString = MOBILE_UA
-            settings.setSupportMultipleWindows(false)
-            webChromeClient = WebChromeClient()
+            settings.userAgentString = if (platform == "kugou") DESKTOP_UA else WEBVIEW_MOBILE_UA
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?,
+                ): Boolean {
+                    val parentWebView = view ?: return false
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    if (finished || activity.isFinishing || activity.isDestroyed) {
+                        return false
+                    }
+                    pendingPopupWebView?.let { prev ->
+                        prev.stopLoading()
+                        prev.destroy()
+                        pendingPopupWebView = null
+                    }
+                    val tempPopup = WebView(activity)
+                    pendingPopupWebView = tempPopup
+                    var handled = false
+                    val dispatchPopupUri: (Uri?) -> Boolean = { popupUri ->
+                        if (handled || popupUri == null) {
+                            true
+                        } else {
+                            handled = true
+                            val active = !finished && !activity.isFinishing && !activity.isDestroyed
+                            if (active) {
+                                val scheme = popupUri.scheme?.lowercase().orEmpty()
+                                if (scheme == "http" || scheme == "https") {
+                                    parentWebView.loadUrl(popupUri.toString())
+                                } else {
+                                    handleCustomUri(popupUri)
+                                }
+                            }
+                            if (pendingPopupWebView === tempPopup) {
+                                pendingPopupWebView = null
+                            }
+                            handler.post {
+                                try {
+                                    tempPopup.stopLoading()
+                                    tempPopup.destroy()
+                                } catch (_: Exception) {
+                                    // Ignore already-destroyed popup WebView
+                                }
+                            }
+                            true
+                        }
+                    }
+                    tempPopup.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            v: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean = dispatchPopupUri(request?.url)
+
+                        override fun onPageStarted(
+                            view: WebView?,
+                            url: String?,
+                            favicon: android.graphics.Bitmap?,
+                        ) {
+                            if (url != null) {
+                                dispatchPopupUri(Uri.parse(url))
+                            }
+                        }
+                    }
+                    transport.webView = tempPopup
+                    resultMsg.sendToTarget()
+                    return true
+                }
+            }
+
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return false
@@ -140,10 +236,15 @@ class PlatformWebLoginDialog(
                     if (url != null && url.contains("y.qq.com", ignoreCase = true)) {
                         reachedYqq = true
                     }
+                    if (platform == "qq" && url != null && url.contains("xui.ptlogin2.qq.com", ignoreCase = true)) {
+                        injectQqFirstTapBridge(view)
+                    }
                     val captured = captureReadyCookie(manual = false)
                     if (captured != null) {
                         completeWithCookie(captured)
+                        return
                     }
+                    maybeTriggerQqWarmup()
                 }
             }
         }
@@ -155,7 +256,13 @@ class PlatformWebLoginDialog(
         root.addView(wv)
         dlg.setContentView(root)
         dlg.setOnDismissListener {
+            clearActiveDialogRef(this)
             handler.removeCallbacks(pollRunnable)
+            pendingPopupWebView?.let { popup ->
+                popup.stopLoading()
+                popup.destroy()
+            }
+            pendingPopupWebView = null
             webView?.let { active ->
                 active.stopLoading()
                 (active.parent as? ViewGroup)?.removeView(active)
@@ -170,19 +277,19 @@ class PlatformWebLoginDialog(
 
         dialog = dlg
         webView = wv
+        setActiveDialogRef(this)
         dlg.show()
 
-        // Clear stale cookies before loading so re-login after logout/expiry never loops on old tokens
-        cookieManager.removeAllCookies {
-            cookieManager.flush()
-            if (!finished && !activity.isFinishing && !activity.isDestroyed) {
-                wv.loadUrl(startUrlFor(platform))
-                handler.postDelayed(pollRunnable, 1200L)
-            }
+        // Clear only the active platform's stale cookies so other platforms remain connected
+        clearPlatformCookies(cookieManager)
+        if (!finished && !activity.isFinishing && !activity.isDestroyed) {
+            wv.loadUrl(startUrlFor(platform))
+            handler.postDelayed(pollRunnable, 1200L)
         }
     }
 
     fun dismiss() {
+        clearActiveDialogRef(this)
         handler.removeCallbacks(pollRunnable)
         val dlg = dialog
         dialog = null
@@ -195,20 +302,125 @@ class PlatformWebLoginDialog(
         }
     }
 
+    private fun clearPlatformCookies(cookieManager: CookieManager) {
+        val clearDomains = domainsFor(platform)
+        for (domain in clearDomains) {
+            val raw = cookieManager.getCookie(domain) ?: continue
+            val host = Uri.parse(domain).host.orEmpty()
+            for (part in raw.split(";")) {
+                val eq = part.indexOf('=')
+                if (eq > 0) {
+                    val key = part.substring(0, eq).trim()
+                    if (key.isNotEmpty()) {
+                        val expired = "$key=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/"
+                        cookieManager.setCookie(domain, expired)
+                        if (host.contains('.')) {
+                            val rootDomain = host.substringAfter('.')
+                            cookieManager.setCookie(domain, "$expired; Domain=.$rootDomain")
+                        }
+                    }
+                }
+            }
+        }
+        cookieManager.flush()
+    }
+
+    private fun injectQqFirstTapBridge(view: WebView?) {
+        view?.evaluateJavascript(
+            """
+            (function(){
+              if (window.__sharkwaveOnekeyBound) return;
+              window.__sharkwaveOnekeyBound = true;
+              var waitingLaunch = false;
+              function bindOneKeyFirstTap(){
+                var btn = document.getElementById('onekey');
+                if (!btn || btn.__swBound) return;
+                btn.__swBound = true;
+                btn.addEventListener('click', function(ev){
+                  var pl = window.pt && window.pt.plogin;
+                  if (pl && pl.showOneKey && pl.showOneKey.ever && typeof pl.doOneKey === 'function') {
+                    return;
+                  }
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  if (waitingLaunch) return;
+                  waitingLaunch = true;
+                  btn.textContent = '正在拉起手机 QQ...';
+                  var tries = 0;
+                  var timer = setInterval(function(){
+                    tries++;
+                    var p = window.pt && window.pt.plogin;
+                    if (p && typeof p.doOneKey === 'function') {
+                      clearInterval(timer);
+                      waitingLaunch = false;
+                      p.doOneKey();
+                      setTimeout(function(){ btn.textContent = '一键登录'; }, 3000);
+                    } else if (tries >= 30) {
+                      clearInterval(timer);
+                      waitingLaunch = false;
+                      btn.textContent = '一键登录';
+                    }
+                  }, 80);
+                }, true);
+              }
+              bindOneKeyFirstTap();
+              setTimeout(bindOneKeyFirstTap, 250);
+              setTimeout(bindOneKeyFirstTap, 800);
+            })();
+            """.trimIndent(),
+            null,
+        )
+    }
+
+    private fun maybeTriggerQqWarmup() {
+        if (platform != "qq" || warmupStarted || finished) return
+        val map = collectMergedCookieMap()
+        val hasUin = !map["uin"].isNullOrBlank() || !map["p_uin"].isNullOrBlank() || !map["wxuin"].isNullOrBlank()
+        val hasMusicKey = !map["qqmusic_key"].isNullOrBlank() || !map["qm_keyst"].isNullOrBlank()
+        if (hasUin && !map["p_skey"].isNullOrBlank() && !hasMusicKey && reachedYqq) {
+            warmupStarted = true
+            handler.postDelayed({
+                if (!finished && !activity.isFinishing && !activity.isDestroyed) {
+                    webView?.loadUrl("https://y.qq.com/n/ryqq/profile")
+                }
+            }, 600L)
+        }
+    }
+
+    private fun rewriteQqSchemeCallback(uri: Uri): Uri {
+        val raw = uri.toString()
+        val cleaned = raw
+            .replace(Regex("([?&])schemacallback=[^&#]*"), "$1")
+            .replace("&&", "&")
+            .replace("?&", "?")
+            .trimEnd('&', '?')
+        val sep = if ('?' in cleaned) '&' else '?'
+        return Uri.parse("${cleaned}${sep}schemacallback=${Uri.encode("sharkwaveqq://callback")}")
+    }
+
     private fun handleCustomUri(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "javascript") {
             return false
         }
+        if (scheme == "sharkwaveqq") {
+            onExternalCallbackUri(uri)
+            return true
+        }
+        val targetUri = if (scheme == "wtloginmqq" || scheme == "wtloginmqq3") {
+            rewriteQqSchemeCallback(uri)
+        } else {
+            uri
+        }
         return try {
             val intent = if (scheme == "intent") {
-                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                Intent.parseUri(targetUri.toString(), Intent.URI_INTENT_SCHEME).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                     component = null
                     selector = null
                 }
             } else {
-                Intent(Intent.ACTION_VIEW, uri).apply {
+                Intent(Intent.ACTION_VIEW, targetUri).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                 }
             }
@@ -222,8 +434,8 @@ class PlatformWebLoginDialog(
     }
 
     private fun startUrlFor(platform: String): String = when (platform) {
-        "qq" -> "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1&display=mobile"
-        "kugou" -> "https://m.kugou.com/"
+        "qq" -> "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1%26surl%3Dhttps%253A%252F%252Fy.qq.com%252Fn%252Fryqq%252Fprofile&state=sharkwave&display=mobile"
+        "kugou" -> "https://www.kugou.com/"
         else -> "https://music.163.com/m/login"
     }
 
@@ -233,6 +445,10 @@ class PlatformWebLoginDialog(
             "https://c.y.qq.com",
             "https://u.y.qq.com",
             "https://qq.com",
+            "https://ptlogin2.qq.com",
+            "https://xui.ptlogin2.qq.com",
+            "https://ssl.ptlogin2.qq.com",
+            "https://graph.qq.com",
         )
         "kugou" -> listOf(
             "https://m.kugou.com",
@@ -281,7 +497,6 @@ class PlatformWebLoginDialog(
                 if (hasUin && hasMusicKey) {
                     true
                 } else {
-                    // Only allow p_skey fallback on explicit manual confirmation after reaching y.qq.com
                     manual && reachedYqq && hasUin && !map["p_skey"].isNullOrBlank()
                 }
             }
@@ -319,7 +534,87 @@ class PlatformWebLoginDialog(
     }
 
     companion object {
-        private const val MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        private const val WEBVIEW_MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A.240805.005; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36"
+        private const val DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+        @Volatile
+        private var activeDialogRef: WeakReference<PlatformWebLoginDialog>? = null
+
+        private fun setActiveDialogRef(dlg: PlatformWebLoginDialog) {
+            activeDialogRef = WeakReference(dlg)
+        }
+
+        private fun clearActiveDialogRef(dlg: PlatformWebLoginDialog) {
+            if (activeDialogRef?.get() === dlg) {
+                activeDialogRef = null
+            }
+        }
+
+        @JvmStatic
+        fun onExternalCallbackUri(callbackUri: Uri?): Boolean {
+            if (callbackUri == null) return false
+            val dlg = activeDialogRef?.get() ?: return false
+            if (dlg.platform != "qq" || dlg.finished || dlg.activity.isFinishing || dlg.activity.isDestroyed) {
+                return false
+            }
+            val raw = callbackUri.toString().trim()
+            val candidate = if (raw.startsWith("sharkwaveqq://", ignoreCase = true)) {
+                val queryParam = callbackUri.getQueryParameter("url")
+                    ?: callbackUri.getQueryParameter("jump")
+                if (!queryParam.isNullOrBlank()) {
+                    queryParam.trim()
+                } else {
+                    var tail = raw.substring("sharkwaveqq://".length).trim()
+                    if (tail.startsWith("callback/", ignoreCase = true)) {
+                        tail = tail.substring("callback/".length).trim()
+                    } else if (tail.startsWith("callback", ignoreCase = true)) {
+                        tail = tail.substring("callback".length).trimStart('/', '?', '&')
+                    }
+                    val decodedTail = if (
+                        tail.startsWith("https%3A", ignoreCase = true) ||
+                        tail.startsWith("http%3A", ignoreCase = true)
+                    ) {
+                        Uri.decode(tail)
+                    } else {
+                        tail
+                    }
+                    when {
+                        decodedTail.startsWith("https://", ignoreCase = true) -> decodedTail
+                        decodedTail.startsWith("ssl.ptlogin2.qq.com", ignoreCase = true) ||
+                            decodedTail.startsWith("xui.ptlogin2.qq.com", ignoreCase = true) ||
+                            decodedTail.startsWith("ptlogin2.qq.com", ignoreCase = true) ||
+                            decodedTail.startsWith("graph.qq.com", ignoreCase = true) ||
+                            decodedTail.startsWith("y.qq.com", ignoreCase = true) -> "https://$decodedTail"
+                        else -> null
+                    }
+                }
+            } else {
+                null
+            }?.trim() ?: return false
+
+            val parsedTarget = try {
+                Uri.parse(candidate)
+            } catch (_: Exception) {
+                return false
+            }
+            val targetHost = parsedTarget.host?.lowercase().orEmpty()
+            val hasUnsafeAuthority =
+                parsedTarget.userInfo != null || candidate.contains('\\')
+            val isAllowedQqHost =
+                !hasUnsafeAuthority &&
+                parsedTarget.scheme?.equals("https", ignoreCase = true) == true &&
+                (targetHost == "qq.com" || targetHost.endsWith(".qq.com"))
+            if (!isAllowedQqHost) {
+                return false
+            }
+            dlg.handler.post {
+                if (!dlg.finished && !dlg.activity.isFinishing && !dlg.activity.isDestroyed) {
+                    dlg.webView?.loadUrl(candidate)
+                }
+            }
+            return true
+        }
     }
 }

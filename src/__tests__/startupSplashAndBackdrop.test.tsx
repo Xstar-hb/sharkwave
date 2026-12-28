@@ -6,7 +6,9 @@ import { PlatformConnectPane } from '../components/drawers/PlatformConnectPane';
 import { CoverFlowStage } from '../components/stage/CoverFlowStage';
 import { FluidRippleBackdrop } from '../components/stage/FluidRippleBackdrop';
 import { StartupSplashOverlay } from '../components/stage/StartupSplashOverlay';
+import { CELESTIAL_STARDUST_DOTS, paintHalfVinylRotor } from '../lib/splashRotorPainter';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
+import * as httpBridge from '../plugins/httpBridge';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
 import type { AlbumCard } from '../types/music';
@@ -65,7 +67,11 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     vi.restoreAllMocks();
   });
 
-  it('prevents startup video play-button flash with pure black poster + opacity gate and spins half-vinyl rotor until 点击进入', () => {
+  it('prevents startup video play-button flash with pure black poster + opacity gate, plays startup haptics, and shows stardust orbit', () => {
+    const startHapticSpy = vi.spyOn(audioEngine, 'playStartupHaptics').mockImplementation(() => {});
+    const cancelHapticSpy = vi
+      .spyOn(audioEngine, 'cancelStartupHaptics')
+      .mockImplementation(() => {});
     const onEnter = vi.fn();
     render(<StartupSplashOverlay open={true} onEnter={onEnter} />);
 
@@ -74,10 +80,14 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(video.getAttribute('poster')).toMatch(/^data:image\/gif;base64,/);
     expect(video.className).toContain('startup-video-clean');
     expect(video.className).toContain('opacity-0');
+    expect(screen.getByTestId('startup-celestial-field')).toBeInTheDocument();
+    expect(screen.getAllByTestId('startup-stardust-dot')).toHaveLength(18);
 
-    // Video reveals cleanly on playing event
+    // Video reveals cleanly on playing event and triggers rhythmic startup waveform haptics once
+    fireEvent.playing(video);
     fireEvent.playing(video);
     expect(video.className).toContain('opacity-100');
+    expect(startHapticSpy).toHaveBeenCalledTimes(1);
 
     const enterBtn = screen.getByTestId('startup-enter-btn') as HTMLButtonElement;
     const rotorCanvas = screen.getByTestId('startup-vinyl-rotor');
@@ -93,9 +103,10 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(rotorCanvas).toHaveClass('startup-vinyl-spin');
     expect(rotorCanvas).toHaveStyle({ animationPlayState: 'running' });
 
-    // Double clicking triggers onEnter strictly once
+    // Double clicking triggers cancelStartupHaptics and invokes onEnter strictly once
     fireEvent.click(enterBtn);
     fireEvent.click(enterBtn);
+    expect(cancelHapticSpy).toHaveBeenCalled();
     act(() => {
       vi.advanceTimersByTime(500);
     });
@@ -299,5 +310,196 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
 
     expect(screen.getByRole('button', { name: '直接登录QQ音乐' })).toBeInTheDocument();
     expect(screen.getByTestId('direct-login-card')).not.toHaveTextContent('官方授权页');
+  });
+
+  it('PlatformConnectPane renders inline SMS verification form for KuGou and logs in without WebView traps', async () => {
+    const httpSpy = vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async (cfg) => {
+      if (cfg.url.includes('send_mobile_code')) {
+        return { status: 200, headers: {}, data: { status: 1, msg: '短信验证码已发送' } as never };
+      }
+      if (cfg.url.includes('login_by_verifycode')) {
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            status: 1,
+            data: { userid: 665544, token: 'kg-sms-ok', nickname: '酷狗海浪' },
+          } as never,
+        };
+      }
+      return { status: 200, headers: {}, data: { data: { info: [] } } as never };
+    });
+
+    const onAccountConnected = vi.fn();
+    const onStatusMessage = vi.fn();
+    render(
+      <PlatformConnectPane
+        platform="kugou"
+        account={undefined}
+        isActiveScope={false}
+        onAccountConnected={onAccountConnected}
+        onAccountSynced={vi.fn()}
+        onAccountLogout={vi.fn()}
+        onSelectScope={vi.fn()}
+        onStatusMessage={onStatusMessage}
+      />,
+    );
+
+    expect(screen.getByTestId('kugou-sms-login-card')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '手机号登录' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '扫码备用' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('酷狗手机号'), { target: { value: '13900139000' } });
+    fireEvent.click(screen.getByRole('button', { name: '获取验证码' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onStatusMessage).toHaveBeenCalledWith('短信验证码已发送');
+    expect(screen.getByRole('button', { name: '60s 后重发' })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('短信验证码'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: '登录酷狗' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(httpSpy).toHaveBeenCalled();
+    expect(onAccountConnected).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platform: 'kugou',
+        uid: '665544',
+        token: 'kg-sms-ok',
+        loginMethod: 'sms',
+      }),
+      undefined,
+    );
+  });
+
+  it('paintHalfVinylRotor renders fallback single-sawtooth rotor, resets canvas black on read error, and keeps square stardust wrappers', () => {
+    expect(paintHalfVinylRotor(null, null)).toBe(false);
+    expect(CELESTIAL_STARDUST_DOTS).toHaveLength(18);
+    expect(CELESTIAL_STARDUST_DOTS.every((dot) => dot.radiusPct >= 36)).toBe(true);
+
+    const makeMockCtx = (throwOnGetImageData: boolean) => {
+      const fillRect = vi.fn();
+      const drawImage = vi.fn();
+      const gradient = { addColorStop: vi.fn() };
+      return {
+        fillRect,
+        drawImage,
+        ctx: {
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          clearRect: vi.fn(),
+          save: vi.fn(),
+          restore: vi.fn(),
+          beginPath: vi.fn(),
+          arc: vi.fn(),
+          clip: vi.fn(),
+          fillRect,
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          closePath: vi.fn(),
+          createLinearGradient: vi.fn(() => gradient),
+          drawImage,
+          getImageData: vi.fn(() => {
+            if (throwOnGetImageData) {
+              throw new DOMException('Blocked by CORS', 'SecurityError');
+            }
+            return { data: new Uint8ClampedArray(720 * 720 * 4) };
+          }),
+          putImageData: vi.fn(),
+        } as unknown as CanvasRenderingContext2D,
+      };
+    };
+
+    const fallbackMock = makeMockCtx(false);
+    const canvasFallback = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => fallbackMock.ctx),
+    } as unknown as HTMLCanvasElement;
+    expect(paintHalfVinylRotor(canvasFallback, null)).toBe(false);
+    expect(fallbackMock.fillRect).toHaveBeenCalledWith(0, 0, 720, 720);
+
+    const errMock = makeMockCtx(true);
+    const canvasWithVideo = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => errMock.ctx),
+    } as unknown as HTMLCanvasElement;
+    const settledVideo = {
+      videoWidth: 3840,
+      videoHeight: 2160,
+      currentTime: 2.5,
+      ended: false,
+    } as unknown as HTMLVideoElement;
+    expect(paintHalfVinylRotor(canvasWithVideo, settledVideo)).toBe(false);
+    expect(errMock.drawImage).toHaveBeenCalledTimes(1);
+    expect(errMock.fillRect).toHaveBeenCalledTimes(2);
+
+    const { container } = render(<StartupSplashOverlay open={true} onEnter={vi.fn()} />);
+    const ringA = container.querySelector('.startup-stardust-orbit-a') as HTMLElement | null;
+    const ringB = container.querySelector('.startup-stardust-orbit-b') as HTMLElement | null;
+    expect(ringA?.parentElement?.style.aspectRatio).toBe('1 / 1');
+    expect(ringB?.parentElement?.style.aspectRatio).toBe('1 / 1');
+    expect(ringA?.parentElement?.style.marginTop).toBe('');
+  });
+
+  it('PlatformConnectPane shows inline SMS error alert and warns gracefully when post-login sync fails', async () => {
+    vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async (cfg) => {
+      if (cfg.url.includes('send_mobile_code')) {
+        return { status: 200, headers: {}, data: { status: 0, msg: '发送过于频繁' } as never };
+      }
+      if (cfg.url.includes('login_by_verifycode')) {
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            status: 1,
+            data: { userid: 665599, token: 'kg-sms-warn', nickname: '酷狗海浪' },
+          } as never,
+        };
+      }
+      throw new Error('歌单服务维护中');
+    });
+
+    const onAccountConnected = vi.fn();
+    const onStatusMessage = vi.fn();
+    render(
+      <PlatformConnectPane
+        platform="kugou"
+        account={undefined}
+        isActiveScope={false}
+        onAccountConnected={onAccountConnected}
+        onAccountSynced={vi.fn()}
+        onAccountLogout={vi.fn()}
+        onSelectScope={vi.fn()}
+        onStatusMessage={onStatusMessage}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('酷狗手机号'), { target: { value: '13900139000' } });
+    fireEvent.click(screen.getByRole('button', { name: '获取验证码' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('发送过于频繁');
+
+    fireEvent.change(screen.getByLabelText('短信验证码'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: '登录酷狗' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(onAccountConnected).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: '665599', platform: 'kugou' }),
+      undefined,
+    );
+    expect(onStatusMessage).toHaveBeenCalledWith(
+      expect.stringContaining('酷狗已登录，但歌单同步未完成'),
+    );
   });
 });

@@ -5,7 +5,9 @@ import {
   fetchKuGouLyric,
   fetchKuGouSongUrl,
   loginKuGouWithCookie,
+  loginKuGouWithSmsCode,
   pollKuGouQr,
+  sendKuGouSmsCode,
   syncKuGouAccount,
 } from './kugouService';
 import {
@@ -39,6 +41,7 @@ import type {
 export * from './types';
 export { fetchFullAlbumDetails, type HydratedAlbumInfo } from './albumDetailService';
 export { fetchNeteasePlaylistCard, fetchQQPlaylistCard };
+export { sendKuGouSmsCode, loginKuGouWithSmsCode };
 
 export async function createPlatformQr(
   platform: CloudPlatformId,

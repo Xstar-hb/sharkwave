@@ -1,6 +1,8 @@
 package com.sonra.app;
 
+import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Display;
@@ -22,6 +24,24 @@ public class MainActivity extends BridgeActivity {
         configureWebViewForMedia();
         applyImmersiveFullscreen();
         applyHighRefreshRate();
+        handleAuthCallbackIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthCallbackIntent(intent);
+    }
+
+    private void handleAuthCallbackIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        Uri data = intent.getData();
+        if (data != null && "sharkwaveqq".equalsIgnoreCase(data.getScheme())) {
+            VinylAudioPlugin.dispatchExternalAuthCallback(data);
+        }
     }
 
     private void configureWebViewForMedia() {

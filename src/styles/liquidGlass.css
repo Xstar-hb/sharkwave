@@ -439,7 +439,7 @@
   }
 
   .apple-liquid-dock:not(.apple-liquid-dock--island) {
-    height: 46px;
+    height: 44px;
   }
 }
 
@@ -460,6 +460,8 @@
   .vinyl-eq-bar,
   .vinyl-disc-rotor,
   .startup-vinyl-spin,
+  .startup-stardust-orbit-a,
+  .startup-stardust-orbit-b,
   .acrylic-aurora-blob,
   .fluid-mesh-orbit-a,
   .fluid-mesh-orbit-b,
@@ -654,6 +656,31 @@
 .startup-vinyl-spin {
   animation: vinyl-spin 11s linear infinite;
   will-change: transform;
+}
+
+@keyframes vinyl-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.startup-stardust-orbit-a {
+  animation: vinyl-spin 42s linear infinite;
+  will-change: transform;
+}
+
+.startup-stardust-orbit-b {
+  animation: vinyl-spin-reverse 58s linear infinite;
+  will-change: transform;
+}
+
+.startup-stardust-dot {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
 }
 
 /* Suppress Android WebView / Chrome default video play-button overlay while decoding frame 0 */

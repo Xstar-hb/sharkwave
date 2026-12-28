@@ -62,8 +62,8 @@ const DockProgressGroove = memo(function DockProgressGroove({
     <div
       aria-hidden="true"
       className={[
-        'pointer-events-none absolute bottom-[2px] z-10 h-[2px] overflow-hidden rounded-full bg-white/10',
-        immersiveHidden ? 'inset-x-4' : 'inset-x-7 bottom-[3px]',
+        'pointer-events-none absolute z-10 h-[2px] overflow-hidden rounded-full bg-white/10',
+        immersiveHidden ? 'inset-x-4 bottom-[2px]' : 'inset-x-7 bottom-[3px]',
       ].join(' ')}
     >
       <div
@@ -144,7 +144,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
         {/* Bottom-left source / platform selector pill (fades out in immersive mode) */}
         <div
           className={[
-            'bottom-hud-source flex min-w-0 items-center justify-self-start transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'bottom-hud-source flex min-w-0 max-w-full overflow-hidden items-center justify-self-start transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
             immersiveHidden
               ? 'pointer-events-none translate-y-2 opacity-0'
               : 'pointer-events-auto translate-y-0 opacity-100',
@@ -154,7 +154,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
             type="button"
             aria-label="切换音源平台"
             onClick={onOpenSources}
-            className="apple-glass-pill flex h-11 items-center gap-2.5 rounded-full px-3 pr-3.5 text-left"
+            className="apple-glass-pill flex h-11 min-w-0 max-w-full items-center gap-2.5 rounded-full px-3 pr-3.5 text-left"
           >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/10 text-white/82">
               {sourceAvatarUrl ? (
@@ -167,7 +167,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                 <Disc3 className="h-3.5 w-3.5" strokeWidth={1.7} />
               )}
             </span>
-            <span className="hidden flex-col leading-tight sm:flex">
+            <span className="hidden min-w-0 flex-col leading-tight sm:flex">
               <span className="max-w-[92px] truncate text-[11.5px] font-medium text-white/90">
                 {sourceLabel}
               </span>
@@ -192,12 +192,12 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               'apple-liquid-dock flex cursor-pointer items-center justify-between',
               immersiveHidden
                 ? 'apple-liquid-dock--island h-[34px] w-[clamp(192px,26vw,246px)] gap-1.5 px-2'
-                : 'h-[54px] w-[clamp(292px,44vw,480px)] sm:w-[clamp(336px,46vw,480px)] gap-2 px-3 sm:px-3.5',
+                : 'h-[50px] w-[clamp(284px,38vw,380px)] lg:w-[clamp(320px,36vw,408px)] gap-1.5 px-2.5 sm:px-3',
             ].join(' ')}
           >
             {/* Left control cluster (hidden in compact Dynamic Island mode) */}
             {!immersiveHidden && (
-              <div className="relative z-10 flex shrink-0 items-center gap-1">
+              <div className="relative z-10 flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
                   aria-label="切换播放模式"
@@ -207,7 +207,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                     onCyclePlayMode();
                   }}
                   className={[
-                    'apple-dock-btn h-8 w-8',
+                    'apple-dock-btn h-7 w-7 sm:h-8 sm:w-8',
                     playMode !== 'sequence' ? 'text-white' : 'text-white/62',
                   ].join(' ')}
                 >
@@ -233,13 +233,13 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               }}
               className={[
                 'relative z-10 flex min-w-0 flex-1 items-center rounded-full text-left transition-opacity duration-200 hover:opacity-95 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/45',
-                immersiveHidden ? 'gap-2 py-0.5 pr-1' : 'gap-2.5 py-1 pr-2',
+                immersiveHidden ? 'gap-2 py-0.5 pr-1' : 'gap-2 py-1 pr-1',
               ].join(' ')}
             >
               <span
                 className={[
                   'relative shrink-0 overflow-hidden border border-white/18 bg-[#121318] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-all duration-400',
-                  immersiveHidden ? 'h-5 w-5 rounded-full' : 'h-9 w-9 rounded-[8px]',
+                  immersiveHidden ? 'h-5 w-5 rounded-full' : 'h-8 w-8 rounded-[7px]',
                 ].join(' ')}
               >
                 {displayArtwork ? (
@@ -321,7 +321,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onPrev();
                     }}
-                    className="apple-dock-btn h-8 w-8"
+                    className="apple-dock-btn h-7 w-7 sm:h-8 sm:w-8"
                   >
                     <SkipBack className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
                   </button>
@@ -333,13 +333,13 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onTogglePlay();
                     }}
-                    className="apple-dock-btn h-9 w-9 bg-white/10 text-white hover:bg-white/20"
+                    className="apple-dock-btn h-8 w-8 sm:h-8.5 sm:w-8.5 bg-white/10 text-white hover:bg-white/20"
                   >
                     {isPlaying ? (
-                      <Pause className="h-4 w-4 fill-current" strokeWidth={1.6} />
+                      <Pause className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-current" strokeWidth={1.6} />
                     ) : (
                       <Play
-                        className="h-4 w-4 translate-x-[1px] fill-current"
+                        className="h-3.5 w-3.5 sm:h-4 sm:w-4 translate-x-[1px] fill-current"
                         strokeWidth={1.6}
                       />
                     )}
@@ -352,12 +352,12 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onNext();
                     }}
-                    className="apple-dock-btn h-8 w-8"
+                    className="apple-dock-btn h-7 w-7 sm:h-8 sm:w-8"
                   >
                     <SkipForward className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
                   </button>
 
-                  <span aria-hidden="true" className="mx-1 h-4 w-px bg-white/14" />
+                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-white/14" />
 
                   <button
                     type="button"
@@ -366,7 +366,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onOpenQueue();
                     }}
-                    className="apple-dock-btn h-8 w-8 text-white/68 hover:text-white"
+                    className="apple-dock-btn h-7 w-7 sm:h-8 sm:w-8 text-white/68 hover:text-white"
                   >
                     <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />
                   </button>
@@ -386,16 +386,16 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
         {/* Bottom-right quick-scrub index slider pill (fades out in immersive mode) */}
         <div
           className={[
-            'bottom-hud-index flex min-w-0 items-center justify-self-end transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'bottom-hud-index flex min-w-0 max-w-full overflow-hidden items-center justify-self-end transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]',
             immersiveHidden
               ? 'pointer-events-none translate-y-2 opacity-0'
               : 'pointer-events-auto translate-y-0 opacity-100',
           ].join(' ')}
         >
-          <div className="apple-glass-pill flex h-10 items-center gap-2 rounded-full px-3">
+          <div className="apple-glass-pill flex h-9 sm:h-10 max-w-full items-center gap-1.5 rounded-full px-2.5 sm:px-3">
             <span
               data-testid="dock-index-readout"
-              className="min-w-[44px] text-center text-[11px] font-medium tracking-wider text-white/78 tabular-nums"
+              className="min-w-[40px] sm:min-w-[44px] text-center text-[11px] font-medium tracking-wider text-white/78 tabular-nums"
             >
               {displayCurrent} / {displayTotal}
             </span>
@@ -405,7 +405,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               aria-label="上一张唱片"
               disabled={safeCount <= 1 || safeCurrentIdx <= 0}
               onClick={() => onScrubIndex(Math.max(0, safeCurrentIdx - 1))}
-              className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 md:inline-flex"
+              className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 lg:inline-flex"
             >
               <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>
@@ -419,7 +419,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               value={safeCurrentIdx}
               disabled={safeCount <= 1}
               onChange={(e) => onScrubIndex(Number(e.target.value))}
-              className="apple-glass-range hidden w-16 min-[740px]:block sm:w-20 lg:w-24 disabled:opacity-35"
+              className="apple-glass-range hidden w-12 min-[740px]:block sm:w-14 lg:w-20 disabled:opacity-35"
             />
 
             <button
@@ -427,7 +427,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               aria-label="下一张唱片"
               disabled={safeCount <= 1 || safeCurrentIdx >= safeCount - 1}
               onClick={() => onScrubIndex(Math.min(safeCount - 1, safeCurrentIdx + 1))}
-              className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 md:inline-flex"
+              className="hidden h-5 w-5 items-center justify-center rounded-full text-white/55 transition-colors hover:text-white disabled:opacity-30 lg:inline-flex"
             >
               <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.8} />
             </button>

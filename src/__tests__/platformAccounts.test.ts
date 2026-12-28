@@ -22,8 +22,18 @@ import {
   createKuGouQr,
   fetchKuGouLyric,
   fetchKuGouSongUrl,
+  loginKuGouWithSmsCode,
   pollKuGouQr,
+  sendKuGouSmsCode,
+  syncKuGouAccount,
 } from '../services/platforms/kugouService';
+import {
+  createKuGouLiteDevice,
+  kugouAes256CbcDecrypt,
+  kugouAes256CbcEncrypt,
+  kugouRsaNoPaddingHex,
+  signatureKuGouLiteAndroid,
+} from '../services/platforms/kugouSmsAuth';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 
@@ -313,5 +323,128 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
       })),
     );
     expect(kgLrc).toContain('[00:12.00]海风吹过黑胶唱片');
+  });
+
+  it('signs KuGou Concept/Lite SMS requests, handles risk control/fallback hosts, and syncs Lite playlists', async () => {
+    const dev = createKuGouLiteDevice('unit-seed-1');
+    expect(dev.guid).toMatch(/^[0-9a-f]{32}$/);
+    expect(dev.mid).toMatch(/^\d+$/);
+
+    const enc = kugouAes256CbcEncrypt({ mobile: '13800138000', code: '123456' }) as {
+      str: string;
+      key: string;
+    };
+    const dec = kugouAes256CbcDecrypt(enc.str, enc.key);
+    expect(dec).toEqual({ mobile: '13800138000', code: '123456' });
+
+    const rsaHex = kugouRsaNoPaddingHex({ clienttime_ms: 1700000000000, key: enc.key });
+    expect(rsaHex).toMatch(/^[0-9A-F]{256}$/);
+
+    const sig = signatureKuGouLiteAndroid({ a: 1, b: 'two' }, '{"ok":true}');
+    expect(sig).toMatch(/^[0-9a-f]{32}$/);
+
+    // Invalid phone number rejected upfront
+    await expect(sendKuGouSmsCode('12345')).rejects.toThrow('11 位');
+
+    // Primary host 502 falls back to loginserviceretry cleanly
+    const smsReq: HttpRequester = vi.fn(async (cfg) => {
+      if (cfg.url.startsWith('https://login-user.kugou.com/v7/send_mobile_code')) {
+        return { status: 502, headers: {}, data: {} as never };
+      }
+      expect(cfg.url.startsWith('https://loginserviceretry.kugou.com/v7/send_mobile_code')).toBe(
+        true,
+      );
+      expect(typeof cfg.data).toBe('string');
+      return { status: 200, headers: {}, data: { status: 1, msg: '验证码已发送' } as never };
+    });
+    await expect(sendKuGouSmsCode('13800138000', smsReq)).resolves.toEqual({
+      message: '验证码已发送',
+    });
+
+    // SMS code verification decrypts secu_params and builds session cookie
+    const loginReq: HttpRequester = vi.fn(async (cfg) => {
+      expect(cfg.url).toContain('/v7/login_by_verifycode');
+      const body = JSON.parse(String(cfg.data)) as {
+        pk: string;
+        params: string;
+        mobile: string;
+        gitversion: string;
+      };
+      expect(body.pk).toMatch(/^[0-9A-F]{256}$/);
+      expect(body.mobile).toBe('13*****0');
+      expect(body.gitversion).toBe('5f0b7c4');
+      return {
+        status: 200,
+        headers: {},
+        data: {
+          status: 1,
+          data: {
+            userid: 778899,
+            token: 'kg-lite-token-999',
+            nickname: '沙克音乐',
+            vip_type: 1,
+          },
+        } as never,
+      };
+    });
+    const account = await loginKuGouWithSmsCode('13800138000', '654321', loginReq);
+    expect(account.uid).toBe('778899');
+    expect(account.token).toBe('kg-lite-token-999');
+    expect(account.vip).toBe(true);
+    expect(account.loginMethod).toBe('sms');
+    expect(account.cookie).toContain('userid=778899');
+    expect(account.cookie).toContain('appid=3116');
+
+    // Sync falls back to Lite cloudlist POST when standard GET returns empty, and play URL falls back to wwwapi songinfo
+    const liteSyncReq: HttpRequester = vi.fn(async (cfg) => {
+      if (cfg.url.includes('/v7/get_all_list') && cfg.method === 'GET') {
+        return { status: 200, headers: {}, data: { data: { info: [] } } as never };
+      }
+      if (cfg.url.includes('/v7/get_all_list') && cfg.method === 'POST') {
+        expect(cfg.headers?.['x-router']).toBe('cloudlist.service.kugou.com');
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            data: {
+              self: [{ listid: 505, name: '酷狗概念收藏', pic: '', count: 1 }],
+            },
+          } as never,
+        };
+      }
+      if (cfg.url.includes('/api/v3/special/song')) {
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            list: {
+              list: {
+                info: [{ hash: 'AABBCCDD11223344', filename: '周杰伦 - 晴天', duration: 269 }],
+              },
+            },
+          } as never,
+        };
+      }
+      if (cfg.url.includes('getSongInfo.php')) {
+        return { status: 200, headers: {}, data: { url: '' } as never };
+      }
+      expect(cfg.url).toContain('wwwapi.kugou.com/play/songinfo');
+      return {
+        status: 200,
+        headers: {},
+        data: { data: { play_url: 'http://fs.ios.kugou.com/fallback.mp3' } } as never,
+      };
+    });
+
+    const synced = await syncKuGouAccount(account, liteSyncReq);
+    expect(synced.playlists).toHaveLength(1);
+    expect(synced.trackCount).toBe(1);
+
+    const h5Stream = await fetchKuGouSongUrl(
+      'kugou:AABBCCDD11223344',
+      account.cookie,
+      liteSyncReq,
+    );
+    expect(h5Stream?.url).toBe('https://fs.ios.kugou.com/fallback.mp3');
   });
 });

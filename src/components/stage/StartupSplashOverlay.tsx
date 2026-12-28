@@ -1,5 +1,16 @@
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { audioEngine } from '../../audio/audioEngine';
+import {
+  CELESTIAL_STARDUST_DOTS,
+  DISC_CY_PCT,
+  DISC_CUT_LEFT_PCT,
+  DISC_MASK_RX_PCT,
+  DISC_MASK_RY_PCT,
+  DISC_RX_PCT,
+  DISC_RY_PCT,
+  paintHalfVinylRotor,
+} from '../../lib/splashRotorPainter';
 
 interface StartupSplashOverlayProps {
   open: boolean;
@@ -10,155 +21,12 @@ interface StartupSplashOverlayProps {
 const BLACK_POSTER_DATA_URI =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAAAAACwAAAAAAQABAAACAkQBADs=';
 
-// Sub-pixel calibrated half-vinyl geometry inside the 16:9 4K animation frame
-const DISC_CUT_LEFT_PCT = 52.54;
-const DISC_SAMPLE_INNER_PCT = 52.98;
-const DISC_CY_PCT = 36.923;
-const DISC_RX_PCT = 17.08;
-const DISC_RY_PCT = 27.86;
-
-/**
- * Samples the settled 4K frame's copper half-vinyl semicircle (symmetric 180-deg point wrap)
- * onto an offscreen circular canvas — or draws a faithful metallic copper fallback in tests/headless —
- * so the half-vinyl spins continuously until the user clicks "点击进入".
- */
-function paintHalfVinylRotor(
-  canvas: HTMLCanvasElement | null,
-  video: HTMLVideoElement | null,
-): boolean {
-  if (!canvas) return false;
-  const size = 720;
-  if (canvas.width !== size) canvas.width = size;
-  if (canvas.height !== size) canvas.height = size;
-  let ctx: CanvasRenderingContext2D | null = null;
-  try {
-    ctx = canvas.getContext('2d');
-  } catch {
-    ctx = null;
-  }
-  if (!ctx) return false;
-
-  const half = size / 2;
-  ctx.clearRect(0, 0, size, size);
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(half, half, half - 1, 0, Math.PI * 2);
-  ctx.clip();
-
-  // Solid black backing ensures opaque replacement over the static video frame behind the rotor
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, size, size);
-
-  let sampledFromVideo = false;
-  const videoSettledForSample = Boolean(
-    video &&
-      video.videoWidth >= 320 &&
-      video.videoHeight >= 180 &&
-      (video.currentTime >= 2.0 || video.ended),
-  );
-  if (video && videoSettledForSample) {
-    try {
-      // Skip the 4px left-edge black anti-alias margin (52.54%..52.98%) so both halves join with zero diagonal seam
-      const sampleX = video.videoWidth * (DISC_SAMPLE_INNER_PCT / 100);
-      const cy = video.videoHeight * (DISC_CY_PCT / 100);
-      const rxSrc = video.videoWidth * ((DISC_CUT_LEFT_PCT + DISC_RX_PCT - DISC_SAMPLE_INNER_PCT) / 100);
-      const rySrc = video.videoHeight * (DISC_RY_PCT / 100);
-
-      // Right half from live 4K frame (overlaps center seam by 2px so no hairline gap ever forms)
-      ctx.drawImage(
-        video,
-        sampleX,
-        cy - rySrc,
-        rxSrc,
-        rySrc * 2,
-        half - 2,
-        0,
-        half + 2,
-        size,
-      );
-
-      // Mirror by 180-deg point rotation onto the left half for seamless polar copper shading
-      ctx.save();
-      ctx.translate(half, half);
-      ctx.rotate(Math.PI);
-      ctx.translate(-half, -half);
-      ctx.drawImage(
-        video,
-        sampleX,
-        cy - rySrc,
-        rxSrc,
-        rySrc * 2,
-        half - 2,
-        0,
-        half + 2,
-        size,
-      );
-      ctx.restore();
-
-      // Clean center label hub circle
-      ctx.beginPath();
-      ctx.arc(half, half, size * 0.145, 0, Math.PI * 2);
-      ctx.fillStyle = '#000000';
-      ctx.fill();
-
-      sampledFromVideo = true;
-    } catch {
-      sampledFromVideo = false;
-    }
-  }
-
-  if (!sampledFromVideo) {
-    // High-craft rose-copper metallic vinyl fallback (tests / constrained environments)
-    const sheen = ctx.createLinearGradient(0, 0, size, size);
-    sheen.addColorStop(0, '#734a31');
-    sheen.addColorStop(0.28, '#d99e74');
-    sheen.addColorStop(0.52, '#f0be96');
-    sheen.addColorStop(0.76, '#9b6544');
-    sheen.addColorStop(1, '#68412a');
-    ctx.fillStyle = sheen;
-    ctx.beginPath();
-    ctx.arc(half, half, half - 2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Concentric fine vinyl micro-grooves
-    for (let r = size * 0.18; r < half - 8; r += 8) {
-      ctx.beginPath();
-      ctx.arc(half, half, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-
-    // Radial jagged soundwave motif mirroring the 4K artwork
-    ctx.fillStyle = '#050404';
-    ctx.beginPath();
-    const spikes = 72;
-    for (let i = 0; i <= spikes; i += 1) {
-      const a = (i / spikes) * Math.PI * 2;
-      const amp = size * (0.21 + 0.13 * Math.abs(Math.sin(i * 1.9 + 0.4)));
-      const px = half + Math.cos(a) * amp;
-      const py = half + Math.sin(a) * amp;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(half, half, size * 0.145, 0, Math.PI * 2);
-    ctx.fillStyle = '#000000';
-    ctx.fill();
-  }
-
-  ctx.restore();
-  return sampledFromVideo;
-}
-
 /**
  * Fullscreen lossless 4K startup animation overlay (#000000 canvas) with:
  * - Zero play-button flash before frame 0 decodes
- * - Continuously spinning half-circle copper vinyl rotor once settled (~2.18s) until user clicks "点击进入"
- * - Copper Liquid Glass "点击进入" CTA centered right above the "SharkWave" wordmark
+ * - Rhythmic startup haptics synced with the 0..2.18s copper waveform unfurl
+ * - Single-sawtooth half-circle copper vinyl rotor spinning until user clicks "点击进入"
+ * - Subtle outer-orbiting celestial stardust particles that never obscure the centerpiece
  */
 export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -168,6 +36,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   const exitingRef = useRef(false);
   const rotorPaintedRef = useRef(false);
   const rotorSampledFromVideoRef = useRef(false);
+  const hapticsPlayedRef = useRef(false);
   const onEnterRef = useRef(onEnter);
   onEnterRef.current = onEnter;
 
@@ -195,10 +64,18 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     setButtonVisible(true);
   }, []);
 
+  const triggerStartupHapticsOnce = useCallback(() => {
+    if (hapticsPlayedRef.current) return;
+    hapticsPlayedRef.current = true;
+    audioEngine.playStartupHaptics();
+  }, []);
+
   const handleEnter = useCallback(() => {
     if (exitingRef.current) return;
     exitingRef.current = true;
     setExiting(true);
+    audioEngine.cancelStartupHaptics();
+    audioEngine.hapticTick();
     if (dismissTimerRef.current !== null) {
       window.clearTimeout(dismissTimerRef.current);
     }
@@ -213,6 +90,8 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
       exitingRef.current = false;
       rotorPaintedRef.current = false;
       rotorSampledFromVideoRef.current = false;
+      hapticsPlayedRef.current = false;
+      audioEngine.cancelStartupHaptics();
       if (dismissTimerRef.current !== null) {
         window.clearTimeout(dismissTimerRef.current);
         dismissTimerRef.current = null;
@@ -223,6 +102,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     exitingRef.current = false;
     rotorPaintedRef.current = false;
     rotorSampledFromVideoRef.current = false;
+    hapticsPlayedRef.current = false;
     setExiting(false);
     setVideoReady(false);
     setRotorActive(false);
@@ -253,6 +133,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     return () => {
       window.clearTimeout(revealTimer);
       window.removeEventListener('keydown', onKeyDown);
+      audioEngine.cancelStartupHaptics();
       if (dismissTimerRef.current !== null) {
         window.clearTimeout(dismissTimerRef.current);
         dismissTimerRef.current = null;
@@ -269,7 +150,11 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   if (!open) return null;
 
   const clipRemainW = 100 - DISC_CUT_LEFT_PCT; // 47.46%
-  const rotorWidthInClipPct = ((DISC_RX_PCT * 2) / clipRemainW) * 100; // ~71.49%
+  const rotorWidthInClipPct = ((DISC_RX_PCT * 2) / clipRemainW) * 100;
+  const maskWidthInClipPct = ((DISC_MASK_RX_PCT * 2) / clipRemainW) * 100;
+
+  const orbitRingA = CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'a');
+  const orbitRingB = CELESTIAL_STARDUST_DOTS.filter((d) => d.ring === 'b');
 
   return (
     <div
@@ -299,12 +184,20 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           muted
           playsInline
           preload="auto"
-          onPlaying={() => setVideoReady(true)}
+          onPlaying={() => {
+            setVideoReady(true);
+            triggerStartupHapticsOnce();
+          }}
           onLoadedData={() => setVideoReady(true)}
           onTimeUpdate={(e) => {
             const t = e.currentTarget.currentTime;
-            if (!videoReady && t > 0.01) {
-              setVideoReady(true);
+            if (t > 0.01) {
+              if (!videoReady) {
+                setVideoReady(true);
+              }
+              if (!hapticsPlayedRef.current) {
+                triggerStartupHapticsOnce();
+              }
             }
             if (t >= 2.18) {
               activateRotorAndCta();
@@ -324,7 +217,95 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           ].join(' ')}
         />
 
-        {/* Right half-plane clip + exact ellipse silhouette so only the copper half-vinyl rotates indefinitely */}
+        {/* Subtle celestial stardust orbital halo (never overlaps central vinyl or bottom wordmark) */}
+        <div
+          aria-hidden="true"
+          data-testid="startup-celestial-field"
+          className={[
+            'pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-700',
+            videoReady ? 'opacity-100' : 'opacity-0',
+          ].join(' ')}
+        >
+          <div
+            className="absolute"
+            style={{
+              left: '50%',
+              top: `${DISC_CY_PCT}%`,
+              width: '47%',
+              aspectRatio: '1 / 1',
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <div className="startup-stardust-orbit-a absolute inset-0">
+              {orbitRingA.map((dot) => {
+                const rad = (dot.angleDeg * Math.PI) / 180;
+                const leftPct = 50 + Math.cos(rad) * dot.radiusPct;
+                const topPct = 50 + Math.sin(rad) * dot.radiusPct;
+                return (
+                  <span
+                    key={dot.id}
+                    data-testid="startup-stardust-dot"
+                    className="startup-stardust-dot"
+                    style={{
+                      left: `${leftPct.toFixed(2)}%`,
+                      top: `${topPct.toFixed(2)}%`,
+                      width: `${dot.sizePx}px`,
+                      height: `${dot.sizePx}px`,
+                      opacity: dot.opacity,
+                      backgroundColor:
+                        dot.tone === 'starlight'
+                          ? 'rgba(255, 240, 224, 0.92)'
+                          : 'rgba(226, 179, 138, 0.88)',
+                      boxShadow:
+                        dot.tone === 'starlight'
+                          ? '0 0 6px rgba(255, 236, 214, 0.55)'
+                          : '0 0 5px rgba(214, 152, 104, 0.45)',
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+          <div
+            className="absolute"
+            style={{
+              left: '50%',
+              top: `${DISC_CY_PCT}%`,
+              width: '52%',
+              aspectRatio: '1 / 1',
+              transform: 'translate(-50%, -50%)',
+            }}
+          >
+            <div className="startup-stardust-orbit-b absolute inset-0">
+              {orbitRingB.map((dot) => {
+                const rad = (dot.angleDeg * Math.PI) / 180;
+                const leftPct = 50 + Math.cos(rad) * dot.radiusPct;
+                const topPct = 50 + Math.sin(rad) * dot.radiusPct;
+                return (
+                  <span
+                    key={dot.id}
+                    data-testid="startup-stardust-dot"
+                    className="startup-stardust-dot"
+                    style={{
+                      left: `${leftPct.toFixed(2)}%`,
+                      top: `${topPct.toFixed(2)}%`,
+                      width: `${dot.sizePx}px`,
+                      height: `${dot.sizePx}px`,
+                      opacity: dot.opacity,
+                      backgroundColor:
+                        dot.tone === 'starlight'
+                          ? 'rgba(255, 242, 228, 0.86)'
+                          : 'rgba(218, 165, 122, 0.84)',
+                      boxShadow: '0 0 4px rgba(226, 179, 138, 0.4)',
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Right half-plane clip + black rim occlusion + rotating single-sawtooth copper vinyl */}
         <div
           aria-hidden="true"
           data-testid="startup-half-vinyl-clip"
@@ -334,6 +315,17 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           ].join(' ')}
           style={{ left: `${DISC_CUT_LEFT_PCT}%` }}
         >
+          {/* Black backing mask prevents static 4K outer crescent from peeking behind the rotor */}
+          <div
+            className="absolute rounded-full bg-black"
+            style={{
+              left: '0%',
+              top: `${DISC_CY_PCT}%`,
+              width: `${maskWidthInClipPct.toFixed(3)}%`,
+              height: `${(DISC_MASK_RY_PCT * 2).toFixed(3)}%`,
+              transform: 'translate(-50%, -50%)',
+            }}
+          />
           <div
             className="absolute overflow-hidden rounded-full bg-black"
             style={{

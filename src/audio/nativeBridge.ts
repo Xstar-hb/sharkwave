@@ -3,6 +3,7 @@ import { MEDIA_ALLOWED_HEADER_NAMES, sanitizeHeaders } from '../lib/proxyUtils';
 import type { Track } from '../types/music';
 
 export interface VinylAudioPlayOptions {
+  trackId?: string;
   url: string;
   title: string;
   artist: string;
@@ -11,10 +12,37 @@ export interface VinylAudioPlayOptions {
   headers?: Record<string, string>;
 }
 
+export interface NativeQueueTrackPayload {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  artwork?: string;
+  duration?: number;
+  platform: string;
+  directUrl?: string;
+  songmid?: string;
+  hash?: string;
+  headers?: Record<string, string>;
+}
+
+export interface SyncPlaybackContextOptions {
+  queue: NativeQueueTrackPayload[];
+  queueIndex: number;
+  playMode: string;
+  quality: string;
+  cookies?: Record<string, string>;
+}
+
 export interface VinylAudioNativeState {
   isPlaying: boolean;
   currentTime: number;
   duration: number;
+  trackId?: string;
+  queueIndex?: number;
+  playMode?: string;
+  activeTrack?: NativeQueueTrackPayload;
+  queue?: NativeQueueTrackPayload[];
 }
 
 export interface VinylAudioNativePlugin {
@@ -25,16 +53,23 @@ export interface VinylAudioNativePlugin {
   setOrientationLock(opts: { locked: boolean }): Promise<void>;
   setKeepScreenOn?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   hapticTick?(): Promise<void>;
+  playStartupHaptics?(): Promise<void>;
+  cancelStartupHaptics?(): Promise<void>;
   saveImageToGallery?(opts: {
     dataUrl: string;
     fileName?: string;
   }): Promise<{ uri: string; fileName: string }>;
   openWebLogin?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<{ cookie: string }>;
   setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
+  syncPlaybackContext?(opts: SyncPlaybackContextOptions): Promise<void>;
   getState?(): Promise<VinylAudioNativeState>;
   addListener(
     eventName: 'gravityTilt',
     listenerFunc: (data: { tiltDeg: number }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'trackChanged',
+    listenerFunc: (data: { trackId: string; queueIndex: number }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'stateChange',
@@ -46,7 +81,7 @@ export interface VinylAudioNativePlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'ended',
-    listenerFunc: () => void,
+    listenerFunc: (data?: { stalledMessage?: string }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'error',

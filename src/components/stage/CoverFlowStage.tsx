@@ -26,6 +26,7 @@ interface CoverFlowStageProps {
   onPlayCard: (card: AlbumCard) => void;
   onAutoPlayCard?: (card: AlbumCard) => void;
   onHapticTick?: () => void;
+  onUserTouchInterrupt?: () => void;
   onOpenSources?: () => void;
 }
 
@@ -44,6 +45,7 @@ export function CoverFlowStage({
   onPlayCard,
   onAutoPlayCard,
   onHapticTick,
+  onUserTouchInterrupt,
   onOpenSources,
 }: CoverFlowStageProps) {
   const safeIndex =
@@ -107,6 +109,8 @@ export function CoverFlowStage({
   onIndexChangeRef.current = onIndexChange;
   const onPlayCardRef = useRef(onPlayCard);
   onPlayCardRef.current = onPlayCard;
+  const onUserTouchInterruptRef = useRef(onUserTouchInterrupt);
+  onUserTouchInterruptRef.current = onUserTouchInterrupt;
 
   const wrapIndex = useCallback(
     (idx: number) => {
@@ -540,6 +544,7 @@ export function CoverFlowStage({
       wasMovingOnPointerDownRef.current =
         rafRef.current !== null || gravityActiveMotionRef.current;
       gravityActiveMotionRef.current = false;
+      onUserTouchInterruptRef.current?.();
       stopPhysics();
       pendingAutoPlayIdxRef.current = null;
       motionDrivenByUserRef.current = true;
@@ -664,6 +669,7 @@ export function CoverFlowStage({
       samplesRef.current = [];
       setIsDragging(false);
       setHasMovedDuringDrag(false);
+      onUserTouchInterruptRef.current?.();
 
       if (resetDragFlagTimerRef.current !== null) {
         window.clearTimeout(resetDragFlagTimerRef.current);

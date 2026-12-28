@@ -1,16 +1,22 @@
 package com.sonra.app
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -26,15 +32,213 @@ import com.getcapacitor.Bridge
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
+import java.lang.reflect.Proxy
+import java.util.IdentityHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(UnstableApi::class)
 class VinylMediaService : MediaSessionService() {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val resolverExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val transitionEpoch = AtomicLong(0L)
+    private val consecutiveErrors = AtomicInteger(0)
+    @Volatile
+    private var serviceDestroyed = false
+
     private var player: ExoPlayer? = null
+    private var forwardingPlayer: VinylForwardingPlayer? = null
     private var mediaSession: MediaSession? = null
+
+    private val internalPlayerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                consecutiveErrors.set(0)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (serviceDestroyed || playbackState != Player.STATE_ENDED) return
+            val mode = NativePlaybackQueueStore.getPlayMode()
+            if (mode == "loop-one") {
+                player?.let { exo ->
+                    exo.seekTo(0L)
+                    exo.play()
+                }
+                return
+            }
+            if (NativePlaybackQueueStore.hasQueue()) {
+                advanceAndPlayNative(direction = 1, autoEnded = true)
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (serviceDestroyed || !NativePlaybackQueueStore.hasQueue()) return
+            if (consecutiveErrors.incrementAndGet() <= MAX_BG_ERROR_SKIPS) {
+                advanceAndPlayNative(direction = 1, autoEnded = true)
+            } else {
+                player?.playWhenReady = false
+                NativePlaybackQueueStore.notifyQueueStalled(
+                    error.localizedMessage ?: "后台播放连续异常，请检查网络或重新登录音源",
+                )
+            }
+        }
+    }
+
+    private inner class VinylForwardingPlayer(exoPlayer: ExoPlayer) : ForwardingPlayer(exoPlayer) {
+        private val listenerProxies = IdentityHashMap<Player.Listener, Player.Listener>()
+
+        private fun wrapPlayerListener(delegate: Player.Listener): Player.Listener {
+            lateinit var proxy: Player.Listener
+            proxy = Proxy.newProxyInstance(
+                Player.Listener::class.java.classLoader,
+                arrayOf(Player.Listener::class.java),
+            ) { _, method, args ->
+                when (method.name) {
+                    "onAvailableCommandsChanged" -> {
+                        delegate.onAvailableCommandsChanged(this@VinylForwardingPlayer.availableCommands)
+                        null
+                    }
+                    "onEvents" -> {
+                        val events = args?.getOrNull(1) as? Player.Events
+                        if (events != null) {
+                            delegate.onEvents(this@VinylForwardingPlayer, events)
+                        }
+                        null
+                    }
+                    "equals" -> {
+                        val other = args?.getOrNull(0)
+                        other === proxy || other === delegate
+                    }
+                    "hashCode" -> System.identityHashCode(delegate)
+                    "toString" -> "VinylQueueListenerProxy($delegate)"
+                    else -> {
+                        try {
+                            if (args == null) method.invoke(delegate) else method.invoke(delegate, *args)
+                        } catch (ite: java.lang.reflect.InvocationTargetException) {
+                            throw ite.targetException
+                        }
+                    }
+                }
+            } as Player.Listener
+            return proxy
+        }
+
+        override fun addListener(listener: Player.Listener) {
+            val proxy = listenerProxies.getOrPut(listener) { wrapPlayerListener(listener) }
+            super.addListener(proxy)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            val proxy = listenerProxies.remove(listener) ?: listener
+            super.removeListener(proxy)
+        }
+
+        fun notifyCommandsChanged() {
+            val cmds = availableCommands
+            for (listener in ArrayList(listenerProxies.keys)) {
+                listener.onAvailableCommandsChanged(cmds)
+            }
+        }
+
+        override fun getAvailableCommands(): Player.Commands {
+            val base = super.getAvailableCommands()
+            if (!NativePlaybackQueueStore.hasNavigationButtons()) {
+                return base
+            }
+            return base.buildUpon()
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            if (NativePlaybackQueueStore.hasNavigationButtons()) {
+                when (command) {
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> return true
+                }
+            }
+            return super.isCommandAvailable(command)
+        }
+
+        override fun hasNextMediaItem(): Boolean =
+            NativePlaybackQueueStore.hasNavigationButtons() || super.hasNextMediaItem()
+
+        override fun hasPreviousMediaItem(): Boolean =
+            NativePlaybackQueueStore.hasNavigationButtons() || super.hasPreviousMediaItem()
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun hasNext(): Boolean = hasNextMediaItem()
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun hasNextWindow(): Boolean = hasNextMediaItem()
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun hasPrevious(): Boolean = hasPreviousMediaItem()
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun hasPreviousWindow(): Boolean = hasPreviousMediaItem()
+
+        override fun seekToNextMediaItem() {
+            if (NativePlaybackQueueStore.hasQueue()) {
+                advanceAndPlayNative(direction = 1, autoEnded = false)
+            } else {
+                super.seekToNextMediaItem()
+            }
+        }
+
+        override fun seekToNext() {
+            if (NativePlaybackQueueStore.hasQueue()) {
+                advanceAndPlayNative(direction = 1, autoEnded = false)
+            } else {
+                super.seekToNext()
+            }
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun next() = seekToNextMediaItem()
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun seekToNextWindow() = seekToNextMediaItem()
+
+        override fun seekToPreviousMediaItem() {
+            if (NativePlaybackQueueStore.hasQueue()) {
+                advanceAndPlayNative(direction = -1, autoEnded = false)
+            } else {
+                super.seekToPreviousMediaItem()
+            }
+        }
+
+        override fun seekToPrevious() {
+            if (NativePlaybackQueueStore.hasQueue()) {
+                if (currentPosition > PREV_RESTART_THRESHOLD_MS) {
+                    seekTo(0L)
+                } else {
+                    advanceAndPlayNative(direction = -1, autoEnded = false)
+                }
+            } else {
+                super.seekToPrevious()
+            }
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun previous() = seekToPreviousMediaItem()
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun seekToPreviousWindow() = seekToPreviousMediaItem()
+    }
 
     override fun onCreate() {
         super.onCreate()
+        serviceDestroyed = false
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -44,7 +248,11 @@ class VinylMediaService : MediaSessionService() {
         val exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        exoPlayer.addListener(internalPlayerListener)
+        val wrapped = VinylForwardingPlayer(exoPlayer)
 
         val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -57,7 +265,8 @@ class VinylMediaService : MediaSessionService() {
         )
 
         player = exoPlayer
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        forwardingPlayer = wrapped
+        mediaSession = MediaSession.Builder(this, wrapped)
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(VinylSessionCallback())
             .build()
@@ -67,24 +276,29 @@ class VinylMediaService : MediaSessionService() {
         return mediaSession
     }
 
-    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+    override fun onTaskRemoved(rootIntent: Intent?) {
         val currentPlayer = player
         if (
             currentPlayer == null ||
             !currentPlayer.playWhenReady ||
             currentPlayer.mediaItemCount == 0 ||
-            currentPlayer.playbackState == Player.STATE_ENDED
+            (currentPlayer.playbackState == Player.STATE_ENDED && !NativePlaybackQueueStore.hasQueue())
         ) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        serviceDestroyed = true
+        transitionEpoch.incrementAndGet()
+        resolverExecutor.shutdownNow()
+        player?.removeListener(internalPlayerListener)
         mediaSession?.run {
             player.release()
             release()
             mediaSession = null
         }
+        forwardingPlayer = null
         player = null
         super.onDestroy()
     }
@@ -102,6 +316,7 @@ class VinylMediaService : MediaSessionService() {
                 .buildUpon()
             if (isTrustedController(controller)) {
                 sessionCommandsBuilder.add(SessionCommand(ACTION_PLAY_TRACK, Bundle.EMPTY))
+                sessionCommandsBuilder.add(SessionCommand(ACTION_SYNC_CONTEXT, Bundle.EMPTY))
             }
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -116,43 +331,73 @@ class VinylMediaService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            if (customCommand.customAction == ACTION_PLAY_TRACK) {
-                if (!isTrustedController(controller)) {
-                    return Futures.immediateFuture(
-                        SessionResult(SessionError.ERROR_PERMISSION_DENIED),
+            if (!isTrustedController(controller)) {
+                return Futures.immediateFuture(
+                    SessionResult(SessionError.ERROR_PERMISSION_DENIED),
+                )
+            }
+            return when (customCommand.customAction) {
+                ACTION_PLAY_TRACK -> {
+                    val ok = handlePlayTrack(args)
+                    Futures.immediateFuture(
+                        SessionResult(if (ok) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE),
                     )
                 }
-                val ok = handlePlayTrack(args)
-                val code = if (ok) {
-                    SessionResult.RESULT_SUCCESS
-                } else {
-                    SessionError.ERROR_BAD_VALUE
+                ACTION_SYNC_CONTEXT -> {
+                    syncRepeatMode()
+                    forwardingPlayer?.notifyCommandsChanged()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
-                return Futures.immediateFuture(SessionResult(code))
+                else -> super.onCustomCommand(session, controller, customCommand, args)
             }
-            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+    }
+
+    private fun syncRepeatMode() {
+        val exo = player ?: return
+        val desired = if (NativePlaybackQueueStore.getPlayMode() == "loop-one") {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
+        if (exo.repeatMode != desired) {
+            exo.repeatMode = desired
         }
     }
 
     private fun handlePlayTrack(args: Bundle): Boolean {
         val rawUrl = args.getString(EXTRA_URL)?.trim().orEmpty()
-        val exoPlayer = player ?: return false
-        if (rawUrl.isEmpty()) {
-            return false
-        }
+        if (rawUrl.isEmpty()) return false
+        transitionEpoch.incrementAndGet()
+        consecutiveErrors.set(0)
+
+        val trackId = args.getString(EXTRA_TRACK_ID)?.trim()
+        NativePlaybackQueueStore.markCurrentPlayingByUrlOrId(trackId, rawUrl)
 
         val title = args.getString(EXTRA_TITLE).orEmpty().ifBlank { "未知曲目" }
         val artist = args.getString(EXTRA_ARTIST).orEmpty()
         val album = args.getString(EXTRA_ALBUM).orEmpty()
         val artwork = args.getString(EXTRA_ARTWORK)?.trim().orEmpty()
-        val headersBundle = args.getBundle(EXTRA_HEADERS)
+        val headersMap = sanitizeRequestHeaders(args.getBundle(EXTRA_HEADERS))
 
-        val headersMap = sanitizeRequestHeaders(headersBundle)
+        return playResolvedStreamOnMain(title, artist, album, artwork, rawUrl, headersMap)
+    }
+
+    private fun playResolvedStreamOnMain(
+        title: String,
+        artist: String,
+        album: String,
+        artwork: String,
+        rawUrl: String,
+        headersMap: Map<String, String>,
+    ): Boolean {
+        val exoPlayer = player ?: return false
+        if (serviceDestroyed || rawUrl.isBlank()) return false
+
         val userAgent = headersMap.entries
             .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
             ?.value
             ?: DEFAULT_USER_AGENT
-
         val extraHeaders = headersMap.filterKeys { !it.equals("user-agent", ignoreCase = true) }
 
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -165,7 +410,7 @@ class VinylMediaService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
 
         val metadataBuilder = MediaMetadata.Builder()
-            .setTitle(title)
+            .setTitle(title.ifBlank { "未知曲目" })
             .setArtist(artist)
             .setAlbumTitle(album)
 
@@ -190,16 +435,77 @@ class VinylMediaService : MediaSessionService() {
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
             .createMediaSource(mediaItem)
 
+        syncRepeatMode()
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.prepare()
         exoPlayer.play()
+        forwardingPlayer?.notifyCommandsChanged()
         return true
     }
 
-    private fun sanitizeRequestHeaders(bundle: Bundle?): Map<String, String> {
-        if (bundle == null) {
-            return emptyMap()
+    private fun advanceAndPlayNative(direction: Int, autoEnded: Boolean) {
+        val epoch = transitionEpoch.incrementAndGet()
+        val candidates = NativePlaybackQueueStore.computeTargetIndices(
+            direction = direction,
+            autoEnded = autoEnded,
+            maxCandidates = 3,
+        )
+        if (candidates.isEmpty()) return
+
+        val quality = NativePlaybackQueueStore.getQuality()
+        val wakeLock = try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sharkwave:bg-advance")?.apply {
+                setReferenceCounted(false)
+                acquire(BG_ADVANCE_WAKELOCK_MS)
+            }
+        } catch (_: Exception) {
+            null
         }
+
+        resolverExecutor.execute {
+            try {
+                for (idx in candidates) {
+                    if (serviceDestroyed || transitionEpoch.get() != epoch) return@execute
+                    val track = NativePlaybackQueueStore.trackAt(idx) ?: continue
+                    val resolved = NativeTrackResolver.resolve(track, quality) ?: continue
+                    if (serviceDestroyed || transitionEpoch.get() != epoch) return@execute
+
+                    mainHandler.post {
+                        if (serviceDestroyed || transitionEpoch.get() != epoch) return@post
+                        NativePlaybackQueueStore.commitActiveTrack(idx, resolved.url, resolved.headers)
+                        playResolvedStreamOnMain(
+                            title = track.title,
+                            artist = track.artist,
+                            album = track.album,
+                            artwork = track.artwork,
+                            rawUrl = resolved.url,
+                            headersMap = resolved.headers,
+                        )
+                    }
+                    return@execute
+                }
+                if (!serviceDestroyed && transitionEpoch.get() == epoch) {
+                    mainHandler.post {
+                        if (!serviceDestroyed && transitionEpoch.get() == epoch) {
+                            NativePlaybackQueueStore.notifyQueueStalled("后台未能获取到可播放音频流")
+                        }
+                    }
+                }
+            } finally {
+                try {
+                    if (wakeLock?.isHeld == true) {
+                        wakeLock.release()
+                    }
+                } catch (_: Exception) {
+                    // Ignore wakeLock release errors
+                }
+            }
+        }
+    }
+
+    private fun sanitizeRequestHeaders(bundle: Bundle?): Map<String, String> {
+        if (bundle == null) return emptyMap()
         val cleaned = LinkedHashMap<String, String>()
         for (rawKey in bundle.keySet()) {
             val key = rawKey?.trim().orEmpty()
@@ -228,33 +534,21 @@ class VinylMediaService : MediaSessionService() {
     }
 
     private fun loadCapacitorArtworkBytes(raw: String): ByteArray? {
-        if (raw.isEmpty()) {
-            return null
-        }
+        if (raw.isEmpty()) return null
         return try {
             val uri = Uri.parse(raw)
             val path = uri.path ?: return null
-            if (!path.startsWith(Bridge.CAPACITOR_FILE_START)) {
-                return null
-            }
+            if (!path.startsWith(Bridge.CAPACITOR_FILE_START)) return null
             val filePath = path.removePrefix(Bridge.CAPACITOR_FILE_START)
-            if (filePath.isBlank()) {
-                return null
-            }
+            if (filePath.isBlank()) return null
             val allowedDir = File(cacheDir, ARTWORK_CACHE_DIR).canonicalFile
             val allowedPrefix = allowedDir.path.let {
                 if (it.endsWith(File.separator)) it else it + File.separator
             }
             val targetFile = File(filePath).canonicalFile
-            if (!targetFile.path.startsWith(allowedPrefix)) {
-                return null
-            }
-            if (!targetFile.isFile || !targetFile.canRead()) {
-                return null
-            }
-            if (targetFile.length() !in 1L..MAX_ARTWORK_BYTES) {
-                return null
-            }
+            if (!targetFile.path.startsWith(allowedPrefix)) return null
+            if (!targetFile.isFile || !targetFile.canRead()) return null
+            if (targetFile.length() !in 1L..MAX_ARTWORK_BYTES) return null
             targetFile.readBytes()
         } catch (_: Exception) {
             null
@@ -262,18 +556,14 @@ class VinylMediaService : MediaSessionService() {
     }
 
     private fun isSupportedArtworkUri(raw: String): Boolean {
-        if (raw.isEmpty()) {
-            return false
-        }
+        if (raw.isEmpty()) return false
         val uri = try {
             Uri.parse(raw)
         } catch (_: Exception) {
             return false
         }
         val path = uri.path.orEmpty()
-        if (path.startsWith(Bridge.CAPACITOR_FILE_START)) {
-            return false
-        }
+        if (path.startsWith(Bridge.CAPACITOR_FILE_START)) return false
         val lower = raw.lowercase()
         return lower.startsWith("http://") ||
             lower.startsWith("https://") ||
@@ -282,6 +572,8 @@ class VinylMediaService : MediaSessionService() {
 
     companion object {
         const val ACTION_PLAY_TRACK = "com.sonra.app.ACTION_PLAY_TRACK"
+        const val ACTION_SYNC_CONTEXT = "com.sonra.app.ACTION_SYNC_CONTEXT"
+        const val EXTRA_TRACK_ID = "trackId"
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -291,6 +583,9 @@ class VinylMediaService : MediaSessionService() {
 
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 20_000
+        private const val PREV_RESTART_THRESHOLD_MS = 3_500L
+        private const val BG_ADVANCE_WAKELOCK_MS = 20_000L
+        private const val MAX_BG_ERROR_SKIPS = 3
         private const val DEFAULT_USER_AGENT = "SharkWave/1.0 Android"
         private const val ARTWORK_CACHE_DIR = "vinyl_artwork"
         private const val MAX_ARTWORK_BYTES = 2L * 1024L * 1024L

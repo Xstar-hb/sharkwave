@@ -8,6 +8,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -31,6 +32,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
+import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -57,9 +59,31 @@ class VinylAudioPlugin : Plugin() {
     @Volatile
     private var keepScreenOnRequested = false
 
+    private val queueTrackListener = object : NativePlaybackQueueStore.Listener {
+        override fun onTrackChanged(track: NativeQueueTrack, index: Int) {
+            mainHandler.post {
+                if (destroyed) return@post
+                val payload = JSObject()
+                    .put("trackId", track.id)
+                    .put("queueIndex", index)
+                notifyListeners("trackChanged", payload)
+            }
+        }
+
+        override fun onQueueStalled(message: String) {
+            mainHandler.post {
+                if (destroyed) return@post
+                stopProgressTicker()
+                emitStateChange(false)
+                notifyListeners("error", JSObject().put("message", message))
+            }
+        }
+    }
+
     override fun load() {
         super.load()
         destroyed = false
+        NativePlaybackQueueStore.addListener(queueTrackListener)
     }
 
     private val progressRunnable = object : Runnable {
@@ -91,8 +115,10 @@ class VinylAudioPlugin : Plugin() {
                 Player.STATE_READY -> emitTimeUpdate(ctrl)
                 Player.STATE_ENDED -> {
                     stopProgressTicker()
-                    emitStateChange(false)
-                    notifyListeners("ended", JSObject())
+                    if (!NativePlaybackQueueStore.hasQueue()) {
+                        emitStateChange(false)
+                        notifyListeners("ended", JSObject())
+                    }
                 }
                 else -> Unit
             }
@@ -116,6 +142,9 @@ class VinylAudioPlugin : Plugin() {
         }
 
         val args = Bundle().apply {
+            call.getString("trackId")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                putString(VinylMediaService.EXTRA_TRACK_ID, it)
+            }
             putString(VinylMediaService.EXTRA_URL, url)
             putString(VinylMediaService.EXTRA_TITLE, call.getString("title", "未知曲目"))
             putString(VinylMediaService.EXTRA_ARTIST, call.getString("artist", ""))
@@ -251,6 +280,83 @@ class VinylAudioPlugin : Plugin() {
             hostActivity.runOnUiThread(runTick)
         } else {
             runTick()
+        }
+    }
+
+    private fun resolveDefaultVibrator(): Vibrator? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                manager?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @PluginMethod
+    fun playStartupHaptics(call: PluginCall) {
+        val runWaveform = {
+            try {
+                val vibrator = resolveDefaultVibrator()
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val timings = longArrayOf(
+                            0L, 18L, 120L, 16L, 140L, 22L, 104L,
+                            15L, 150L, 16L, 150L, 16L, 155L, 17L, 155L, 18L, 160L, 18L, 180L,
+                            85L, 140L, 18L,
+                        )
+                        if (vibrator.hasAmplitudeControl()) {
+                            val amplitudes = intArrayOf(
+                                0, 32, 0, 42, 0, 52, 0,
+                                64, 0, 78, 0, 94, 0, 110, 0, 126, 0, 142, 0,
+                                92, 0, 165,
+                            )
+                            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+                        } else {
+                            val sparseTimings = longArrayOf(
+                                0L, 8L, 130L, 8L, 150L, 10L, 110L,
+                                10L, 155L, 10L, 155L, 10L, 160L, 12L, 160L, 12L, 165L, 12L, 185L,
+                                14L, 210L, 14L,
+                            )
+                            vibrator.vibrate(VibrationEffect.createWaveform(sparseTimings, -1))
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator.vibrate(longArrayOf(0L, 12L, 140L, 12L, 180L, 14L, 260L, 16L), -1)
+                    }
+                }
+            } catch (_: Exception) {
+                // Ignore vibrator hardware or permission errors
+            }
+            call.resolve()
+        }
+        val hostActivity = activity
+        if (hostActivity != null) {
+            hostActivity.runOnUiThread(runWaveform)
+        } else {
+            runWaveform()
+        }
+    }
+
+    @PluginMethod
+    fun cancelStartupHaptics(call: PluginCall) {
+        val stopVibe = {
+            try {
+                resolveDefaultVibrator()?.cancel()
+            } catch (_: Exception) {
+                // Ignore
+            }
+            call.resolve()
+        }
+        val hostActivity = activity
+        if (hostActivity != null) {
+            hostActivity.runOnUiThread(stopVibe)
+        } else {
+            stopVibe()
         }
     }
 
@@ -399,6 +505,11 @@ class VinylAudioPlugin : Plugin() {
     }
 
     override fun handleOnPause() {
+        try {
+            resolveDefaultVibrator()?.cancel()
+        } catch (_: Exception) {
+            // Ignore
+        }
         mainHandler.post { stopGravitySensorInternal() }
         super.handleOnPause()
     }
@@ -486,27 +597,113 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun getState(call: PluginCall) {
+    fun syncPlaybackContext(call: PluginCall) {
+        val rawQueue = call.getArray("queue")
+        val queueIndex = call.getInt("queueIndex", -1) ?: -1
+        val playMode = call.getString("playMode", "sequence") ?: "sequence"
+        val quality = call.getString("quality", "high") ?: "high"
+        val cookiesObj = call.getObject("cookies")
+
+        val tracks = ArrayList<NativeQueueTrack>()
+        if (rawQueue != null) {
+            for (i in 0 until rawQueue.length()) {
+                val obj = rawQueue.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                if (id.isEmpty()) continue
+                val headersMap = LinkedHashMap<String, String>()
+                val hObj = obj.optJSONObject("headers")
+                if (hObj != null) {
+                    val keys = hObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = hObj.optString(k, "").trim()
+                        if (k.isNotEmpty() && v.isNotEmpty()) headersMap[k] = v
+                    }
+                }
+                tracks.add(
+                    NativeQueueTrack(
+                        id = id,
+                        title = obj.optString("title", "未知曲目"),
+                        artist = obj.optString("artist", ""),
+                        album = obj.optString("album", ""),
+                        artwork = obj.optString("artwork", ""),
+                        durationSec = obj.optDouble("duration", 0.0),
+                        platform = obj.optString("platform", ""),
+                        directUrl = obj.optString("directUrl", ""),
+                        songmid = obj.optString("songmid", ""),
+                        hash = obj.optString("hash", ""),
+                        headers = headersMap,
+                    ),
+                )
+            }
+        }
+
+        val cookiesMap = LinkedHashMap<String, String>()
+        if (cookiesObj != null) {
+            val keys = cookiesObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = cookiesObj.optString(k, "").trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) cookiesMap[k] = v
+            }
+        }
+
+        NativePlaybackQueueStore.updateContext(tracks, queueIndex, playMode, quality, cookiesMap)
+
         mainHandler.post {
             val ctrl = mediaController
-            if (ctrl == null) {
-                val empty = JSObject()
-                empty.put("isPlaying", false)
-                empty.put("currentTime", 0.0)
-                empty.put("duration", 0.0)
-                call.resolve(empty)
-                return@post
+            if (!destroyed && ctrl != null && ctrl.isConnected) {
+                ctrl.sendCustomCommand(SessionCommand(VinylMediaService.ACTION_SYNC_CONTEXT, Bundle.EMPTY), Bundle.EMPTY)
             }
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun getState(call: PluginCall) {
+        withController(call) { ctrl ->
+            val snapshot = NativePlaybackQueueStore.getSnapshot()
+            val currentTrack = snapshot.tracks.getOrNull(snapshot.currentIndex)
             val result = buildTimeObject(ctrl)
             result.put("isPlaying", ctrl.isPlaying)
+            result.put("trackId", currentTrack?.id ?: "")
+            result.put("queueIndex", snapshot.currentIndex)
+            result.put("playMode", snapshot.playMode)
+            if (currentTrack != null) {
+                result.put("activeTrack", trackToJsObject(currentTrack))
+            }
+            val queueArr = JSArray()
+            for (t in snapshot.tracks) {
+                queueArr.put(trackToJsObject(t))
+            }
+            result.put("queue", queueArr)
             call.resolve(result)
         }
     }
 
+    private fun trackToJsObject(track: NativeQueueTrack): JSObject {
+        return JSObject()
+            .put("id", track.id)
+            .put("title", track.title)
+            .put("artist", track.artist)
+            .put("album", track.album)
+            .put("artwork", track.artwork)
+            .put("duration", track.durationSec)
+            .put("platform", track.platform)
+            .put("songmid", track.songmid)
+            .put("hash", track.hash)
+    }
+
     override fun handleOnDestroy() {
         destroyed = true
+        NativePlaybackQueueStore.removeListener(queueTrackListener)
         stopProgressTicker()
         val teardown = {
+            try {
+                resolveDefaultVibrator()?.cancel()
+            } catch (_: Exception) {
+                // Ignore
+            }
             keepScreenOnRequested = false
             applyKeepScreenOn(false)
             gravityRequested = false
@@ -634,5 +831,10 @@ class VinylAudioPlugin : Plugin() {
 
     companion object {
         private const val PROGRESS_INTERVAL_MS = 250L
+
+        @JvmStatic
+        fun dispatchExternalAuthCallback(uri: Uri?): Boolean {
+            return PlatformWebLoginDialog.onExternalCallbackUri(uri)
+        }
     }
 }

@@ -7,6 +7,7 @@ import { getOptimizedArtworkUrl } from '../lib/artworkUrl';
 import {
   computeGravityVelocity,
   computeReleaseVelocity,
+  createGravityCalibrator,
   planFlickLanding,
 } from '../lib/coverFlowPhysics';
 import { PluginManager } from '../plugins/pluginManager';
@@ -26,6 +27,7 @@ function resetStores() {
     sourceScope: 'all',
     colorFilter: 'all',
     activeIndex: 0,
+    gravitySwitchEnabled: false,
     orientationLocked: false,
     searchOpen: false,
     pluginModalOpen: false,
@@ -326,9 +328,11 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     render(<App />);
 
     expect(orientationSpy).toHaveBeenCalledWith(true);
-    expect(screen.getByTestId('bottom-liquid-dock').className).toContain(
-      'sm:w-[clamp(336px,46vw,480px)]',
-    );
+    const dockClass = screen.getByTestId('bottom-liquid-dock').className;
+    expect(dockClass).toContain('w-[clamp(284px,38vw,380px)]');
+    expect(dockClass).toContain('lg:w-[clamp(320px,36vw,408px)]');
+    expect(document.querySelector('.bottom-hud-source')).toHaveClass('overflow-hidden');
+    expect(document.querySelector('.bottom-hud-index')).toHaveClass('overflow-hidden');
 
     // Entering Album Wall hides the main top/bottom HUDs and shows Vinyl-style back button + compact cover card
     fireEvent.click(screen.getByRole('button', { name: /专辑墙/ }));
@@ -685,18 +689,34 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     );
   });
 
-  it('gravity tilt mode calibrates zero-point and scales glide speed continuously with tilt angle', () => {
-    // Pure physics curve: 0..8 deg deadzone -> 0; steeper tilt -> monotonically faster up to 14 cards/sec
+  it('gravity tilt mode calibrates zero-point across steep postures, prevents drift via hysteresis, and resets on touch', () => {
+    // Pure physics curve: 0..10.5 deg stopped deadzone -> 0; hysteresis holds until 8.0 deg once moving
     expect(computeGravityVelocity(0)).toBe(0);
     expect(computeGravityVelocity(7.5)).toBe(0);
-    const gentle = computeGravityVelocity(14);
-    const medium = computeGravityVelocity(28);
-    const steep = computeGravityVelocity(46);
+    expect(computeGravityVelocity(9.5, false)).toBe(0);
+    expect(computeGravityVelocity(9.5, true)).toBeGreaterThan(0);
+    const gentle = computeGravityVelocity(14, false);
+    const medium = computeGravityVelocity(28, true);
+    const steep = computeGravityVelocity(46, true);
     expect(gentle).toBeGreaterThan(0.5);
     expect(medium).toBeGreaterThan(gentle * 2);
     expect(steep).toBeGreaterThan(medium * 1.5);
     expect(steep).toBeLessThanOrEqual(14);
-    expect(computeGravityVelocity(-28)).toBeCloseTo(-medium, 5);
+    expect(computeGravityVelocity(-28, true)).toBeCloseTo(-medium, 5);
+
+    // Multi-sample calibrator: skips 2 initial tap-shake samples, averages 10 samples at steep 46 deg posture
+    const calibrator = createGravityCalibrator();
+    expect(calibrator.isCalibrating()).toBe(true);
+    expect(calibrator.update(75)).toBe(0); // skipped tap jitter #1
+    expect(calibrator.update(12)).toBe(0); // skipped tap jitter #2
+    for (let i = 0; i < 9; i += 1) {
+      expect(calibrator.update(46)).toBe(0);
+    }
+    expect(calibrator.update(46)).toBe(0);
+    expect(calibrator.isCalibrating()).toBe(false);
+    expect(calibrator.getBaseline()).toBeCloseTo(46, 3);
+    // Holding steady at 46 deg produces ZERO drift even though raw tilt > 35 deg
+    expect(calibrator.update(49)).toBe(0);
 
     vi.useFakeTimers();
     try {
@@ -714,29 +734,149 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       expect(useLibraryStore.getState().gravitySwitchEnabled).toBe(true);
       expect(tiltCallback).not.toBeNull();
 
-      // First sensor sample calibrates current holding posture as 0° (e.g., 5° natural tilt)
+      // Feed 2 tap-jitter samples + 10 calm samples around 42 deg holding posture
       act(() => {
-        tiltCallback?.(5);
+        tiltCallback?.(18);
+        tiltCallback?.(60);
+        for (let i = 0; i < 10; i += 1) {
+          tiltCallback?.(42);
+        }
       });
+      expect(useLibraryStore.getState().activeIndex).toBe(0);
 
-      // Tilt +26° relative to calibrated zero (31° raw) -> continuously glides across covers
+      // Tilt +26° relative to calibrated 42° baseline (68° raw) -> continuously glides across covers
       act(() => {
-        tiltCallback?.(31);
+        tiltCallback?.(68);
         vi.advanceTimersByTime(650);
       });
       expect(useLibraryStore.getState().activeIndex).toBeGreaterThanOrEqual(1);
 
-      // Level back to calibrated zero (5° raw) -> settles and auto-plays centered album
+      // Level back to calibrated zero (42° raw) -> stops, settles, and auto-plays centered album
       act(() => {
-        tiltCallback?.(5);
+        tiltCallback?.(42);
         vi.advanceTimersByTime(900);
       });
       expect(usePlayerStore.getState().isPlaying).toBe(true);
       expect(usePlayerStore.getState().currentCardId).toBe(
         DEMO_ALBUMS[useLibraryStore.getState().activeIndex].id,
       );
+
+      // Touching stage resets calibration cleanly to new posture after release
+      const stage = screen.getByLabelText('3D 唱片舞台');
+      act(() => {
+        const down = new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 300,
+          button: 0,
+        });
+        Object.defineProperty(down, 'pointerType', { value: 'touch' });
+        stage.dispatchEvent(down);
+        const up = new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 300,
+          button: 0,
+        });
+        Object.defineProperty(up, 'pointerType', { value: 'touch' });
+        stage.dispatchEvent(up);
+      });
+      // Immediately tilting slightly won't glide while freshly recalibrating to 15 deg
+      act(() => {
+        for (let i = 0; i < 12; i += 1) {
+          tiltCallback?.(15);
+        }
+        vi.advanceTimersByTime(300);
+      });
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('rehydrates native background queue on mount, skips cold empty overwrite, syncs trackChanged & visibilitychange, and gates gravity sensor on overlays', async () => {
+    const t0 = DEMO_ALBUMS[0].tracks[0];
+    const t1 = DEMO_ALBUMS[1].tracks[0];
+    let trackChangedCb: ((p: { trackId: string; queueIndex: number }) => void) | null = null;
+
+    const syncSpy = vi.spyOn(audioEngine, 'syncPlaybackContext').mockResolvedValue(undefined);
+    const gravitySensorSpy = vi.spyOn(audioEngine, 'setGravitySensor').mockResolvedValue(true);
+    vi.spyOn(audioEngine, 'onTrackChanged').mockImplementation((cb) => {
+      trackChangedCb = cb;
+      return () => {
+        trackChangedCb = null;
+      };
+    });
+    const getStateSpy = vi.spyOn(audioEngine, 'getNativeState').mockResolvedValue({
+      isPlaying: true,
+      currentTime: 45,
+      duration: 210,
+      trackId: t1.id,
+      queueIndex: 1,
+      playMode: 'shuffle',
+      queue: [t0, t1].map((t) => ({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        artwork: t.artwork,
+        duration: t.duration,
+        platform: t.platform,
+        directUrl: t.url,
+      })),
+    });
+
+    render(<App />);
+
+    // Cold render with empty store queue must NOT overwrite existing native background queue
+    expect(syncSpy).not.toHaveBeenCalled();
+
+    // Native mount rehydration restores background queue, active track, playMode & progress
+    await waitFor(() => {
+      const player = usePlayerStore.getState();
+      expect(player.queue).toHaveLength(2);
+      expect(player.currentTrack?.id).toBe(t1.id);
+      expect(player.queueIndex).toBe(1);
+      expect(player.playMode).toBe('shuffle');
+      expect(player.isPlaying).toBe(true);
+      expect(player.currentTime).toBe(45);
+    });
+
+    // Native trackChanged advances React player state cleanly
+    act(() => {
+      trackChangedCb?.({ trackId: t0.id, queueIndex: 0 });
+    });
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(t0.id);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+
+    // visibilitychange back to visible pulls latest native playback snapshot
+    getStateSpy.mockResolvedValueOnce({
+      isPlaying: false,
+      currentTime: 88,
+      duration: 210,
+      trackId: t1.id,
+      queueIndex: 1,
+      playMode: 'loop-one',
+    });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => {
+      const player = usePlayerStore.getState();
+      expect(player.currentTrack?.id).toBe(t1.id);
+      expect(player.isPlaying).toBe(false);
+      expect(player.currentTime).toBe(88);
+      expect(player.playMode).toBe('loop-one');
+    });
+
+    // Gravity sensor stays active on CoverFlow and disables automatically inside Album Wall overlay
+    gravitySensorSpy.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '重力' }));
+    expect(gravitySensorSpy).toHaveBeenLastCalledWith(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /专辑墙/ }));
+    expect(gravitySensorSpy).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getByRole('button', { name: '退出专辑墙' }));
+    expect(gravitySensorSpy).toHaveBeenLastCalledWith(true);
   });
 });

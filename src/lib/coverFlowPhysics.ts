@@ -148,27 +148,31 @@ export function planFlickLanding(params: {
   };
 }
 
-export const GRAVITY_DEADZONE_DEG = 8;
+export const GRAVITY_STOP_DEG = 8.0;
+export const GRAVITY_START_DEG = 10.5;
+export const GRAVITY_DEADZONE_DEG = 8.5;
 export const GRAVITY_MAX_SPEED_CARDS_PER_SEC = 14;
 
 /**
  * Maps relative gravity tilt angle (degrees from calibrated zero-point) to a continuous
- * non-linear CoverFlow glide speed in cards/sec:
- * - 0°..8°   : dead zone (0 cards/sec -> settles & auto-plays)
- * - 8°..20°  : fine slow browse (~0.6..2.5 cards/sec)
- * - 20°..35° : medium cruise (~2.5..7.0 cards/sec)
- * - 35°..55°+: fast glide (up to 14 cards/sec)
+ * non-linear CoverFlow glide speed in cards/sec with start/stop hysteresis:
+ * - Start moving beyond ±10.5°; once moving, keep gliding until returning within ±8.0°
+ * - Speed smoothly ramps from ~0.55 cards/sec up to 14 cards/sec without sudden jumps
  */
-export function computeGravityVelocity(relativeTiltDeg: number): number {
+export function computeGravityVelocity(
+  relativeTiltDeg: number,
+  currentlyMoving = false,
+): number {
   if (!Number.isFinite(relativeTiltDeg)) {
     return 0;
   }
   const absDeg = Math.abs(relativeTiltDeg);
-  if (absDeg <= GRAVITY_DEADZONE_DEG) {
+  const threshold = currentlyMoving ? GRAVITY_STOP_DEG : GRAVITY_START_DEG;
+  if (absDeg <= threshold) {
     return 0;
   }
   const sign = relativeTiltDeg > 0 ? 1 : -1;
-  const active = Math.min(48, absDeg - GRAVITY_DEADZONE_DEG);
+  const active = Math.min(48, absDeg - GRAVITY_STOP_DEG);
   let speed: number;
   if (active <= 12) {
     // 8°..20° -> 0.55 .. 2.5 cards/sec
@@ -184,4 +188,77 @@ export function computeGravityVelocity(relativeTiltDeg: number): number {
     speed = 7.0 + t * (GRAVITY_MAX_SPEED_CARDS_PER_SEC - 7.0);
   }
   return sign * Math.min(GRAVITY_MAX_SPEED_CARDS_PER_SEC, speed);
+}
+
+export interface GravityCalibrator {
+  reset: () => void;
+  update: (rawTiltDeg: number) => number;
+  isCalibrating: () => boolean;
+  getBaseline: () => number | null;
+}
+
+const CALIBRATION_SKIP_SAMPLES = 2;
+const CALIBRATION_WINDOW_SAMPLES = 10;
+const BASELINE_MAX_ABS_DEG = 85;
+const STATIONARY_DRIFT_ALPHA = 0.0012;
+
+/**
+ * Multi-sample baseline tracker for continuous gravity tilt browsing:
+ * - Skips 2 initial tap-shake samples, then averages 10 calm samples across [-85°, +85°]
+ * - Uses 10.5° start / 8.0° stop hysteresis to eliminate unintentional drift
+ * - Slowly adapts baseline during stationary micro-posture changes (< 7.5° offset)
+ */
+export function createGravityCalibrator(): GravityCalibrator {
+  let skipRemaining = CALIBRATION_SKIP_SAMPLES;
+  let sampleSum = 0;
+  let sampleCount = 0;
+  let baseline: number | null = null;
+  let moving = false;
+
+  return {
+    reset() {
+      skipRemaining = CALIBRATION_SKIP_SAMPLES;
+      sampleSum = 0;
+      sampleCount = 0;
+      baseline = null;
+      moving = false;
+    },
+    update(rawTiltDeg: number) {
+      if (!Number.isFinite(rawTiltDeg)) {
+        moving = false;
+        return 0;
+      }
+      const clamped = Math.max(
+        -BASELINE_MAX_ABS_DEG,
+        Math.min(BASELINE_MAX_ABS_DEG, rawTiltDeg),
+      );
+      if (baseline === null) {
+        if (skipRemaining > 0) {
+          skipRemaining -= 1;
+          return 0;
+        }
+        sampleSum += clamped;
+        sampleCount += 1;
+        if (sampleCount >= CALIBRATION_WINDOW_SAMPLES) {
+          baseline = sampleSum / sampleCount;
+        }
+        return 0;
+      }
+
+      const relDeg = clamped - baseline;
+      const vel = computeGravityVelocity(relDeg, moving);
+      moving = Math.abs(vel) > 0;
+
+      if (!moving && Math.abs(relDeg) < 7.5) {
+        baseline += STATIONARY_DRIFT_ALPHA * (clamped - baseline);
+      }
+      return vel;
+    },
+    isCalibrating() {
+      return baseline === null;
+    },
+    getBaseline() {
+      return baseline;
+    },
+  };
 }

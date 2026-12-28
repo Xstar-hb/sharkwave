@@ -1,134 +1,208 @@
 <div align="center">
 
 <br />
+<br />
 
-<img src="./docs/assets/sharkwave-icon.png" alt="SharkWave" width="84" height="84" />
+<img src="./docs/assets/sharkwave-icon.png" alt="SharkWave" width="88" height="88" />
 
-<h1>SharkWave</h1>
+<br />
+<br />
 
-<p>面向安卓横屏的 Apple Liquid Glass 3D 黑胶音乐播放器。</p>
+<sub>SharkWave &middot; Android Landscape Edition</sub>
+
+<h1>好音乐，值得一块横过来的屏幕。</h1>
 
 <p>
-  <a href="https://github.com/Xstar-hb/sharkwave/releases/latest"><strong>下载 APK</strong></a>
-  &nbsp;&middot;&nbsp;
-  <a href="#界面预览">界面预览</a>
-  &nbsp;&middot;&nbsp;
-  <a href="#特性">特性</a>
-  &nbsp;&middot;&nbsp;
-  <a href="#音源">音源</a>
-  &nbsp;&middot;&nbsp;
-  <a href="#构建">构建</a>
+  专为安卓横屏设计的 3D 黑胶与 Apple Liquid Glass 音乐播放器。<br />
+  高刷物理唱片架、半透彩胶唱机、动态流体光场与多平台曲库，在纯粹秩序中安静呈现。
 </p>
 
 <br />
 
+<p>
+  <a href="https://github.com/Xstar-hb/sharkwave/releases/latest"><strong>下载最新版 APK</strong></a>
+  &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+  <a href="#一块屏四个空间">界面预览</a>
+  &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+  <a href="#设计细节">设计细节</a>
+  &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+  <a href="#曲库与登录">曲库与登录</a>
+  &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+  <a href="#技术规格">技术规格</a>
+</p>
+
+<br />
+<br />
+
 <img src="./docs/assets/preview-coverflow.png" alt="SharkWave CoverFlow 主舞台" width="100%" />
 
-<sub>3D 唱片主舞台 &mdash; 17 槽铺满横屏、实时封面穹顶背光、黑曜石倒影与居中 Liquid Glass 播控栏</sub>
+<br />
+<sub>CoverFlow 主舞台 &mdash; 17 槽无界横向唱片架、封面穹顶漫反射背光、黑曜石倒影与居中 Liquid Glass 播控岛。</sub>
 
 </div>
 
 <br />
+<br />
 
-## 界面预览
+---
+
+<br />
+
+## 一块屏，四个空间
+
+每一处视图只保留音乐与光线本身，没有多余的卡片边框与信息堆砌。
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="./docs/assets/preview-turntable.png" alt="彩胶唱臂播放器" width="100%" />
+      <br />
       <br />
       <strong>彩胶唱臂播放器</strong>
       <br />
-      <sub>水波纹光场 · 封面同色半透彩胶 · 点黑胶暂停、点封面翻出曲库</sub>
+      <sub>提取封面主色的流体光场背景，搭配半透彩胶与金属唱臂。轻点黑胶即停，轻点封面原地翻出完整专辑曲库。</sub>
+      <br />
+      <br />
     </td>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="./docs/assets/preview-album.png" alt="水波纹专辑详情" width="100%" />
+      <br />
       <br />
       <strong>水波纹专辑详情</strong>
       <br />
-      <sub>由专辑墙与色盘直达 · 自动联网补全网易云与 QQ 完整专辑曲目</sub>
+      <sub>由专辑墙与色盘一键直达，动态水波纹背光照亮黑胶封套，并自动联网补全网易云与 QQ 音乐完整专辑曲目。</sub>
+      <br />
+      <br />
     </td>
   </tr>
   <tr>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="./docs/assets/preview-wall.png" alt="全屏流动专辑墙" width="100%" />
+      <br />
       <br />
       <strong>全屏流动专辑墙</strong>
       <br />
-      <sub>无边界错落封面瀑布流 · 紧凑居中黑胶卡片与可选同步歌词</sub>
+      <sub>整面横向漂浮的唱片封面瀑布流，点击任意一张封面即可浸入对应专辑，底部同步呈现实时歌词与小型唱盘。</sub>
+      <br />
+      <br />
     </td>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="./docs/assets/preview-palette.png" alt="360° 色盘电台" width="100%" />
+      <br />
       <br />
       <strong>360&deg; 色盘电台</strong>
       <br />
-      <sub>左上角可滑动环形色轮 · 按封面主色调筛选并连播同色系唱片</sub>
+      <sub>收于左上角的可滑动连续色环，随指尖角度切换氛围色调，一键筛选并连续播放同色系唱片。</sub>
+      <br />
+      <br />
     </td>
   </tr>
 </table>
 
 <br />
 
-## 特性
-
-- **120Hz / 144Hz 物理 3D 唱片架** — 原生解锁安卓最高刷新率模式，纯像素 VSync 渲染管线结合两段式速度惯性与欠阻尼苹果弹簧回弹，零闪屏跟手。
-- **触觉与拨轮声学反馈** — Android 原生线性马达微震同步 15ms 机械拨轮咔哒声，随切歌节奏逐格落位，支持独立开关。
-- **120Hz 无级重力切歌** — 开启时自动归零当前握持角，倾角越大滑行越快，回正自动回弹起播；退入后台自动休眠。
-- **两段式播放与灵动岛沉浸态** — 轻点居中唱片原地起播，点底部播控栏进入彩胶唱机；播放静置 5 秒自动隐去外围控件，仅留居中灵动岛胶囊。
-- **水波纹专辑页与翻转曲库** — 点击专辑墙封面进入水波纹详情页；在黑胶页轻点封面可原地翻出毛玻璃专辑曲库，轻点空白区展开完整播控。
-- **原生后台播放服务** — 基于 Jetpack Media3 `ExoPlayer` 与 `MediaSessionService`，支持锁屏封面、蓝牙线控与本地 `MediaStore` 自动扫描。
+---
 
 <br />
 
-## 音源
+## 设计细节
 
-| 平台 | 账号与歌单同步 | 音频与歌词 |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>物理手感的 3D 唱片架</h3>
+      <p>原生申请手机最高刷新率模式，配合零离屏 FBO 单叶图像对象池与两段式指数惯性及苹果欠阻尼弹簧回弹。指尖轻扫或疾划，切换速度严格跟随手速，零闪屏、不掉帧。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>拨轮马达与声学律动</h3>
+      <p>开启即伴随同步 4K 开屏铜金波形的渐进式触觉震动。滑动唱片越过中心刻槽时，Linear Motor 线性微震与 15ms 机械拨轮清脆咔哒声精确同步，还原 iOS 滚轮阻尼感。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>多样本归零重力切歌</h3>
+      <p>基于原生 <code>TYPE_GRAVITY</code> 传感器，自动剔除按键瞬间的手部抖动并采样建立任意握持姿态零点。配合滞回死区与静态微漂移补偿，放平或回正即稳停自动起播。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>灵动岛沉浸态</h3>
+      <p>轻点居中唱片直接原地起播；静置 5 秒后顶部与两侧控件柔和隐退，底部播控栏丝滑收拢为居中的紧凑灵动岛胶囊，播放页面常亮不息屏。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>锁屏与后台队列连续播放</h3>
+      <p>在 Kotlin 原生层构建与前端同步的播放队列解析引擎，接入 Media3 <code>ForwardingPlayer</code>。即使息屏或切至后台，依然完整支持顺序、单曲循环、随机连播与锁屏上一曲 / 下一曲控制。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>动态流体彩胶光场</h3>
+      <p>播放页背景采用双层逆向旋转模糊封面网格与极光色块，动画节奏严格随播放与暂停状态自然流动或定格，与苹果音乐同源的视觉呼吸感。</p>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+---
+
+<br />
+
+## 曲库与登录
+
+打开即连，无需额外搭建本地代理服务器。
+
+| 音源平台 | 账号连接与歌单同步 | 音频流与歌词能力 |
 | :--- | :--- | :--- |
-| **网易云音乐** | 应用内直登 / Cookie / UID / 歌单链接 | EAPI 直连 + 完整专辑补全 |
-| **QQ 音乐** | 一键拉起手机 QQ / Cookie / 歌单链接 | CgiGetVkey 直连 + 官方歌词 |
-| **酷狗音乐** | 应用内直登 / Cookie / 歌单链接 | 直连播放流 |
-| **本地曲库** | Android `MediaStore` 扫描 / 桌面导入 | 离线直读封面与同名 `.lrc` |
-| **MusicFree 插件** | JSON 订阅与单文件导入 | 沙盒执行 + 多源自动回退 |
+| **网易云音乐** | 应用内直登 &middot; 扫码备用 &middot; Cookie &middot; UID | EAPI / WEAPI 音质降级直连 &middot; 自动补全完整专辑曲目 |
+| **QQ 音乐** | 首击直拉手机 QQ 授权 &middot; 账密登录 &middot; Cookie &middot; UID | <code>CgiGetVkey</code> FLAC / HQ 直连 &middot; 官方同步与双语歌词 |
+| **酷狗音乐** | 应用内手机号验证码直登 &middot; 扫码备用 &middot; Cookie | 标准与概念版云歌单同步 &middot; PlayInfo 与 H5 签名双通道直解 |
+| **本地曲库** | Android <code>MediaStore</code> 整机扫描 &middot; 桌面目录导入 | 离线读取内嵌专辑封面与同名 <code>.lrc</code> 歌词 |
+| **MusicFree 插件** | JS 音源插件导入 &middot; JSON 远程订阅 | 沙盒隔离执行 &middot; 云端直链失败时自动跨源补救 |
 
 <br />
 
-## 安装
+---
 
-前往 [**Releases**](https://github.com/Xstar-hb/sharkwave/releases/latest) 下载最新的 `SharkWave-debug.apk` 并直接安装（需 `Android 8.0+`）。
+<br />
+
+## 技术规格
+
+| 维度 | 规格详情 |
+| :--- | :--- |
+| **系统要求** | Android 8.0+（API 26+），横屏原生优先体验，自动解锁 90Hz / 120Hz / 144Hz 高刷 |
+| **前端舞台** | React 19 &middot; TypeScript &middot; Tailwind CSS v4 &middot; Zustand 5 &middot; Vite 6 |
+| **原生音视频** | Capacitor 6 &middot; Kotlin &middot; Jetpack Media3 <code>ExoPlayer 1.4.1</code> &middot; <code>MediaSessionService</code> |
+| **安装方式** | 前往 [**GitHub Releases**](https://github.com/Xstar-hb/sharkwave/releases/latest) 下载最新的 <code>SharkWave-debug.apk</code> 直接安装 |
 
 <details>
-<summary>高刷手机（90Hz / 120Hz / 144Hz）提示</summary>
+<summary>高刷手机（HyperOS / ColorOS / OriginOS）开启 120Hz 说明</summary>
 <br />
-SharkWave 已在原生层自动申请设备最高刷新率显示模式。若在 HyperOS、ColorOS、OriginOS 等系统上仍被白名单限制在 60Hz，可在系统「设置 &rarr; 显示与亮度 &rarr; 屏幕刷新率 &rarr; 应用刷新率」中为 SharkWave 手动开启高刷。
+SharkWave 已在原生 Activity 中自动申请当前分辨率下的最高刷新率显示模式与触摸升频支持。若系统功耗白名单仍默认限制在 60Hz，请前往系统「设置 &rarr; 显示与亮度 &rarr; 屏幕刷新率 &rarr; 高刷新率应用」中为 <strong>SharkWave</strong> 手动勾选开启。
 </details>
 
 <br />
 
-## 构建
+## 从源码构建
 
-需要 **Node.js &ge; 20**；推送 `v*` 标签后由 [GitHub Actions](./.github/workflows/android-apk.yml) 自动完成测试、打包并发布 APK。
+需要 **Node.js &ge; 20**；推送任意 `v*` 语义化标签至 GitHub 后，[GitHub Actions](./.github/workflows/android-apk.yml) 将自动执行测试、构建 Web 产物并编译发布 Android APK。
 
 ```bash
 npm install
-npm run dev          # 本地开发（内置 HTTP / 媒体代理）
-npm run typecheck    # TypeScript 类型检查
-npm test             # 运行自动化测试（96 项）
+npm run dev          # 启动本地开发服务（内置 HTTP / 媒体请求代理）
+npm run typecheck    # TypeScript 严格类型检查
+npm test             # 运行自动化单元测试与组件测试
 npm run build && npx cap sync android
 ```
 
 <details>
-<summary>技术栈与项目架构</summary>
+<summary>系统架构速览</summary>
 
 <br />
 
-- **前端舞台**：React 19 · TypeScript · Tailwind CSS v4 · Zustand · Vite 6
-- **安卓原生**：Capacitor 6 · Kotlin · Jetpack Media3 ExoPlayer · `Sensor.TYPE_GRAVITY` · `PlatformWebLoginDialog`
-
 ```mermaid
 flowchart LR
-    UI["React 19 Stage<br/>CoverFlow · Album Wall · Turntable · Palette"] --> Store["Zustand Stores & Services<br/>NetEase · QQ · KuGou · MusicFree"]
-    Store --> Audio["AudioEngine<br/>Physics · Wheel Synth · Switch Guard"]
-    Audio --> Native["Android Native (Kotlin)<br/>Media3 ExoPlayer · 120Hz Gravity · Haptics"]
+    UI["React 19 横屏舞台<br/>CoverFlow · 彩胶唱机 · 专辑墙 · 色盘"] --> Store["Zustand 状态与多平台服务<br/>网易云 · QQ音乐 · 酷狗短信登录 · 插件沙盒"]
+    Store --> Audio["AudioEngine 调度中心<br/>速度惯性 · 拨轮音效 · 重力校准 · 队列上下文同步"]
+    Audio --> Native["Android 原生服务 (Kotlin)<br/>Media3 ForwardingPlayer · 后台直链解析 · 线性马达"]
 ```
 
 </details>
@@ -138,5 +212,5 @@ flowchart LR
 ---
 
 <div align="center">
-  <sub>SharkWave &middot; Crafted for immersive landscape listening &middot; <a href="./LICENSE">MIT License</a></sub>
+  <sub>SharkWave &middot; Designed in landscape &middot; <a href="./LICENSE">MIT License</a></sub>
 </div>

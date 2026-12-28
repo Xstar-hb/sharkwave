@@ -83,6 +83,9 @@ function createMockNativePlugins() {
     seek: vi.fn(async () => undefined),
     setOrientationLock: vi.fn(async () => undefined),
     setKeepScreenOn: vi.fn(async () => ({ active: true })),
+    playStartupHaptics: vi.fn(async () => undefined),
+    cancelStartupHaptics: vi.fn(async () => undefined),
+    syncPlaybackContext: vi.fn(async () => undefined),
     getState: vi.fn(async () => ({ isPlaying: false, currentTime: 0, duration: 0 })),
     addListener: vi.fn(
       async (
@@ -346,6 +349,7 @@ describe('AudioEngine (Native Android adapter)', () => {
     });
 
     expect(vinylAudio.play).toHaveBeenCalledWith({
+      trackId: track.id,
       url: 'https://cdn.example.com/hls/master.m3u8',
       title: track.title,
       artist: track.artist,
@@ -388,6 +392,43 @@ describe('AudioEngine (Native Android adapter)', () => {
     expect(vinylAudio.setKeepScreenOn).toHaveBeenCalledWith({ enabled: true });
     await engine.setKeepScreenOn(false);
     expect(vinylAudio.setKeepScreenOn).toHaveBeenCalledWith({ enabled: false });
+
+    const trackEvents: Array<{ trackId: string; queueIndex: number }> = [];
+    engine.onTrackChanged((ev) => trackEvents.push(ev));
+    const qTrack = createBaseTrack({
+      id: 'qq:001Qu4I30eVFYb',
+      platform: 'qq',
+      url: undefined,
+      rawPluginItem: { songmid: '001Qu4I30eVFYb' },
+    });
+    const resolvedCache = new Map([
+      ['qq:001Qu4I30eVFYb', { url: 'https://ws.stream.qqmusic.qq.com/x.m4a' }],
+    ]);
+    await engine.syncPlaybackContext({
+      queue: [track, qTrack],
+      queueIndex: 0,
+      playMode: 'shuffle',
+      quality: 'super',
+      cookies: { qq: 'uin=100; qm_keyst=abc' },
+      resolvedMedia: resolvedCache,
+    });
+    expect(vinylAudio.syncPlaybackContext).toHaveBeenCalledWith({
+      queue: [
+        expect.objectContaining({ id: track.id, directUrl: track.url }),
+        expect.objectContaining({
+          id: 'qq:001Qu4I30eVFYb',
+          songmid: '001Qu4I30eVFYb',
+          directUrl: 'https://ws.stream.qqmusic.qq.com/x.m4a',
+        }),
+      ],
+      queueIndex: 0,
+      playMode: 'shuffle',
+      quality: 'super',
+      cookies: { qq: 'uin=100; qm_keyst=abc' },
+    });
+
+    emit('trackChanged', { trackId: 'qq:001Qu4I30eVFYb', queueIndex: 1 });
+    expect(trackEvents).toEqual([{ trackId: 'qq:001Qu4I30eVFYb', queueIndex: 1 }]);
   });
 
   it('acquires and releases navigator.wakeLock cleanly on Web when setKeepScreenOn toggles', async () => {
@@ -435,5 +476,33 @@ describe('AudioEngine (Native Android adapter)', () => {
         configurable: true,
       });
     }
+  });
+
+  it('routes stalledMessage from native ended event to onError without triggering onEnded', async () => {
+    const { vinylAudio, localAudio, emit } = createMockNativePlugins();
+    const engine = new AudioEngine({
+      isNative: () => true,
+      vinylAudio,
+      localAudio,
+    });
+
+    const track = createBaseTrack();
+    await engine.loadAndPlay(track);
+
+    const endedSpy = vi.fn();
+    const errorSpy = vi.fn();
+    const offEnded = engine.onEnded(endedSpy);
+    const offError = engine.onError(errorSpy);
+
+    emit('ended', { stalledMessage: '后台播放连续异常，请检查网络或重新登录音源' });
+    expect(endedSpy).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith('后台播放连续异常，请检查网络或重新登录音源');
+
+    emit('ended', {});
+    expect(endedSpy).toHaveBeenCalledTimes(1);
+
+    offEnded();
+    offError();
+    engine.dispose();
   });
 });

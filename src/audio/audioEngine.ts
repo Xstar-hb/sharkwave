@@ -1,7 +1,7 @@
 import type { PluginListenerHandle } from '@capacitor/core';
 import { MEDIA_ALLOWED_HEADER_NAMES, sanitizeHeaders } from '../lib/proxyUtils';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
-import type { Track } from '../types/music';
+import type { AudioQuality, PlayMode, Track } from '../types/music';
 import {
   LocalAudio,
   VinylAudio,
@@ -9,6 +9,7 @@ import {
   isNativeAndroid,
   type LocalAudioNativePlugin,
   type VinylAudioNativePlugin,
+  type VinylAudioNativeState,
 } from './nativeBridge';
 
 export interface TimeUpdatePayload {
@@ -153,6 +154,9 @@ export class AudioEngine {
   private readonly stateListeners = new Set<(isPlaying: boolean) => void>();
   private readonly endedListeners = new Set<() => void>();
   private readonly errorListeners = new Set<(message: string) => void>();
+  private readonly trackChangedListeners = new Set<
+    (payload: { trackId: string; queueIndex: number }) => void
+  >();
 
   constructor(options: AudioEngineOptions = {}) {
     this.checkNative = options.isNative ?? isNativeAndroid;
@@ -266,15 +270,28 @@ export class AudioEngine {
           duration: data?.duration ?? 0,
         });
       }),
-      this.vinylAudio.addListener('ended', () => {
+      this.vinylAudio.addListener('ended', (data) => {
         if (!this.acceptingPlaybackEvents) return;
         this.emitState(false);
+        const stalled =
+          typeof data?.stalledMessage === 'string' ? data.stalledMessage.trim() : '';
+        if (stalled) {
+          this.emitError(stalled);
+          return;
+        }
         this.emitEnded();
       }),
       this.vinylAudio.addListener('error', (data) => {
         if (!this.acceptingPlaybackEvents) return;
         this.emitState(false);
         this.emitError(data?.message || '原生音频播放失败');
+      }),
+      this.vinylAudio.addListener('trackChanged', (data) => {
+        const trackId = String(data?.trackId ?? '').trim();
+        const queueIndex = Number(data?.queueIndex ?? -1);
+        if (!trackId) return;
+        this.acceptingPlaybackEvents = true;
+        this.trackChangedListeners.forEach((cb) => cb({ trackId, queueIndex }));
       }),
     ])
       .then((handles) => {
@@ -365,6 +382,7 @@ export class AudioEngine {
         }
         this.acceptingPlaybackEvents = true;
         await this.vinylAudio.play({
+          trackId: track.id,
           url: rawUrl,
           title: track.title,
           artist: track.artist,
@@ -585,6 +603,39 @@ export class AudioEngine {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
         navigator.vibrate(8);
+      } catch {
+        // Ignore browser vibration permissions
+      }
+    }
+  }
+
+  playStartupHaptics(): void {
+    if (this.checkNative() && typeof this.vinylAudio.playStartupHaptics === 'function') {
+      void this.vinylAudio.playStartupHaptics().catch(() => {});
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate([
+          16, 120, 14, 140, 20, 110, 14, 150, 14, 150, 16, 155, 16, 155, 18, 160, 18, 180, 65, 140,
+          18,
+        ]);
+      } catch {
+        // Ignore browser vibration permissions
+      }
+    }
+  }
+
+  cancelStartupHaptics(): void {
+    if (this.checkNative() && typeof this.vinylAudio.cancelStartupHaptics === 'function') {
+      void this.vinylAudio.cancelStartupHaptics().catch(() => {});
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(0);
       } catch {
         // Ignore browser vibration permissions
       }
@@ -818,6 +869,71 @@ export class AudioEngine {
     return tracks;
   }
 
+  async syncPlaybackContext(params: {
+    queue: Track[];
+    queueIndex: number;
+    playMode: PlayMode;
+    quality: AudioQuality;
+    cookies: Record<string, string>;
+    resolvedMedia?: ReadonlyMap<string, { url: string; headers?: Record<string, string> }>;
+  }): Promise<void> {
+    if (!this.checkNative() || typeof this.vinylAudio.syncPlaybackContext !== 'function') {
+      return;
+    }
+    const items = params.queue.slice(0, 500).map((t) => {
+      const cached = params.resolvedMedia?.get(t.id);
+      const rawItem = t.rawPluginItem as
+        | { songmid?: string; mid?: string; hash?: string }
+        | undefined;
+      return {
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        artwork: t.artwork || '',
+        duration: Number.isFinite(t.duration) ? t.duration : 0,
+        platform: t.platform,
+        directUrl: (cached?.url || t.url || t.localUri || '').trim(),
+        songmid: String(rawItem?.songmid || rawItem?.mid || ''),
+        hash: String(rawItem?.hash || ''),
+        headers: cached?.headers ?? t.headers,
+      };
+    });
+    const clampedIndex =
+      items.length > 0
+        ? Math.min(Math.max(0, params.queueIndex), items.length - 1)
+        : -1;
+    await this.vinylAudio
+      .syncPlaybackContext({
+        queue: items,
+        queueIndex: clampedIndex,
+        playMode: params.playMode,
+        quality: params.quality,
+        cookies: params.cookies,
+      })
+      .catch(() => {});
+  }
+
+  async getNativeState(): Promise<VinylAudioNativeState | null> {
+    if (!this.checkNative() || typeof this.vinylAudio.getState !== 'function') {
+      return null;
+    }
+    try {
+      return await this.vinylAudio.getState();
+    } catch {
+      return null;
+    }
+  }
+
+  onTrackChanged(
+    cb: (payload: { trackId: string; queueIndex: number }) => void,
+  ): () => void {
+    this.trackChangedListeners.add(cb);
+    return () => {
+      this.trackChangedListeners.delete(cb);
+    };
+  }
+
   onTimeUpdate(cb: (payload: TimeUpdatePayload) => void): () => void {
     this.timeListeners.add(cb);
     return () => {
@@ -875,11 +991,13 @@ export class AudioEngine {
       void this.webWakeLock.release().catch(() => {});
       this.webWakeLock = null;
     }
+    this.cancelStartupHaptics();
 
     this.timeListeners.clear();
     this.stateListeners.clear();
     this.endedListeners.clear();
     this.errorListeners.clear();
+    this.trackChangedListeners.clear();
   }
 }
 

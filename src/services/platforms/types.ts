@@ -2,7 +2,7 @@ import type { AlbumCard } from '../../types/music';
 
 export type CloudPlatformId = 'netease' | 'qq' | 'kugou';
 
-export type AccountLoginMethod = 'qr' | 'cookie' | 'uid';
+export type AccountLoginMethod = 'qr' | 'cookie' | 'uid' | 'sms';
 
 export interface PlatformAccount {
   platform: CloudPlatformId;

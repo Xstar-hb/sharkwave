@@ -10,10 +10,22 @@ import type {
   QrSession,
 } from './types';
 
+import {
+  KUGOU_LITE_APPID,
+  KUGOU_LITE_CLIENTVER,
+  KUGOU_LITE_USER_AGENT,
+  loginKuGouWithSmsCode,
+  sendKuGouSmsCode,
+  signatureKuGouLiteAndroid,
+} from './kugouSmsAuth';
+
+export { loginKuGouWithSmsCode, sendKuGouSmsCode };
+
 const KUGOU_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const KUGOU_SIGN_SALT = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt';
 const KUGOU_MID = '12345678901234567890123456789012';
+const KUGOU_GATEWAY_UA = 'Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi';
 
 function signKuGouParams(params: Record<string, string>): string {
   const sorted = Object.keys(params)
@@ -145,40 +157,91 @@ export async function syncKuGouAccount(
   account: PlatformAccount,
   requester: HttpRequester = httpRequest,
 ): Promise<PlatformSyncResult> {
-  const token = account.token || parseCookiePairs(account.cookie || '').token;
+  const cookiePairs = parseCookiePairs(account.cookie || '');
+  const token = account.token || cookiePairs.token;
   if (!token || !account.uid || account.uid === 'kugou') {
-    throw new Error('同步酷狗个人歌单需要有效 token 与 userid，请先扫码登录');
+    throw new Error('同步酷狗个人歌单需要有效 token 与 userid，请先登录');
   }
+  const mid = cookiePairs.kg_mid || cookiePairs.KUGOU_API_MID || KUGOU_MID;
+  const dfid = cookiePairs.kg_dfid || cookiePairs.dfid || '-';
+
+  type SheetEntry = {
+    listid?: number | string;
+    global_collection_id?: string;
+    name?: string;
+    pic?: string;
+    count?: number;
+  };
   const params: Record<string, string> = {
     appid: '1001',
     clienttime: String(Math.floor(Date.now() / 1000)),
     clientver: '1000',
-    mid: KUGOU_MID,
+    mid,
     page: '1',
     pagesize: '20',
     token,
     userid: account.uid,
   };
   params.signature = signKuGouParams(params);
-  const res = await requester<{
-    data?: {
-      info?: Array<{
-        listid?: number | string;
-        global_collection_id?: string;
-        name?: string;
-        pic?: string;
-        count?: number;
-      }>;
-    };
-  }>({
+  const res = await requester<{ data?: { info?: SheetEntry[] } }>({
     url: `https://gateway.kugou.com/v7/get_all_list?${new URLSearchParams(params).toString()}`,
     method: 'GET',
     headers: { 'User-Agent': KUGOU_UA },
     responseType: 'json',
     timeout: 15_000,
-  });
+  }).catch(() => null);
 
-  const sheets = (res.data?.data?.info ?? []).filter((s) => (s.count ?? 0) > 0).slice(0, 10);
+  let rawInfo = res?.data?.data?.info ?? [];
+  if (rawInfo.length === 0) {
+    // Fallback to KuGou Concept/Lite signed POST on cloudlist.service.kugou.com
+    const clienttime = Math.floor(Date.now() / 1000);
+    const bodyObj = {
+      userid: Number(account.uid),
+      token,
+      total_ver: 979,
+      type: 2,
+      page: 1,
+      pagesize: 20,
+    };
+    const bodyText = JSON.stringify(bodyObj);
+    const liteParams: Record<string, string | number> = {
+      dfid,
+      mid,
+      uuid: '-',
+      appid: KUGOU_LITE_APPID,
+      clientver: KUGOU_LITE_CLIENTVER,
+      clienttime,
+      plat: 1,
+      userid: Number(account.uid),
+      token,
+    };
+    const signature = signatureKuGouLiteAndroid(liteParams, bodyText);
+    const qs = new URLSearchParams(
+      Object.entries({ ...liteParams, signature }).map(([k, v]) => [k, String(v)]),
+    ).toString();
+    const liteRes = await requester<{
+      data?: { info?: SheetEntry[]; collect?: SheetEntry[]; self?: SheetEntry[] };
+    }>({
+      url: `https://gateway.kugou.com/v7/get_all_list?${qs}`,
+      method: 'POST',
+      headers: {
+        'User-Agent': KUGOU_LITE_USER_AGENT || KUGOU_GATEWAY_UA,
+        dfid,
+        mid,
+        clienttime: String(clienttime),
+        'x-router': 'cloudlist.service.kugou.com',
+        'Content-Type': 'application/json',
+        Cookie: account.cookie || `token=${token}; userid=${account.uid}`,
+      },
+      data: bodyText,
+      responseType: 'json',
+      timeout: 15_000,
+    }).catch(() => null);
+    const liteData = liteRes?.data?.data;
+    rawInfo = liteData?.info ?? liteData?.self ?? liteData?.collect ?? [];
+  }
+
+  const sheets = rawInfo.filter((s) => (s.count ?? 0) > 0).slice(0, 10);
   if (sheets.length === 0) {
     throw new Error('酷狗云端暂未返回个人歌单，可在底部“插件/单链”粘贴酷狗歌单链接补充同步');
   }
@@ -272,7 +335,39 @@ export async function fetchKuGouSongUrl(
     responseType: 'json',
     timeout: 12_000,
   }).catch(() => null);
-  const rawUrl = res?.data?.url || res?.data?.backup_url?.[0] || '';
+  let rawUrl = res?.data?.url || res?.data?.backup_url?.[0] || '';
+
+  if (!rawUrl.trim() && cookie) {
+    const pairs = parseCookiePairs(cookie);
+    if (pairs.token && pairs.userid) {
+      const mid = pairs.kg_mid || pairs.KUGOU_API_MID || KUGOU_MID;
+      const dfid = pairs.kg_dfid || pairs.dfid || '-';
+      const h5Params: Record<string, string> = {
+        srcappid: '2919',
+        clientver: '20000',
+        clienttime: String(Date.now()),
+        mid,
+        uuid: mid,
+        dfid,
+        hash,
+        platid: '4',
+        userid: pairs.userid,
+        token: pairs.token,
+      };
+      h5Params.signature = signKuGouParams(h5Params);
+      const h5Res = await requester<{
+        data?: { play_url?: string; play_backup_url?: string };
+      }>({
+        url: `https://wwwapi.kugou.com/play/songinfo?${new URLSearchParams(h5Params).toString()}`,
+        method: 'GET',
+        headers: { Referer: 'https://www.kugou.com/', 'User-Agent': KUGOU_UA, Cookie: cookie },
+        responseType: 'json',
+        timeout: 12_000,
+      }).catch(() => null);
+      rawUrl = h5Res?.data?.data?.play_url || h5Res?.data?.data?.play_backup_url || '';
+    }
+  }
+
   if (!rawUrl.trim()) return null;
   return {
     url: rawUrl.trim().replace(/^http:\/\//i, 'https://'),

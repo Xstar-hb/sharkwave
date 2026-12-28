@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
-import { isNativeAndroid } from './audio/nativeBridge';
+import {
+  isNativeAndroid,
+  type NativeQueueTrackPayload,
+  type VinylAudioNativeState,
+} from './audio/nativeBridge';
 import { PluginSyncModal } from './components/drawers/PluginSyncModal';
 import { QueueDrawer } from './components/drawers/QueueDrawer';
 import { SearchOverlay } from './components/drawers/SearchOverlay';
@@ -18,7 +22,7 @@ import {
   extractArtworkDominantColor,
   getCachedArtworkDominantColor,
 } from './lib/artworkColor';
-import { computeGravityVelocity } from './lib/coverFlowPhysics';
+import { createGravityCalibrator } from './lib/coverFlowPhysics';
 import { getQualityLabel } from './lib/platformMeta';
 import { loadTopPlayedTracks, recordTrackPlay, type PlayStatEntry } from './lib/playStats';
 import { sharedPluginManager } from './plugins/runtime';
@@ -34,7 +38,7 @@ import {
 import { useAccountStore } from './store/useAccountStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
-import type { AlbumCard, AudioQuality, Track } from './types/music';
+import type { AlbumCard, AudioQuality, PlayMode, Track } from './types/music';
 
 interface AppProps {
   initialSplashOpen?: boolean;
@@ -83,6 +87,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const currentCardId = usePlayerStore((s) => s.currentCardId);
   const queue = usePlayerStore((s) => s.queue);
+  const queueIndex = usePlayerStore((s) => s.queueIndex);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playMode = usePlayerStore((s) => s.playMode);
   const quality = usePlayerStore((s) => s.quality);
@@ -122,8 +127,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const loadedTrackIdRef = useRef<string | null>(null);
   const loadedExploreKeyRef = useRef<string | null>(null);
   const spinTimerRef = useRef<number | null>(null);
+  const resolvedMediaRef = useRef(
+    new Map<string, { url: string; headers?: Record<string, string> }>(),
+  );
+  const resolvingPluginIdsRef = useRef(new Set<string>());
+  const syncQueueActiveRef = useRef(false);
   const gravityVelocityRef = useRef(0);
-  const gravityZeroRef = useRef<number | null>(null);
+  const gravityCalibratorRef = useRef(createGravityCalibrator());
   const detailAlbumRef = useRef<AlbumCard | null>(null);
   detailAlbumRef.current = detailAlbum;
   const splashOpenRef = useRef(splashOpen);
@@ -412,81 +422,198 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     }
   }, [activeTab, sourceScope, colorFilter]);
 
-  const resolveAndPlayTrack = useCallback(async (track: Track) => {
-    const requestId = playRequestIdRef.current + 1;
-    playRequestIdRef.current = requestId;
-    loadedTrackIdRef.current = null;
-
-    // Immediately silence previous audio & drop stale native events before async resolution.
-    audioEngine.stopForSwitch();
-
-    if (track.url || track.localUri) {
-      loadedTrackIdRef.current = track.id;
-      setTopPlayed(recordTrackPlay(track));
-      await audioEngine.loadAndPlay(track);
-      return;
+  const syncNativeQueueContext = useCallback((allowEmpty = false) => {
+    const playerState = usePlayerStore.getState();
+    if (playerState.queue.length === 0) {
+      if (!allowEmpty || !syncQueueActiveRef.current) {
+        return;
+      }
+      syncQueueActiveRef.current = false;
+    } else {
+      syncQueueActiveRef.current = true;
     }
+    const accs = useAccountStore.getState().accounts;
+    const cookies: Record<string, string> = {};
+    if (accs.netease?.cookie) cookies.netease = accs.netease.cookie;
+    if (accs.qq?.cookie) cookies.qq = accs.qq.cookie;
+    if (accs.kugou?.cookie) cookies.kugou = accs.kugou.cookie;
+    void audioEngine.syncPlaybackContext({
+      queue: playerState.queue,
+      queueIndex: playerState.queueIndex,
+      playMode: playerState.playMode,
+      quality: playerState.quality,
+      cookies,
+      resolvedMedia: resolvedMediaRef.current,
+    });
+  }, []);
 
-    const quality = usePlayerStore.getState().quality;
-    const rawItem = track.rawPluginItem as
-      | { songmid?: string; mid?: string; hash?: string }
-      | undefined;
-    const canResolveDirect =
-      (track.platform === 'netease' && /^\d+$/.test(track.id.replace(/^netease:/, ''))) ||
-      (track.platform === 'qq' &&
-        (Boolean(rawItem?.songmid || rawItem?.mid) ||
-          /^qq:[A-Za-z0-9]{10,}$/.test(track.id))) ||
-      (track.platform === 'kugou' &&
-        (Boolean(rawItem?.hash) || /^kugou:[A-Fa-f0-9]{16,}$/.test(track.id)));
+  const preResolveUpcomingPluginTrack = useCallback(
+    (activeId: string, q: AudioQuality) => {
+      const playerState = usePlayerStore.getState();
+      const total = playerState.queue.length;
+      if (total <= 1) return;
+      const curIdx =
+        playerState.queueIndex >= 0
+          ? playerState.queueIndex
+          : playerState.queue.findIndex((t) => t.id === activeId);
+      if (curIdx < 0) return;
 
-    if (canResolveDirect) {
-      const direct = await resolveDirectPlatformTrack(
+      const isPluginTrackNeedingPreResolve = (item: Track | undefined): item is Track =>
+        Boolean(
+          item &&
+            !item.url &&
+            !item.localUri &&
+            item.platform !== 'netease' &&
+            item.platform !== 'qq' &&
+            item.platform !== 'kugou' &&
+            item.platform !== 'local' &&
+            item.platform !== 'demo' &&
+            !resolvedMediaRef.current.has(item.id) &&
+            !resolvingPluginIdsRef.current.has(item.id),
+        );
+
+      const candidates: Track[] = [];
+      const maxCandidates = Math.min(5, total - 1);
+      if (playerState.playMode === 'shuffle') {
+        const stride = Math.max(1, Math.floor((total - 1) / maxCandidates));
+        for (let step = 1; step < total && candidates.length < maxCandidates; step += 1) {
+          const idx = (curIdx + step * stride) % total;
+          if (idx === curIdx) continue;
+          const candidate = playerState.queue[idx];
+          if (isPluginTrackNeedingPreResolve(candidate) && !candidates.includes(candidate)) {
+            candidates.push(candidate);
+          }
+        }
+      }
+      for (let offset = 1; offset < total && candidates.length < maxCandidates; offset += 1) {
+        const candidate = playerState.queue[(curIdx + offset) % total];
+        if (isPluginTrackNeedingPreResolve(candidate) && !candidates.includes(candidate)) {
+          candidates.push(candidate);
+        }
+      }
+
+      if (candidates.length === 0) return;
+      candidates.forEach((c) => resolvingPluginIdsRef.current.add(c.id));
+
+      void Promise.allSettled(
+        candidates.map(async (item) => {
+          try {
+            const res = await sharedPluginManager.resolveMediaSourceWithFallback(item, q);
+            if (res?.url) {
+              resolvedMediaRef.current.set(item.id, {
+                url: res.url,
+                headers: res.headers,
+              });
+              return true;
+            }
+            return false;
+          } finally {
+            resolvingPluginIdsRef.current.delete(item.id);
+          }
+        }),
+      ).then((results) => {
+        const anyResolved = results.some(
+          (r) => r.status === 'fulfilled' && r.value === true,
+        );
+        if (anyResolved) {
+          syncNativeQueueContext();
+        }
+      });
+    },
+    [syncNativeQueueContext],
+  );
+
+  const resolveAndPlayTrack = useCallback(
+    async (track: Track) => {
+      const requestId = playRequestIdRef.current + 1;
+      playRequestIdRef.current = requestId;
+      loadedTrackIdRef.current = null;
+
+      // Immediately silence previous audio & drop stale native events before async resolution.
+      audioEngine.stopForSwitch();
+
+      if (track.url || track.localUri) {
+        loadedTrackIdRef.current = track.id;
+        setTopPlayed(recordTrackPlay(track));
+        syncNativeQueueContext();
+        preResolveUpcomingPluginTrack(track.id, usePlayerStore.getState().quality);
+        await audioEngine.loadAndPlay(track);
+        return;
+      }
+
+      const quality = usePlayerStore.getState().quality;
+      const rawItem = track.rawPluginItem as
+        | { songmid?: string; mid?: string; hash?: string }
+        | undefined;
+      const canResolveDirect =
+        (track.platform === 'netease' && /^\d+$/.test(track.id.replace(/^netease:/, ''))) ||
+        (track.platform === 'qq' &&
+          (Boolean(rawItem?.songmid || rawItem?.mid) ||
+            /^qq:[A-Za-z0-9]{10,}$/.test(track.id))) ||
+        (track.platform === 'kugou' &&
+          (Boolean(rawItem?.hash) || /^kugou:[A-Fa-f0-9]{16,}$/.test(track.id)));
+
+      if (canResolveDirect) {
+        const direct = await resolveDirectPlatformTrack(
+          track,
+          useAccountStore.getState().accounts,
+          quality,
+        ).catch(() => null);
+        if (playRequestIdRef.current !== requestId) {
+          return;
+        }
+        if (direct?.url) {
+          loadedTrackIdRef.current = track.id;
+          resolvedMediaRef.current.set(track.id, {
+            url: direct.url,
+            headers: direct.headers,
+          });
+          setTopPlayed(recordTrackPlay(track));
+          if (direct.isTrial) {
+            usePlayerStore
+              .getState()
+              .setStatusMessage('当前为试听片段，扫码登录 VIP 账号可畅听完整版');
+          }
+          syncNativeQueueContext();
+          await audioEngine.loadAndPlay(track, {
+            url: direct.url,
+            headers: direct.headers,
+            quality,
+          });
+          return;
+        }
+      }
+
+      const resolved = await sharedPluginManager.resolveMediaSourceWithFallback(
         track,
-        useAccountStore.getState().accounts,
         quality,
-      ).catch(() => null);
+      );
       if (playRequestIdRef.current !== requestId) {
         return;
       }
-      if (direct?.url) {
-        loadedTrackIdRef.current = track.id;
-        setTopPlayed(recordTrackPlay(track));
-        if (direct.isTrial) {
-          usePlayerStore
-            .getState()
-            .setStatusMessage('当前为试听片段，扫码登录 VIP 账号可畅听完整版');
-        }
-        await audioEngine.loadAndPlay(track, {
-          url: direct.url,
-          headers: direct.headers,
-          quality,
-        });
+
+      if (!resolved) {
+        audioEngine.stopForSwitch();
+        usePlayerStore.getState().setIsPlaying(false);
+        usePlayerStore.getState().setProgress(0, track.duration || 0);
+        usePlayerStore
+          .getState()
+          .setStatusMessage('未能获取该曲目音频流，请扫码登录对应平台或启用音源插件');
         return;
       }
-    }
 
-    const resolved = await sharedPluginManager.resolveMediaSourceWithFallback(
-      track,
-      quality,
-    );
-    if (playRequestIdRef.current !== requestId) {
-      return;
-    }
-
-    if (!resolved) {
-      audioEngine.stopForSwitch();
-      usePlayerStore.getState().setIsPlaying(false);
-      usePlayerStore.getState().setProgress(0, track.duration || 0);
-      usePlayerStore
-        .getState()
-        .setStatusMessage('未能获取该曲目音频流，请扫码登录对应平台或启用音源插件');
-      return;
-    }
-
-    loadedTrackIdRef.current = track.id;
-    setTopPlayed(recordTrackPlay(track));
-    await audioEngine.loadAndPlay(track, resolved);
-  }, []);
+      loadedTrackIdRef.current = track.id;
+      resolvedMediaRef.current.set(track.id, {
+        url: resolved.url,
+        headers: resolved.headers,
+      });
+      setTopPlayed(recordTrackPlay(track));
+      syncNativeQueueContext();
+      preResolveUpcomingPluginTrack(track.id, quality);
+      await audioEngine.loadAndPlay(track, resolved);
+    },
+    [preResolveUpcomingPluginTrack, syncNativeQueueContext],
+  );
 
   const handleAutoPlayCard = useCallback(
     (card: AlbumCard) => {
@@ -803,6 +930,11 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     audioEngine.hapticTick();
   }, []);
 
+  const handleUserTouchInterrupt = useCallback(() => {
+    gravityVelocityRef.current = 0;
+    gravityCalibratorRef.current.reset();
+  }, []);
+
   const handleOpenSources = useCallback(() => setPluginModalOpen(true), [setPluginModalOpen]);
   const handleExpandLyrics = useCallback(() => setLyricsOpen(true), [setLyricsOpen]);
   const handleOpenQueue = useCallback(() => setQueueOpen(true), [setQueueOpen]);
@@ -832,6 +964,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             currentTime: 0,
             duration: 0,
           });
+          syncNativeQueueContext(true);
         }
         syncPlatformLibrary(account.platform, syncResult.playlists, syncResult.albums);
         setActiveTab('albums');
@@ -842,7 +975,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         setStatusMessage(`已连接 ${account.nickname}`);
       }
     },
-    [setAccount, setActiveTab, setStatusMessage, syncPlatformLibrary],
+    [setAccount, setActiveTab, setStatusMessage, syncNativeQueueContext, syncPlatformLibrary],
   );
 
   const handleAccountSynced = useCallback(
@@ -861,6 +994,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           currentTime: 0,
           duration: 0,
         });
+        syncNativeQueueContext(true);
       }
       syncPlatformLibrary(
         syncResult.account.platform,
@@ -871,7 +1005,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
       );
     },
-    [setAccount, setStatusMessage, syncPlatformLibrary],
+    [setAccount, setStatusMessage, syncNativeQueueContext, syncPlatformLibrary],
   );
 
   const handleAccountLogout = useCallback(
@@ -965,13 +1099,196 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [currentTrack, hydratedLyrics, lyricsOpen, wallView]);
 
-  // Sync audioEngine events into Zustand player store.
+  // Keep native ExoPlayer MediaSession queue, playMode, quality & cookies synced for background playback
   useEffect(() => {
+    syncNativeQueueContext();
+  }, [accounts, playMode, quality, queue, queueIndex, syncNativeQueueContext]);
+
+  // Sync audioEngine events into Zustand player store + recover state when returning or recreating from background.
+  useEffect(() => {
+    const buildLibraryTrackIndex = (): {
+      tracksById: Map<string, Track>;
+      cardIdByTrackId: Map<string, string>;
+    } => {
+      const lib = useLibraryStore.getState();
+      const tracksById = new Map<string, Track>();
+      const cardIdByTrackId = new Map<string, string>();
+      const indexCards = (cards: AlbumCard[]) => {
+        for (const card of cards) {
+          for (const t of card.tracks) {
+            if (!tracksById.has(t.id)) {
+              tracksById.set(t.id, t);
+            }
+            if (!cardIdByTrackId.has(t.id)) {
+              cardIdByTrackId.set(t.id, card.id);
+            }
+          }
+        }
+      };
+      indexCards(lib.albums);
+      indexCards(lib.playlists);
+      indexCards(lib.exploreCards);
+      return { tracksById, cardIdByTrackId };
+    };
+
+    const hydrateTrackFromNativePayload = (
+      payload: NativeQueueTrackPayload,
+      tracksById: Map<string, Track>,
+    ): Track => {
+      if (payload.directUrl) {
+        resolvedMediaRef.current.set(payload.id, {
+          url: payload.directUrl,
+          headers: payload.headers,
+        });
+      }
+      const existing = tracksById.get(payload.id);
+      if (existing) {
+        return existing;
+      }
+      return {
+        id: payload.id,
+        title: payload.title || '未知曲目',
+        artist: payload.artist || '未知歌手',
+        album: payload.album || '',
+        artwork: payload.artwork || '',
+        duration:
+          typeof payload.duration === 'number' && Number.isFinite(payload.duration)
+            ? payload.duration
+            : 0,
+        platform: (payload.platform || 'local') as Track['platform'],
+        url: payload.directUrl || undefined,
+        headers: payload.headers,
+        rawPluginItem:
+          payload.songmid || payload.hash
+            ? {
+                ...(payload.songmid ? { songmid: payload.songmid } : {}),
+                ...(payload.hash ? { hash: payload.hash } : {}),
+              }
+            : undefined,
+      };
+    };
+
+    const parseNativePlayMode = (raw?: string): PlayMode | undefined =>
+      raw === 'sequence' || raw === 'loop-one' || raw === 'shuffle' ? raw : undefined;
+
+    const applyNativeTrackSync = (
+      trackId: string,
+      nativeIdx: number,
+      playingOverride?: boolean,
+    ) => {
+      const store = usePlayerStore.getState();
+      const idx =
+        nativeIdx >= 0 && nativeIdx < store.queue.length
+          ? nativeIdx
+          : store.queue.findIndex((item) => item.id === trackId);
+      const nextItem = idx >= 0 ? store.queue[idx] : store.queue.find((item) => item.id === trackId);
+      if (!nextItem) return;
+      loadedTrackIdRef.current = nextItem.id;
+      const resolvedPlaying =
+        typeof playingOverride === 'boolean' ? playingOverride : true;
+      if (store.currentTrack?.id !== nextItem.id || store.queueIndex !== idx) {
+        usePlayerStore.setState({
+          queueIndex: idx,
+          currentTrack: nextItem,
+          currentTime: 0,
+          duration: Number.isFinite(nextItem.duration) && nextItem.duration > 0 ? nextItem.duration : 0,
+          isPlaying: resolvedPlaying,
+          statusMessage: null,
+        });
+        setTopPlayed(recordTrackPlay(nextItem));
+      } else if (typeof playingOverride === 'boolean' && store.isPlaying !== playingOverride) {
+        usePlayerStore.setState({ isPlaying: playingOverride });
+      }
+      preResolveUpcomingPluginTrack(nextItem.id, store.quality);
+    };
+
+    const applyNativeSnapshot = (st: VinylAudioNativeState | null) => {
+      if (!st) return;
+      const store = usePlayerStore.getState();
+      const modePatch = parseNativePlayMode(st.playMode);
+      const rawPayloads =
+        Array.isArray(st.queue) && st.queue.length > 0
+          ? st.queue
+          : st.activeTrack
+            ? [st.activeTrack]
+            : [];
+
+      if (store.queue.length === 0 && rawPayloads.length > 0) {
+        const { tracksById, cardIdByTrackId } = buildLibraryTrackIndex();
+        const hydratedQueue = rawPayloads.map((p) =>
+          hydrateTrackFromNativePayload(p, tracksById),
+        );
+        let idx =
+          typeof st.queueIndex === 'number' &&
+          st.queueIndex >= 0 &&
+          st.queueIndex < hydratedQueue.length
+            ? st.queueIndex
+            : st.trackId
+              ? hydratedQueue.findIndex((t) => t.id === st.trackId)
+              : 0;
+        if (idx < 0) idx = 0;
+        const activeItem = hydratedQueue[idx];
+        if (!activeItem) return;
+        syncQueueActiveRef.current = true;
+        loadedTrackIdRef.current = activeItem.id;
+        usePlayerStore.setState({
+          queue: hydratedQueue,
+          queueIndex: idx,
+          currentTrack: activeItem,
+          currentCardId: cardIdByTrackId.get(activeItem.id) ?? store.currentCardId,
+          isPlaying: Boolean(st.isPlaying),
+          currentTime: Number.isFinite(st.currentTime) && st.currentTime >= 0 ? st.currentTime : 0,
+          duration:
+            Number.isFinite(st.duration) && st.duration > 0
+              ? st.duration
+              : Number.isFinite(activeItem.duration)
+                ? activeItem.duration
+                : 0,
+          ...(modePatch ? { playMode: modePatch } : {}),
+          statusMessage: null,
+        });
+        preResolveUpcomingPluginTrack(activeItem.id, usePlayerStore.getState().quality);
+        return;
+      }
+
+      if (st.trackId) {
+        applyNativeTrackSync(
+          st.trackId,
+          typeof st.queueIndex === 'number' ? st.queueIndex : -1,
+          Boolean(st.isPlaying),
+        );
+      } else {
+        store.setIsPlaying(Boolean(st.isPlaying));
+      }
+      if (modePatch && usePlayerStore.getState().playMode !== modePatch) {
+        usePlayerStore.setState({ playMode: modePatch });
+      }
+      if (Number.isFinite(st.currentTime)) {
+        const currentStore = usePlayerStore.getState();
+        currentStore.setProgress(st.currentTime, st.duration || currentStore.duration);
+      }
+    };
+
+    let mounted = true;
+    void audioEngine.getNativeState().then((st) => {
+      if (!mounted) return;
+      applyNativeSnapshot(st);
+    });
+
     const offTime = audioEngine.onTimeUpdate(({ currentTime: t, duration: d }) => {
       usePlayerStore.getState().setProgress(t, d);
     });
     const offState = audioEngine.onStateChange((playing) => {
       usePlayerStore.getState().setIsPlaying(playing);
+    });
+    const offTrackChanged = audioEngine.onTrackChanged(({ trackId, queueIndex: nativeIdx }) => {
+      if (usePlayerStore.getState().queue.length === 0) {
+        void audioEngine.getNativeState().then((st) => {
+          if (mounted) applyNativeSnapshot(st);
+        });
+        return;
+      }
+      applyNativeTrackSync(trackId, nativeIdx);
     });
     const offEnded = audioEngine.onEnded(() => {
       const store = usePlayerStore.getState();
@@ -991,16 +1308,28 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       usePlayerStore.getState().setStatusMessage(msg);
     });
 
+    const onVisibilitySync = () => {
+      if (document.visibilityState !== 'visible') return;
+      void audioEngine.getNativeState().then((st) => {
+        if (!mounted) return;
+        applyNativeSnapshot(st);
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibilitySync);
+
     return () => {
+      mounted = false;
       offTime();
       offState();
+      offTrackChanged();
       offEnded();
       offError();
+      document.removeEventListener('visibilitychange', onVisibilitySync);
       if (spinTimerRef.current !== null) {
         window.clearTimeout(spinTimerRef.current);
       }
     };
-  }, [resolveAndPlayTrack]);
+  }, [preResolveUpcomingPluginTrack, resolveAndPlayTrack]);
 
   // Auto-enter minimalist immersive mode after 5s of inactivity during CoverFlow playback
   // (hides top HUD & side pills while keeping the bottom-center Apple Liquid Glass dock visible).
@@ -1058,12 +1387,24 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [activeTab, detailAlbum, isPlaying, lyricsOpen, pluginModalOpen, queueOpen, searchOpen, splashOpen, wallView]);
 
+  const gravitySensorActive =
+    gravitySwitchEnabled &&
+    !splashOpen &&
+    !wallView &&
+    !detailAlbum &&
+    activeTab !== 'palette' &&
+    activeTab !== 'explore' &&
+    !pluginModalOpen &&
+    !searchOpen &&
+    !queueOpen &&
+    !lyricsOpen;
+
   // Continuous zero-calibrated gravity tilt mode: maps tilt angle smoothly to CoverFlow glide speed (cards/sec).
   useEffect(() => {
-    gravityZeroRef.current = null;
+    gravityCalibratorRef.current.reset();
     gravityVelocityRef.current = 0;
 
-    if (!gravitySwitchEnabled) {
+    if (!gravitySensorActive) {
       void audioEngine.setGravitySensor(false);
       return;
     }
@@ -1087,22 +1428,16 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         player.lyricsOpen
       ) {
         gravityVelocityRef.current = 0;
-        gravityZeroRef.current = null;
+        gravityCalibratorRef.current.reset();
         return;
       }
 
-      if (gravityZeroRef.current === null) {
-        // Calibrate natural holding posture as 0° (clamped to ±35° to avoid extreme startup tilt)
-        gravityZeroRef.current = Math.max(-35, Math.min(35, tiltDeg));
-      }
-
-      const relDeg = tiltDeg - gravityZeroRef.current;
-      gravityVelocityRef.current = computeGravityVelocity(relDeg);
+      gravityVelocityRef.current = gravityCalibratorRef.current.update(tiltDeg);
     };
 
     const onVisibilityChange = () => {
       gravityVelocityRef.current = 0;
-      gravityZeroRef.current = null;
+      gravityCalibratorRef.current.reset();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -1131,10 +1466,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         window.removeEventListener('deviceorientation', onDeviceOrientation);
       }
       gravityVelocityRef.current = 0;
-      gravityZeroRef.current = null;
+      gravityCalibratorRef.current.reset();
       void audioEngine.setGravitySensor(false);
     };
-  }, [gravitySwitchEnabled]);
+  }, [gravitySensorActive]);
 
   // Keep screen awake whenever staying on the FullScreen playback stage or actively playing music
   const shouldKeepScreenOn = !splashOpen && (lyricsOpen || isPlaying);
@@ -1330,6 +1665,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           onPlayCard={handlePlayCard}
           onAutoPlayCard={handleAutoPlayCard}
           onHapticTick={handleHapticTick}
+          onUserTouchInterrupt={handleUserTouchInterrupt}
           onOpenSources={() => setPluginModalOpen(true)}
         />
       )}

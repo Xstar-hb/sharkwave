@@ -7,14 +7,17 @@ import {
   LogOut,
   QrCode,
   RefreshCw,
+  Smartphone,
   UserRound,
 } from 'lucide-react';
 import { audioEngine } from '../../audio/audioEngine';
 import {
   createPlatformQr,
+  loginKuGouWithSmsCode,
   loginPlatformWithCookie,
   lookupPlatformByUid,
   pollPlatformQr,
+  sendKuGouSmsCode,
   syncPlatformAccount,
   type CloudPlatformId,
   type PlatformAccount,
@@ -22,7 +25,7 @@ import {
   type QrSession,
 } from '../../services/platforms';
 
-type ConnectMode = 'web' | 'cookie' | 'uid' | 'qr';
+type ConnectMode = 'web' | 'sms' | 'cookie' | 'uid' | 'qr';
 
 export interface PlatformVisualMeta {
   id: CloudPlatformId;
@@ -94,12 +97,16 @@ export function PlatformConnectPane({
   onStatusMessage,
 }: PlatformConnectPaneProps) {
   const meta = CLOUD_PLATFORMS[platform];
-  const [mode, setMode] = useState<ConnectMode>('web');
+  const [mode, setMode] = useState<ConnectMode>(() => (platform === 'kugou' ? 'sms' : 'web'));
   const [qrSession, setQrSession] = useState<QrSession | null>(null);
   const [qrStatus, setQrStatus] = useState('正在生成官方登录二维码...');
   const [qrLoading, setQrLoading] = useState(false);
   const [cookieInput, setCookieInput] = useState('');
   const [uidInput, setUidInput] = useState('');
+  const [smsPhone, setSmsPhone] = useState('');
+  const [smsCode, setSmsCode] = useState('');
+  const [smsCountdown, setSmsCountdown] = useState(0);
+  const [smsSending, setSmsSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checkingQr, setCheckingQr] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -186,16 +193,31 @@ export function PlatformConnectPane({
     [meta.name, platform, stopPolling],
   );
 
+  const prevPlatformRef = useRef(platform);
   useEffect(() => {
     setErrorMsg(null);
-    setQrSession(null);
+    if (prevPlatformRef.current !== platform) {
+      prevPlatformRef.current = platform;
+      setQrSession(null);
+      setMode(platform === 'kugou' ? 'sms' : 'web');
+      return;
+    }
     if (!meta.supportsUid && mode === 'uid') {
-      setMode('web');
+      setMode(platform === 'kugou' ? 'sms' : 'web');
     }
     if (platform === 'qq' && mode === 'qr') {
       setMode('web');
     }
   }, [meta.supportsUid, mode, platform]);
+
+  const countdownActive = smsCountdown > 0;
+  useEffect(() => {
+    if (!countdownActive) return;
+    const id = window.setInterval(() => {
+      setSmsCountdown((sec) => (sec <= 1 ? 0 : sec - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [countdownActive]);
 
   useEffect(() => {
     if (account || mode !== 'qr') {
@@ -312,6 +334,45 @@ export function PlatformConnectPane({
     }
   };
 
+  const handleSendKuGouSms = async () => {
+    if (smsSending || smsCountdown > 0 || !smsPhone.trim()) return;
+    setSmsSending(true);
+    setErrorMsg(null);
+    try {
+      const res = await sendKuGouSmsCode(smsPhone);
+      setSmsCountdown(60);
+      callbacksRef.current.onStatusMessage(res.message);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '发送验证码失败');
+    } finally {
+      setSmsSending(false);
+    }
+  };
+
+  const handleKuGouSmsLogin = async () => {
+    if (busy || !smsPhone.trim() || !smsCode.trim()) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const acc = await loginKuGouWithSmsCode(smsPhone, smsCode);
+      callbacksRef.current.onStatusMessage('酷狗登录成功，正在同步歌单...');
+      let syncWarning = '';
+      const synced = await syncPlatformAccount(acc).catch((syncErr: unknown) => {
+        syncWarning = syncErr instanceof Error ? syncErr.message : '歌单同步暂时失败';
+        return undefined;
+      });
+      callbacksRef.current.onAccountConnected(synced?.account ?? acc, synced);
+      if (syncWarning) {
+        callbacksRef.current.onStatusMessage(`酷狗已登录，但歌单同步未完成：${syncWarning}`);
+      }
+      setSmsCode('');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '酷狗手机号登录失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (account) {
     return (
       <div className="flex h-full flex-col justify-between gap-4">
@@ -408,55 +469,138 @@ export function PlatformConnectPane({
 
   return (
     <div className="space-y-3">
-      {/* Direct passwordless login first, followed by Cookie / UID / fallback QR */}
+      {/* Platform-tailored login tabs: SMS first for KuGou, direct one-tap Web/App login for NetEase & QQ */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setMode('web')}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
-            mode === 'web' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
-          }`}
-        >
-          <ExternalLink className="h-3.5 w-3.5" />
-          直接登录
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('cookie')}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
-            mode === 'cookie' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
-          }`}
-        >
-          <KeyRound className="h-3.5 w-3.5" />
-          Cookie
-        </button>
-        {meta.supportsUid && (
-          <button
-            type="button"
-            onClick={() => setMode('uid')}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
-              mode === 'uid' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
-            }`}
-          >
-            <UserRound className="h-3.5 w-3.5" />
-            UID
-          </button>
-        )}
-        {platform !== 'qq' && (
-          <button
-            type="button"
-            onClick={() => setMode('qr')}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
-              mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
-            }`}
-          >
-            <QrCode className="h-3.5 w-3.5" />
-            扫码备用
-          </button>
+        {platform === 'kugou' ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setMode('sms')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'sms' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              手机号登录
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('qr')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              扫码备用
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('cookie')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'cookie' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Cookie
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setMode('web')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'web' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              直接登录
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('cookie')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'cookie' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Cookie
+            </button>
+            {meta.supportsUid && (
+              <button
+                type="button"
+                onClick={() => setMode('uid')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                  mode === 'uid' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+                }`}
+              >
+                <UserRound className="h-3.5 w-3.5" />
+                UID
+              </button>
+            )}
+            {platform !== 'qq' && (
+              <button
+                type="button"
+                onClick={() => setMode('qr')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                  mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+                }`}
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                扫码备用
+              </button>
+            )}
+          </>
         )}
       </div>
 
-      {mode === 'web' && (
+      {mode === 'sms' && platform === 'kugou' && (
+        <div
+          data-testid="kugou-sms-login-card"
+          className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-4"
+        >
+          <div className="flex gap-2">
+            <input
+              type="tel"
+              inputMode="tel"
+              aria-label="酷狗手机号"
+              value={smsPhone}
+              onChange={(e) => setSmsPhone(e.target.value)}
+              placeholder="输入手机号"
+              className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={smsSending || smsCountdown > 0 || !smsPhone.trim()}
+              onClick={() => void handleSendKuGouSms()}
+              className="apple-glass-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-[11.5px] font-medium text-white/90 disabled:opacity-45"
+            >
+              {smsSending ? '发送中...' : smsCountdown > 0 ? `${smsCountdown}s 后重发` : '获取验证码'}
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="短信验证码"
+              value={smsCode}
+              onChange={(e) => setSmsCode(e.target.value)}
+              placeholder="输入短信验证码"
+              className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={busy || !smsPhone.trim() || !smsCode.trim()}
+              onClick={() => void handleKuGouSmsLogin()}
+              className="inline-flex h-9 shrink-0 items-center rounded-full bg-white px-5 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
+            >
+              {busy ? '登录中...' : '登录酷狗'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mode === 'web' && platform !== 'kugou' && (
         <div
           data-testid="direct-login-card"
           className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-6 text-center"
