@@ -2,6 +2,7 @@ import type { HttpRequester } from '../../plugins/httpBridge';
 import type { AudioQuality, Track } from '../../types/music';
 import {
   createKuGouQr,
+  fetchKuGouLyric,
   fetchKuGouSongUrl,
   loginKuGouWithCookie,
   pollKuGouQr,
@@ -99,7 +100,7 @@ export async function resolveDirectPlatformTrack(
   if (track.platform === 'qq') {
     const rawItem = track.rawPluginItem as { songmid?: string; mid?: string } | undefined;
     const mid = rawItem?.songmid || rawItem?.mid || track.id;
-    return fetchQQSongUrl(mid, accounts.qq?.cookie, requester);
+    return fetchQQSongUrl(mid, accounts.qq?.cookie, requester, quality);
   }
   if (track.platform === 'kugou') {
     const rawItem = track.rawPluginItem as { hash?: string } | undefined;
@@ -121,6 +122,11 @@ export async function fetchDirectPlatformLyric(
     const rawItem = track.rawPluginItem as { songmid?: string; mid?: string } | undefined;
     const mid = rawItem?.songmid || rawItem?.mid || track.id;
     return fetchQQLyric(mid, accounts.qq?.cookie, requester);
+  }
+  if (track.platform === 'kugou') {
+    const rawItem = track.rawPluginItem as { hash?: string } | undefined;
+    const hash = rawItem?.hash || track.id;
+    return fetchKuGouLyric(hash, accounts.kugou?.cookie, requester);
   }
   return null;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   extractCookiesFromResponse,
+  httpRequest,
   mergeCookieHeader,
   type HttpRequester,
 } from '../plugins/httpBridge';
@@ -19,6 +20,7 @@ import {
 } from '../services/platforms/qqService';
 import {
   createKuGouQr,
+  fetchKuGouLyric,
   fetchKuGouSongUrl,
   pollKuGouQr,
 } from '../services/platforms/kugouService';
@@ -247,5 +249,69 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
       data: { url: 'http://fs.ios.kugou.com/demo.mp3' } as never,
     })));
     expect(kgUrl?.url).toBe('https://fs.ios.kugou.com/demo.mp3');
+  });
+
+  it('handles JSONP payloads in httpRequest, wxuin + super FLAC in QQ, non-JSON HTML in NetEase, and KuGou lyrics', async () => {
+    const jsonpFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          status: 200,
+          headers: {},
+          data: 'MusicJsonCallback({"lyric":"[00:05.00]JSONP QQ Line"});',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    ) as unknown as typeof fetch;
+
+    const jsonpRes = await httpRequest<{ lyric?: string }>(
+      { url: 'https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg', responseType: 'json' },
+      jsonpFetch,
+    );
+    expect(jsonpRes.data.lyric).toBe('[00:05.00]JSONP QQ Line');
+
+    const qqFlacReq: HttpRequester = vi.fn(async (cfg) => {
+      const body = cfg.data as { req_0: { param: { filename: string[]; uin: string } } };
+      expect(body.req_0.param.uin).toBe('998877');
+      expect(body.req_0.param.filename[0]).toBe('F000001Qu4I30eVFYb.flac');
+      return {
+        status: 200,
+        headers: {},
+        data: {
+          req_0: {
+            data: {
+              sip: ['https://ws.stream.qqmusic.qq.com/'],
+              midurlinfo: [{ purl: 'F000001Qu4I30eVFYb.flac?vkey=ok' }],
+            },
+          },
+        } as never,
+      };
+    });
+    const flacRes = await fetchQQSongUrl(
+      'qq:001Qu4I30eVFYb',
+      'wxuin=o0998877; qm_keyst=abc',
+      qqFlacReq,
+      'super',
+    );
+    expect(flacRes?.url).toBe('https://ws.stream.qqmusic.qq.com/F000001Qu4I30eVFYb.flac?vkey=ok');
+
+    // NetEase non-JSON HTML gateway response returns null cleanly instead of throwing SyntaxError
+    const htmlReq: HttpRequester = vi.fn(async () => ({
+      status: 502,
+      headers: {},
+      data: '<html><body>502 Bad Gateway</body></html>' as never,
+    }));
+    await expect(fetchNeteaseSongUrl('netease:123456', undefined, 'high', htmlReq)).resolves.toBeNull();
+
+    // KuGou LRC endpoint returns timed lyrics cleanly
+    const kgLrc = await fetchKuGouLyric(
+      'kugou:ABCDEF1234567890',
+      undefined,
+      vi.fn(async () => ({
+        status: 200,
+        headers: {},
+        data: '[00:12.00]海风吹过黑胶唱片' as never,
+      })),
+    );
+    expect(kgLrc).toContain('[00:12.00]海风吹过黑胶唱片');
   });
 });

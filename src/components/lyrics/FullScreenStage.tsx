@@ -22,6 +22,7 @@ import {
   getQualityBadge,
   QUALITY_OPTIONS,
 } from '../../lib/platformMeta';
+import { usePlayerStore } from '../../store/usePlayerStore';
 import type { AudioQuality, PlayMode, Track } from '../../types/music';
 import { FluidRippleBackdrop } from '../stage/FluidRippleBackdrop';
 import { SpatialLyricsList } from './SpatialLyricsList';
@@ -38,8 +39,8 @@ interface FullScreenStageProps {
   rawLrc?: string;
   lyricsLoading?: boolean;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   playMode: PlayMode;
   quality: AudioQuality;
   vinylMode: boolean;
@@ -95,6 +96,10 @@ export function FullScreenStage({
   const [dockExpanded, setDockExpanded] = useState(false);
   const dockAutoCollapseRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const liveTime = usePlayerStore((s) => (open ? s.currentTime : 0));
+  const liveDuration = usePlayerStore((s) => (open ? s.duration : 0));
+  const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
+  const resolvedDuration = typeof duration === 'number' ? duration : liveDuration;
 
   // Reset transient overlays cleanly whenever stage re-opens
   useEffect(() => {
@@ -131,8 +136,8 @@ export function FullScreenStage({
   }, [dockExpanded]);
 
   const lyricLines = useMemo(() => (rawLrc ? parseLrc(rawLrc) : []), [rawLrc]);
-  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+  const safeDuration = Number.isFinite(resolvedDuration) && resolvedDuration > 0 ? resolvedDuration : 0;
+  const safeTime = Number.isFinite(resolvedTime) && resolvedTime >= 0 ? resolvedTime : 0;
   const clampedTime = safeDuration > 0 ? Math.min(safeTime, safeDuration) : safeTime;
   const activeLyricIdx = useMemo(
     () => findActiveLyricIndex(lyricLines, clampedTime),

@@ -138,6 +138,13 @@ export class AudioEngine {
   private gravityHandle: PluginListenerHandle | null = null;
   private gravityOpEpoch = 0;
   private readonly gravityListeners = new Set<(tiltDeg: number) => void>();
+  private keepScreenOnDesired = false;
+  private wakeLockEpoch = 0;
+  private webWakeLock: {
+    release: () => Promise<void>;
+    addEventListener?: (type: string, cb: () => void) => void;
+  } | null = null;
+  private wakeLockVisCleanup: (() => void) | null = null;
 
   private nativeListenersPromise: Promise<void> | null = null;
   private nativeHandles: PluginListenerHandle[] = [];
@@ -595,6 +602,102 @@ export class AudioEngine {
     throw new Error('应用内一键免扫码登录仅在 Android 客户端中可用，桌面浏览器请使用 Cookie 或 UID');
   }
 
+  private async syncWebWakeLock(enabled: boolean, epoch: number): Promise<void> {
+    if (typeof navigator === 'undefined') return;
+    const wakeLockApi = (
+      navigator as unknown as {
+        wakeLock?: {
+          request?: (type: 'screen') => Promise<{
+            release: () => Promise<void>;
+            addEventListener?: (type: string, cb: () => void) => void;
+          }>;
+        };
+      }
+    ).wakeLock;
+
+    if (!enabled) {
+      if (this.webWakeLock) {
+        const existing = this.webWakeLock;
+        this.webWakeLock = null;
+        try {
+          await existing.release();
+        } catch {
+          // Ignore wake lock release errors
+        }
+      }
+      return;
+    }
+
+    if (
+      wakeLockApi?.request &&
+      !this.webWakeLock &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible')
+    ) {
+      try {
+        const sentinel = await wakeLockApi.request('screen');
+        if (this.wakeLockEpoch !== epoch || !this.keepScreenOnDesired) {
+          await sentinel.release().catch(() => {});
+          return;
+        }
+        const currentSentinel = this.webWakeLock as {
+          release: () => Promise<void>;
+          addEventListener?: (type: string, cb: () => void) => void;
+        } | null;
+        if (currentSentinel && currentSentinel !== sentinel) {
+          await currentSentinel.release().catch(() => {});
+        }
+        sentinel.addEventListener?.('release', () => {
+          if (this.webWakeLock === sentinel) {
+            this.webWakeLock = null;
+          }
+        });
+        this.webWakeLock = sentinel;
+      } catch {
+        // Browser wake lock unsupported or blocked by power-saver policy
+      }
+    }
+  }
+
+  async setKeepScreenOn(enabled: boolean): Promise<void> {
+    this.keepScreenOnDesired = enabled;
+    const epoch = ++this.wakeLockEpoch;
+
+    if (this.checkNative()) {
+      try {
+        await this.vinylAudio.setKeepScreenOn?.({ enabled });
+      } catch {
+        // Ignore if native plugin method unavailable
+      }
+      return;
+    }
+
+    if (!enabled) {
+      this.wakeLockVisCleanup?.();
+      this.wakeLockVisCleanup = null;
+      await this.syncWebWakeLock(false, epoch);
+      return;
+    }
+
+    if (typeof document !== 'undefined' && !this.wakeLockVisCleanup) {
+      const onVisibility = () => {
+        if (document.visibilityState === 'visible' && this.keepScreenOnDesired) {
+          const prev = this.webWakeLock;
+          this.webWakeLock = null;
+          if (prev) {
+            void prev.release().catch(() => {});
+          }
+          void this.syncWebWakeLock(true, ++this.wakeLockEpoch);
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      this.wakeLockVisCleanup = () => {
+        document.removeEventListener('visibilitychange', onVisibility);
+      };
+    }
+
+    await this.syncWebWakeLock(true, epoch);
+  }
+
   async setGravitySensor(enabled: boolean): Promise<boolean> {
     if (!this.checkNative() || typeof this.vinylAudio.setGravitySensor !== 'function') {
       return false;
@@ -764,6 +867,13 @@ export class AudioEngine {
     if (this.tickAudioCtx) {
       void this.tickAudioCtx.close().catch(() => {});
       this.tickAudioCtx = null;
+    }
+    this.keepScreenOnDesired = false;
+    this.wakeLockVisCleanup?.();
+    this.wakeLockVisCleanup = null;
+    if (this.webWakeLock) {
+      void this.webWakeLock.release().catch(() => {});
+      this.webWakeLock = null;
     }
 
     this.timeListeners.clear();

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { formatTime } from '../../lib/platformMeta';
+import { usePlayerStore } from '../../store/usePlayerStore';
 import type { AlbumCard, PlayMode, Track } from '../../types/music';
 import { FluidRippleBackdrop } from './FluidRippleBackdrop';
 
@@ -27,8 +28,8 @@ interface AlbumDetailViewProps {
   dominantColor: string;
   currentTrack: Track | null;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   playMode: PlayMode;
   likedTrackIds: Set<string>;
   onBack: () => void;
@@ -69,6 +70,11 @@ export function AlbumDetailView({
   onCyclePlayMode,
   onOpenQueue,
 }: AlbumDetailViewProps) {
+  const liveTime = usePlayerStore((s) => (obscuredByStage ? 0 : s.currentTime));
+  const liveDuration = usePlayerStore((s) => (obscuredByStage ? 0 : s.duration));
+  const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
+  const resolvedDuration = typeof duration === 'number' ? duration : liveDuration;
+
   const coverSrc = getOptimizedArtworkUrl(album.artwork || tracks[0]?.artwork, 500);
   const artist = tracks[0]?.artist || album.subtitle;
   const firstTrack = tracks[0] ?? null;
@@ -77,8 +83,8 @@ export function AlbumDetailView({
   const dockTitle = currentTrack?.title || album.title;
   const dockArtist = currentTrack?.artist || artist;
   const dockArt = getOptimizedArtworkUrl(currentTrack?.artwork || coverSrc, 140);
-  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+  const safeDuration = Number.isFinite(resolvedDuration) && resolvedDuration > 0 ? resolvedDuration : 0;
+  const safeTime = Number.isFinite(resolvedTime) && resolvedTime >= 0 ? resolvedTime : 0;
   const progressPct =
     safeDuration > 0 ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100)) : 0;
 

@@ -105,6 +105,12 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         Number.isFinite(duration) && duration >= 0 ? duration : state.duration;
       const rawTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
       const safeTime = safeDuration > 0 ? Math.min(rawTime, safeDuration) : rawTime;
+      if (
+        Math.abs(safeTime - state.currentTime) < 0.02 &&
+        Math.abs(safeDuration - state.duration) < 0.02
+      ) {
+        return state;
+      }
       return {
         currentTime: safeTime,
         duration: safeDuration,

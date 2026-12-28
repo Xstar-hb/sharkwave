@@ -146,6 +146,8 @@ function serializeRequestBody(
   return { body: JSON.stringify(data), headers: nextHeaders };
 }
 
+const JSONP_WRAPPER_RE = /^[a-zA-Z0-9_$]+\s*\(([\s\S]*)\)\s*;?$/;
+
 function normalizeResponseData<T>(
   data: unknown,
   responseType?: HttpRequestConfig['responseType'],
@@ -154,9 +156,18 @@ function normalizeResponseData<T>(
     return JSON.stringify(data ?? '') as T;
   }
   if (responseType === 'json' && typeof data === 'string' && data.trim()) {
+    const trimmed = data.trim();
     try {
-      return JSON.parse(data) as T;
+      return JSON.parse(trimmed) as T;
     } catch {
+      const jsonpMatch = JSONP_WRAPPER_RE.exec(trimmed);
+      if (jsonpMatch) {
+        try {
+          return JSON.parse(jsonpMatch[1]) as T;
+        } catch {
+          return data as T;
+        }
+      }
       return data as T;
     }
   }

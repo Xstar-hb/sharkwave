@@ -85,9 +85,9 @@ class PlatformWebLoginDialog(
 
         val titleView = TextView(activity).apply {
             text = when (platform) {
-                "qq" -> "免扫码登录 · QQ音乐（支持拉起手机QQ）"
-                "kugou" -> "免扫码登录 · 酷狗音乐"
-                else -> "免扫码登录 · 网易云音乐"
+                "qq" -> "登录 QQ音乐"
+                "kugou" -> "登录 酷狗音乐"
+                else -> "登录 网易云音乐"
             }
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
@@ -186,7 +186,7 @@ class PlatformWebLoginDialog(
         handler.removeCallbacks(pollRunnable)
         val dlg = dialog
         dialog = null
-        if (dlg != null && dlg.isShowing && !activity.isFinishing && !activity.isDestroyed) {
+        if (dlg != null && dlg.isShowing && !activity.isDestroyed) {
             try {
                 dlg.dismiss()
             } catch (_: Exception) {

@@ -11,17 +11,15 @@
   --shelf-bottom-y: calc(50% + var(--card-size) * 0.5 + var(--stage-offset-y));
 }
 
-/* Primary frosted pill for top navigation, search, source switcher, and index slider */
+/* Primary frosted pill for top navigation, search, source switcher, and index slider (zero-FBO optical glass) */
 .apple-glass-pill {
   position: relative;
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
   background: linear-gradient(
     180deg,
-    rgba(46, 46, 56, 0.44) 0%,
-    rgba(22, 22, 28, 0.38) 100%
+    rgba(44, 44, 54, 0.84) 0%,
+    rgba(20, 20, 26, 0.88) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     inset 0 -1px 0 rgba(255, 255, 255, 0.04),
@@ -37,16 +35,14 @@
   border-color: rgba(255, 255, 255, 0.2);
 }
 
-/* Subtle secondary micro-pill used beneath top segmented navigation */
+/* Subtle secondary micro-pill used beneath top segmented navigation (zero-FBO optical glass) */
 .apple-glass-chip {
-  backdrop-filter: blur(22px) saturate(175%);
-  -webkit-backdrop-filter: blur(22px) saturate(175%);
   background: linear-gradient(
     180deg,
-    rgba(40, 40, 48, 0.42) 0%,
-    rgba(18, 18, 24, 0.36) 100%
+    rgba(38, 38, 48, 0.82) 0%,
+    rgba(18, 18, 24, 0.86) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
     0 6px 18px -8px rgba(0, 0, 0, 0.55);
@@ -61,8 +57,8 @@
   border-color: rgba(255, 255, 255, 0.24);
   background: linear-gradient(
     180deg,
-    rgba(58, 58, 68, 0.5) 0%,
-    rgba(28, 28, 36, 0.44) 100%
+    rgba(56, 56, 68, 0.86) 0%,
+    rgba(28, 28, 36, 0.9) 100%
   );
 }
 
@@ -83,7 +79,7 @@
     0 3px 10px -2px rgba(0, 0, 0, 0.38);
 }
 
-/* Signature Apple Liquid Glass bottom-center playback control dock */
+/* Signature Apple Liquid Glass bottom-center playback control dock (zero offscreen FBO -> zero blink at 120Hz) */
 .apple-liquid-dock {
   position: relative;
   isolation: isolate;
@@ -92,13 +88,11 @@
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
   background: linear-gradient(
     180deg,
-    rgba(50, 50, 62, 0.56) 0%,
-    rgba(26, 26, 34, 0.62) 48%,
-    rgba(14, 14, 20, 0.72) 100%
+    rgba(52, 52, 64, 0.86) 0%,
+    rgba(24, 24, 32, 0.9) 48%,
+    rgba(12, 12, 18, 0.94) 100%
   );
   box-shadow:
     0 24px 52px -14px rgba(0, 0, 0, 0.78),
@@ -465,6 +459,7 @@
   /* Infinite ambient loops must be disabled (never 0.01ms, which strobes at display refresh rate) */
   .vinyl-eq-bar,
   .vinyl-disc-rotor,
+  .startup-vinyl-spin,
   .acrylic-aurora-blob,
   .fluid-mesh-orbit-a,
   .fluid-mesh-orbit-b,
@@ -653,6 +648,24 @@
     rgba(42, 30, 24, 0.64) 52%,
     rgba(20, 14, 12, 0.8) 100%
   );
+}
+
+/* Continuous smooth clockwise spin for the startup half-circle copper vinyl */
+.startup-vinyl-spin {
+  animation: vinyl-spin 11s linear infinite;
+  will-change: transform;
+}
+
+/* Suppress Android WebView / Chrome default video play-button overlay while decoding frame 0 */
+.startup-video-clean::-webkit-media-controls,
+.startup-video-clean::-webkit-media-controls-enclosure,
+.startup-video-clean::-webkit-media-controls-panel,
+.startup-video-clean::-webkit-media-controls-play-button,
+.startup-video-clean::-webkit-media-controls-start-playback-button,
+.startup-video-clean::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none !important;
+  opacity: 0 !important;
 }
 
 @keyframes stage-reveal-up {

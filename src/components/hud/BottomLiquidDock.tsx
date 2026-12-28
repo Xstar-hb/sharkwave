@@ -1,4 +1,3 @@
-import { memo } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,7 +11,9 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react';
+import { memo } from 'react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
+import { usePlayerStore } from '../../store/usePlayerStore';
 import type { AlbumCard, PlayMode, Track } from '../../types/music';
 
 interface BottomLiquidDockProps {
@@ -22,8 +23,8 @@ interface BottomLiquidDockProps {
   activeCard: AlbumCard | null;
   currentTrack: Track | null;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  currentTime?: number;
+  duration?: number;
   playMode: PlayMode;
   activeIndex: number;
   cardCount: number;
@@ -37,6 +38,45 @@ interface BottomLiquidDockProps {
   onOpenQueue: () => void;
   onScrubIndex: (index: number) => void;
 }
+
+const DockProgressGroove = memo(function DockProgressGroove({
+  immersiveHidden,
+  currentTimeProp,
+  durationProp,
+}: {
+  immersiveHidden: boolean;
+  currentTimeProp?: number;
+  durationProp?: number;
+}) {
+  const storeRatio = usePlayerStore((s) =>
+    s.duration > 0 ? Math.min(1, Math.max(0, s.currentTime / s.duration)) : 0,
+  );
+  const ratio =
+    typeof currentTimeProp === 'number' && typeof durationProp === 'number'
+      ? durationProp > 0 && Number.isFinite(currentTimeProp)
+        ? Math.min(1, Math.max(0, currentTimeProp / durationProp))
+        : 0
+      : storeRatio;
+
+  return (
+    <div
+      aria-hidden="true"
+      className={[
+        'pointer-events-none absolute bottom-[2px] z-10 h-[2px] overflow-hidden rounded-full bg-white/10',
+        immersiveHidden ? 'inset-x-4' : 'inset-x-7 bottom-[3px]',
+      ].join(' ')}
+    >
+      <div
+        className="h-full w-full rounded-full bg-white/80 shadow-[0_0_8px_rgba(255,255,255,0.5)]"
+        style={{
+          transform: `scaleX(${ratio.toFixed(4)})`,
+          transformOrigin: 'left center',
+          willChange: 'transform',
+        }}
+      />
+    </div>
+  );
+});
 
 function formatPaddedIndex(value: number): string {
   if (!Number.isFinite(value) || value < 0) {
@@ -72,11 +112,6 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
     safeCount > 0 ? Math.min(Math.max(0, activeIndex), safeCount - 1) : 0;
   const displayCurrent = safeCount > 0 ? formatPaddedIndex(safeCurrentIdx + 1) : '00';
   const displayTotal = formatPaddedIndex(safeCount);
-
-  const safeDuration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
-  const progressPct =
-    safeDuration > 0 ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100)) : 0;
 
   const displayTitle = currentTrack?.title || activeCard?.title || 'SharkWave';
   const displayArtist =
@@ -339,19 +374,12 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               )}
             </div>
 
-            {/* Ultra-fine luminous playback progress groove nestled along bottom inner edge */}
-            <div
-              aria-hidden="true"
-              className={[
-                'pointer-events-none absolute bottom-[2px] z-10 h-[2px] overflow-hidden rounded-full bg-white/10',
-                immersiveHidden ? 'inset-x-4' : 'inset-x-7 bottom-[3px]',
-              ].join(' ')}
-            >
-              <div
-                className="h-full rounded-full bg-white/80 shadow-[0_0_8px_rgba(255,255,255,0.5)] transition-[width] duration-250 ease-linear"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
+            {/* Ultra-fine luminous playback progress groove driven via isolated GPU scaleX */}
+            <DockProgressGroove
+              immersiveHidden={immersiveHidden}
+              currentTimeProp={currentTime}
+              durationProp={duration}
+            />
           </div>
         </div>
 

@@ -15,6 +15,7 @@ import {
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime } from '../../lib/platformMeta';
+import { usePlayerStore } from '../../store/usePlayerStore';
 import type { AlbumCard, Track } from '../../types/music';
 
 interface AlbumWallViewProps {
@@ -120,8 +121,8 @@ export function AlbumWallView({
   currentCardId,
   currentTrack = null,
   rawLrc,
-  currentTime = 0,
-  duration = 0,
+  currentTime,
+  duration,
   isPlaying,
   isBookmarked = false,
   onSelectCard,
@@ -135,11 +136,15 @@ export function AlbumWallView({
   onExpandLyrics,
 }: AlbumWallViewProps) {
   const [showOverlayLyrics, setShowOverlayLyrics] = useState(false);
+  const liveTime = usePlayerStore((s) => s.currentTime);
+  const liveDuration = usePlayerStore((s) => s.duration);
+  const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
+  const resolvedDuration = typeof duration === 'number' ? duration : liveDuration;
 
   const lyricLines = useMemo(() => (rawLrc ? parseLrc(rawLrc) : []), [rawLrc]);
   const activeLyricIdx = useMemo(
-    () => findActiveLyricIndex(lyricLines, currentTime),
-    [lyricLines, currentTime],
+    () => findActiveLyricIndex(lyricLines, resolvedTime),
+    [lyricLines, resolvedTime],
   );
 
   // Build 12 varied-density bento columns repeated twice for seamless CSS horizontal drift
@@ -210,10 +215,10 @@ export function AlbumWallView({
     480,
   );
   const safeDuration =
-    Number.isFinite(duration) && duration > 0
-      ? duration
+    Number.isFinite(resolvedDuration) && resolvedDuration > 0
+      ? resolvedDuration
       : displayTrack?.duration ?? 0;
-  const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+  const safeTime = Number.isFinite(resolvedTime) && resolvedTime >= 0 ? resolvedTime : 0;
   const progressPct =
     safeDuration > 0 ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100)) : 0;
 

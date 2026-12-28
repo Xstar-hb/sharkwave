@@ -84,8 +84,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const currentCardId = usePlayerStore((s) => s.currentCardId);
   const queue = usePlayerStore((s) => s.queue);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
-  const currentTime = usePlayerStore((s) => s.currentTime);
-  const duration = usePlayerStore((s) => s.duration);
   const playMode = usePlayerStore((s) => s.playMode);
   const quality = usePlayerStore((s) => s.quality);
   const lyricsOpen = usePlayerStore((s) => s.lyricsOpen);
@@ -226,12 +224,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const stageAlbumTracks = stageAlbumInfo?.tracks ?? stageAlbumCard?.tracks ?? [];
 
   // Sample true dominant color from the active cover artwork so stage lighting reflects real cover tones.
-  // Debounce briefly even for cached covers so rapid album flicks never strobe the ambient backdrop behind glass HUDs.
+  // SVG/data URIs apply activeCard.dominantColor synchronously (zero timers), while remote artwork debounces briefly
+  // to avoid backdrop strobing during rapid flicks.
   useEffect(() => {
     let cancelled = false;
     const fallback = activeCard?.dominantColor ?? '#4a3d34';
     const art = activeCard?.artwork;
-    if (!art) {
+    if (!art || art.startsWith('data:')) {
       setVividCoverColor(null);
       return;
     }
@@ -1137,6 +1136,12 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [gravitySwitchEnabled]);
 
+  // Keep screen awake whenever staying on the FullScreen playback stage or actively playing music
+  const shouldKeepScreenOn = !splashOpen && (lyricsOpen || isPlaying);
+  useEffect(() => {
+    void audioEngine.setKeepScreenOn(shouldKeepScreenOn);
+  }, [shouldKeepScreenOn]);
+
   // Auto-dismiss transient status toast after 3.2s.
   useEffect(() => {
     if (!statusMessage) {
@@ -1264,8 +1269,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           currentCardId={currentCardId}
           currentTrack={currentTrack}
           rawLrc={activeRawLrc}
-          currentTime={currentTime}
-          duration={duration}
           isPlaying={isPlaying}
           isBookmarked={Boolean(currentTrack && likedTrackIds.has(currentTrack.id))}
           onSelectCard={(card, idx) => {
@@ -1312,6 +1315,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           activeIndex={safeIndex}
           currentCardId={currentCardId}
           isPlaying={isPlaying}
+          hidePlayDisc={splashOpen}
           gravityEnabled={
             gravitySwitchEnabled &&
             !splashOpen &&
@@ -1338,8 +1342,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           activeCard={activeCard}
           currentTrack={currentTrack}
           isPlaying={isPlaying}
-          currentTime={currentTime}
-          duration={duration}
           playMode={playMode}
           activeIndex={safeIndex}
           cardCount={visibleCards.length}
@@ -1365,8 +1367,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           dominantColor={detailCoverColor ?? detailAlbum.dominantColor}
           currentTrack={currentTrack}
           isPlaying={isPlaying}
-          currentTime={currentTime}
-          duration={duration}
           playMode={playMode}
           likedTrackIds={likedTrackIds}
           onBack={() => setDetailAlbum(null)}
@@ -1398,8 +1398,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         rawLrc={activeRawLrc}
         lyricsLoading={Boolean(currentTrack && lyricsLoadingId === currentTrack.id)}
         isPlaying={isPlaying}
-        currentTime={currentTime}
-        duration={duration}
         playMode={playMode}
         quality={quality}
         vinylMode={vinylMode}

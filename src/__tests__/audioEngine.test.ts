@@ -82,6 +82,7 @@ function createMockNativePlugins() {
     resume: vi.fn(async () => undefined),
     seek: vi.fn(async () => undefined),
     setOrientationLock: vi.fn(async () => undefined),
+    setKeepScreenOn: vi.fn(async () => ({ active: true })),
     getState: vi.fn(async () => ({ isPlaying: false, currentTime: 0, duration: 0 })),
     addListener: vi.fn(
       async (
@@ -382,5 +383,57 @@ describe('AudioEngine (Native Android adapter)', () => {
     expect(updates).toEqual([{ currentTime: 12.5, duration: 215 }]);
     expect(ended).toHaveBeenCalledTimes(1);
     expect(errors).toEqual(['Stream unavailable']);
+
+    await engine.setKeepScreenOn(true);
+    expect(vinylAudio.setKeepScreenOn).toHaveBeenCalledWith({ enabled: true });
+    await engine.setKeepScreenOn(false);
+    expect(vinylAudio.setKeepScreenOn).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it('acquires and releases navigator.wakeLock cleanly on Web when setKeepScreenOn toggles', async () => {
+    const releaseMock = vi.fn(async () => undefined);
+    const requestMock = vi.fn<() => Promise<{ release: () => Promise<void> }>>(async () => ({
+      release: releaseMock,
+    }));
+    const origWakeLock = (navigator as { wakeLock?: unknown }).wakeLock;
+    Object.defineProperty(navigator, 'wakeLock', {
+      value: { request: requestMock },
+      configurable: true,
+    });
+
+    try {
+      const engine = new AudioEngine({
+        isNative: () => false,
+        createAudio: () => new MockAudioElement() as unknown as HTMLAudioElement,
+      });
+
+      await engine.setKeepScreenOn(true);
+      expect(requestMock).toHaveBeenCalledWith('screen');
+
+      await engine.setKeepScreenOn(false);
+      expect(releaseMock).toHaveBeenCalledTimes(1);
+
+      // Rapid toggle true -> false while wakeLock.request is still pending releases late sentinel cleanly
+      let resolvePending!: (s: { release: () => Promise<void> }) => void;
+      const pendingRelease = vi.fn(async () => undefined);
+      requestMock.mockImplementationOnce(
+        () =>
+          new Promise<{ release: () => Promise<void> }>((resolve) => {
+            resolvePending = resolve;
+          }),
+      );
+      const enablePromise = engine.setKeepScreenOn(true);
+      await engine.setKeepScreenOn(false);
+      resolvePending({ release: pendingRelease });
+      await enablePromise;
+      expect(pendingRelease).toHaveBeenCalledTimes(1);
+
+      engine.dispose();
+    } finally {
+      Object.defineProperty(navigator, 'wakeLock', {
+        value: origWakeLock,
+        configurable: true,
+      });
+    }
   });
 });

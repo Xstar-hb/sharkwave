@@ -20,6 +20,17 @@ import type {
   QrSession,
 } from './types';
 
+function safeParseJson<T>(raw: unknown): T {
+  if (typeof raw !== 'string') {
+    return raw as T;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
 const NETEASE_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const NETEASE_REAL_IP = '118.88.88.88';
@@ -58,10 +69,7 @@ async function postWeapi<T = Record<string, unknown>>(
     responseType: 'json',
     timeout: 15_000,
   });
-  const data =
-    typeof res.data === 'string'
-      ? (JSON.parse(res.data) as T)
-      : (res.data as T);
+  const data = safeParseJson<T>(res.data);
   return { ...res, data };
 }
 
@@ -90,10 +98,7 @@ async function postEapi<T = Record<string, unknown>>(
     responseType: 'json',
     timeout: 15_000,
   });
-  const data =
-    typeof res.data === 'string'
-      ? (JSON.parse(res.data) as T)
-      : (res.data as T);
+  const data = safeParseJson<T>(res.data);
   return { ...res, data };
 }
 

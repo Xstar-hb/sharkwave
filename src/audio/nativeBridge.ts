@@ -23,6 +23,7 @@ export interface VinylAudioNativePlugin {
   resume(): Promise<void>;
   seek(opts: { positionSec: number }): Promise<void>;
   setOrientationLock(opts: { locked: boolean }): Promise<void>;
+  setKeepScreenOn?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   hapticTick?(): Promise<void>;
   saveImageToGallery?(opts: {
     dataUrl: string;

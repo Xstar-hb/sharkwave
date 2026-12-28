@@ -54,6 +54,8 @@ class VinylAudioPlugin : Plugin() {
     private var gravityListener: SensorEventListener? = null
     private var gravityRequested = false
     private var lastGravityEmitMs = 0L
+    @Volatile
+    private var keepScreenOnRequested = false
 
     override fun load() {
         super.load()
@@ -357,6 +359,27 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setKeepScreenOn(call: PluginCall) {
+        val enabled = call.getBoolean("enabled", false) ?: false
+        keepScreenOnRequested = enabled
+        applyKeepScreenOn(enabled)
+        call.resolve(JSObject().put("active", enabled))
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        val hostActivity = activity ?: return
+        hostActivity.runOnUiThread {
+            if (hostActivity.isFinishing || hostActivity.isDestroyed) return@runOnUiThread
+            val win = hostActivity.window ?: return@runOnUiThread
+            if (enabled) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    @PluginMethod
     fun setGravitySensor(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
         mainHandler.post {
@@ -382,6 +405,9 @@ class VinylAudioPlugin : Plugin() {
 
     override fun handleOnResume() {
         super.handleOnResume()
+        if (keepScreenOnRequested && !destroyed) {
+            applyKeepScreenOn(true)
+        }
         mainHandler.post {
             if (gravityRequested && !destroyed) {
                 startGravitySensorInternal()
@@ -481,6 +507,8 @@ class VinylAudioPlugin : Plugin() {
         destroyed = true
         stopProgressTicker()
         val teardown = {
+            keepScreenOnRequested = false
+            applyKeepScreenOn(false)
             gravityRequested = false
             stopGravitySensorInternal()
             loginDialog?.dismiss()
@@ -511,9 +539,15 @@ class VinylAudioPlugin : Plugin() {
             }
 
             val existing = mediaController
-            if (existing != null) {
+            if (existing != null && existing.isConnected) {
                 action(existing)
                 return@post
+            }
+            if (existing != null) {
+                existing.removeListener(playerListener)
+                controllerFuture?.let { MediaController.releaseFuture(it) }
+                controllerFuture = null
+                mediaController = null
             }
 
             pendingActions.add(call to action)

@@ -190,7 +190,7 @@ export async function syncKuGouAccount(
     const songRes = await requester<{
       list?: { list?: { info?: Array<{ hash?: string; filename?: string; duration?: number }> } };
     }>({
-      url: `http://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(id)}&page=1&pagesize=80&plat=0&version=9108`,
+      url: `https://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(id)}&page=1&pagesize=80&plat=0&version=9108`,
       method: 'GET',
       headers: { 'User-Agent': KUGOU_UA },
       responseType: 'json',
@@ -278,4 +278,27 @@ export async function fetchKuGouSongUrl(
     url: rawUrl.trim().replace(/^http:\/\//i, 'https://'),
     headers: { 'User-Agent': KUGOU_UA },
   };
+}
+
+export async function fetchKuGouLyric(
+  songHash: string,
+  cookie?: string,
+  requester: HttpRequester = httpRequest,
+): Promise<string | null> {
+  const hash = songHash.replace(/^kugou:/, '').trim();
+  if (!hash) return null;
+  const headers: Record<string, string> = { 'User-Agent': KUGOU_UA };
+  if (cookie) headers.Cookie = cookie;
+  const res = await requester<string>({
+    url: `https://m.kugou.com/app/i/krc.php?cmd=100&hash=${encodeURIComponent(hash)}&timelength=300000`,
+    method: 'GET',
+    headers,
+    responseType: 'text',
+    timeout: 12_000,
+  }).catch(() => null);
+  const text = typeof res?.data === 'string' ? res.data.trim() : '';
+  if (!text || !/\[\d{2}:\d{2}/.test(text)) {
+    return null;
+  }
+  return text;
 }

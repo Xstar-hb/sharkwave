@@ -408,7 +408,7 @@ export function PlatformConnectPane({
 
   return (
     <div className="space-y-3">
-      {/* Passwordless direct login first, followed by Cookie / UID / fallback QR */}
+      {/* Direct passwordless login first, followed by Cookie / UID / fallback QR */}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
@@ -418,7 +418,7 @@ export function PlatformConnectPane({
           }`}
         >
           <ExternalLink className="h-3.5 w-3.5" />
-          免扫码直登
+          直接登录
         </button>
         <button
           type="button"
@@ -439,7 +439,7 @@ export function PlatformConnectPane({
             }`}
           >
             <UserRound className="h-3.5 w-3.5" />
-            UID 免登同步
+            UID
           </button>
         )}
         {platform !== 'qq' && (
@@ -457,30 +457,20 @@ export function PlatformConnectPane({
       </div>
 
       {mode === 'web' && (
-        <div className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-          <div className="space-y-1">
-            <p className="text-[13px] font-semibold text-white/94">
-              {platform === 'qq'
-                ? '一键拉起手机 QQ 快捷登录（全程免扫码）'
-                : `应用内直接登录 ${meta.name}（全程免扫码）`}
-            </p>
-            <p className="text-[11.5px] leading-relaxed text-white/55">
-              {platform === 'qq'
-                ? '点击下方按钮将打开 QQ 官方授权页并自动拉起手机 QQ 一键授权，完成后自动返回 SharkWave 并同步全部歌单与高品音频。'
-                : `点击下方按钮在应用内打开 ${meta.name} 官方登录页，使用手机号验证码或密码登录后将自动读取凭据并关闭窗口，无需截图扫码。`}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleWebOneTapLogin()}
-              className="inline-flex h-9 items-center gap-2 rounded-full bg-white px-5 text-[12.5px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {busy ? '正在等待登录完成...' : `立即免扫码登录 ${meta.name}`}
-            </button>
-          </div>
+        <div
+          data-testid="direct-login-card"
+          className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-6 text-center"
+        >
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleWebOneTapLogin()}
+            className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-6 text-[13px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {busy ? '正在登录...' : `直接登录${meta.name}`}
+          </button>
+          <p className="text-[11px] text-white/45">登录后自动同步歌单与曲库</p>
         </div>
       )}
 
@@ -560,10 +550,7 @@ export function PlatformConnectPane({
       )}
 
       {mode === 'uid' && meta.supportsUid && (
-        <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
-          <p className="text-[11.5px] text-white/60">
-            无需扫码与 Cookie，输入你的公开数字 UID 即可一键同步歌单与专辑到 3D 唱片架。
-          </p>
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
           <div className="flex gap-2">
             <input
               type="text"
@@ -579,7 +566,7 @@ export function PlatformConnectPane({
               onClick={() => void handleUidConnect()}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111115] disabled:opacity-45"
             >
-              {busy ? '同步中...' : '一键同步'}
+              {busy ? '同步中...' : '同步'}
             </button>
           </div>
         </div>

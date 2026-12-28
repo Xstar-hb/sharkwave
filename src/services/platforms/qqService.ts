@@ -7,7 +7,7 @@ import {
 } from '../../plugins/httpBridge';
 import { classifyColorBucket } from '../../lib/colorPalette';
 import { buildAlbumsFromPlaylists, pickColorForSeed } from '../../lib/neteaseWeapi';
-import type { AlbumCard, Track } from '../../types/music';
+import type { AlbumCard, AudioQuality, Track } from '../../types/music';
 import type {
   PlatformAccount,
   PlatformSyncResult,
@@ -97,7 +97,7 @@ export async function pollQQQr(
       }
     }
     const pairs = parseCookiePairs(cookieJar);
-    const uin = (pairs.uin || pairs.p_uin || '').replace(/^o0*/i, '');
+    const uin = (pairs.uin || pairs.p_uin || pairs.wxuin || '').replace(/^o0*/i, '');
     return {
       status: 'confirmed',
       message: `已连接 ${nickname || `QQ用户 ${uin}`}`,
@@ -312,15 +312,30 @@ export async function syncQQAccount(
   };
 }
 
+function buildQQCandidateFilenames(mid: string, quality: AudioQuality): string[] {
+  switch (quality) {
+    case 'super':
+      return [`F000${mid}.flac`, `M800${mid}.mp3`, `M500${mid}.mp3`, `C400${mid}.m4a`];
+    case 'high':
+      return [`M800${mid}.mp3`, `M500${mid}.mp3`, `C400${mid}.m4a`];
+    case 'standard':
+      return [`M500${mid}.mp3`, `C400${mid}.m4a`];
+    case 'low':
+    default:
+      return [`C400${mid}.m4a`];
+  }
+}
+
 export async function fetchQQSongUrl(
   songMid: string,
   cookie?: string,
   requester: HttpRequester = httpRequest,
+  quality: AudioQuality = 'high',
 ): Promise<{ url: string; headers?: Record<string, string> } | null> {
   const mid = songMid.replace(/^qq:/, '').trim();
   if (!mid) return null;
   const pairs = parseCookiePairs(cookie || '');
-  const uin = (pairs.uin || pairs.p_uin || '0').replace(/^o0*/i, '') || '0';
+  const uin = (pairs.uin || pairs.p_uin || pairs.wxuin || '0').replace(/^o0*/i, '') || '0';
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Referer: 'https://y.qq.com/',
@@ -328,7 +343,7 @@ export async function fetchQQSongUrl(
   };
   if (cookie) headers.Cookie = cookie;
 
-  const filenames = [`M800${mid}.mp3`, `M500${mid}.mp3`, `C400${mid}.m4a`];
+  const filenames = buildQQCandidateFilenames(mid, quality);
   for (const filename of filenames) {
     const res = await requester<{
       req_0?: {
