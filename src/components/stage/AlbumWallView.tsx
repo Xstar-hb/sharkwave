@@ -37,6 +37,7 @@ interface AlbumWallViewProps {
   onRandomPick?: () => void;
   onBookmarkTrack?: (track: Track) => void;
   onExpandLyrics?: () => void;
+  onOpenCenterAlbumTracklist?: () => void;
 }
 
 interface WallTileEntry {
@@ -134,6 +135,7 @@ export function AlbumWallView({
   onRandomPick,
   onBookmarkTrack,
   onExpandLyrics,
+  onOpenCenterAlbumTracklist,
 }: AlbumWallViewProps) {
   const [showOverlayLyrics, setShowOverlayLyrics] = useState(false);
   const liveTime = usePlayerStore((s) => s.currentTime);
@@ -434,11 +436,12 @@ export function AlbumWallView({
             </div>
           </div>
 
-          {/* Center area: pure crisp cover tap-to-play by default, or optional compact lyrics */}
+          {/* Center area: tapping center album opens Fig-3 tracklist view directly (bottom transport keeps play/pause) */}
           <button
             type="button"
-            aria-label={isPlaying ? '暂停播放' : '开始播放'}
-            onClick={onTogglePlay}
+            data-testid="album-wall-center-open-tracklist"
+            aria-label="查看当前专辑曲目列表"
+            onClick={onOpenCenterAlbumTracklist ?? onExpandLyrics}
             className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 text-left"
           >
             {showOverlayLyrics && currLine ? (

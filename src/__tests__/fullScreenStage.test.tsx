@@ -666,4 +666,107 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
       vi.useRealTimers();
     }
   });
+
+  it('v0.9.0: AlbumWall center tap opens tracklist, backdrop toggle switches ripple/ambient, AudioSettingsModal persists DSP/Hi-Res/crossfade, and palette never filters playlists', () => {
+    const playlistCard: AlbumCard = {
+      id: 'playlist-crimson-keep',
+      title: '保留的歌单',
+      subtitle: '1 首',
+      artwork: '',
+      dominantColor: '#C8324B',
+      colorBucket: 'crimson',
+      platform: 'netease',
+      kind: 'playlist',
+      tracks: [DEMO_ALBUMS[0].tracks[0]],
+    };
+
+    act(() => {
+      useLibraryStore.setState({
+        playlists: [playlistCard],
+        colorFilter: 'ocean',
+        activeTab: 'playlists',
+      });
+    });
+
+    // Palette color filter ('ocean') MUST NEVER hide a 'crimson' playlist
+    expect(useLibraryStore.getState().getVisibleCards()).toHaveLength(1);
+    expect(useLibraryStore.getState().getVisibleCards()[0].id).toBe(playlistCard.id);
+
+    act(() => {
+      useLibraryStore.setState({ activeTab: 'albums', colorFilter: 'all', wallView: true });
+      usePlayerStore.setState({
+        currentTrack: DEMO_ALBUMS[0].tracks[0],
+        currentCardId: DEMO_ALBUMS[0].id,
+        queue: DEMO_ALBUMS[0].tracks,
+        queueIndex: 0,
+        isPlaying: true,
+        lyricsOpen: false,
+      });
+    });
+
+    render(<App />);
+
+    // Clicking center album on Album Wall opens FullScreenStage directly on Fig-3 tracklist view
+    fireEvent.click(screen.getByTestId('album-wall-center-open-tracklist'));
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+    expect(screen.getByTestId('vinyl-sleeve-tracklist')).toBeInTheDocument();
+
+    // Backdrop style toggles cleanly between ripple and ambient
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
+      'data-backdrop-variant',
+      'ripple',
+    );
+    fireEvent.click(screen.getByTestId('toggle-backdrop-style-btn'));
+    expect(usePlayerStore.getState().stageBackdropStyle).toBe('ambient');
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
+      'data-backdrop-variant',
+      'ambient',
+    );
+
+    // AudioSettingsModal opens from bottom-right button
+    fireEvent.click(screen.getByTestId('open-audio-settings-btn'));
+    const modal = screen.getByTestId('audio-settings-modal');
+    expect(modal).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Hi-Res/ }));
+    expect(usePlayerStore.getState().quality).toBe('hires');
+
+    fireEvent.click(screen.getByRole('switch', { name: '耳机空间音效' }));
+    expect(usePlayerStore.getState().audioEffects.spatialAudio).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('歌曲淡入淡出时间'), { target: { value: '3.5' } });
+    expect(usePlayerStore.getState().audioEffects.crossfadeSec).toBe(3.5);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('audio-settings-modal')).not.toBeInTheDocument();
+  });
+
+  it('v0.9.0: redesigned PluginsTab shows summary counts and accessible switch toggle', () => {
+    const plug: PluginMeta = {
+      id: 'wyy-1',
+      name: 'wyy音乐源',
+      version: '1.1.6-opt',
+      platform: 'wyy',
+      enabled: true,
+      code: 'module.exports = { platform: "wyy", version: "1.1.6-opt" };',
+      addedAt: 1,
+    };
+    const onSetPlugins = vi.fn();
+    render(
+      <PluginsTab
+        plugins={[plug]}
+        sourceScope="all"
+        onSetSourceScope={vi.fn()}
+        onSetPlugins={onSetPlugins}
+        onStatusMessage={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('个播放源在用')).toBeInTheDocument();
+    expect(screen.getByText('已安装 1 个')).toBeInTheDocument();
+    const toggle = screen.getByRole('switch', { name: '停用 wyy音乐源' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    expect(onSetPlugins).toHaveBeenCalledWith([expect.objectContaining({ id: 'wyy-1', enabled: false })]);
+  });
 });

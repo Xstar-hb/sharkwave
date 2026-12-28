@@ -660,6 +660,35 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setAudioEffects(call: PluginCall) {
+        val rawBands = call.getArray("eqBands")
+        val bands = IntArray(5) { idx ->
+            val v = rawBands?.optDouble(idx, 0.0) ?: 0.0
+            if (v.isFinite()) v.toInt().coerceIn(-12, 12) else 0
+        }
+        val args = Bundle().apply {
+            putIntArray(VinylMediaService.EXTRA_FX_EQ_BANDS, bands)
+            putBoolean(VinylMediaService.EXTRA_FX_SPATIAL, call.getBoolean("spatialAudio", false) ?: false)
+            putBoolean(VinylMediaService.EXTRA_FX_HALL, call.getBoolean("concertHall", false) ?: false)
+            putBoolean(VinylMediaService.EXTRA_FX_REVERB, call.getBoolean("stereoReverb", false) ?: false)
+            putBoolean(VinylMediaService.EXTRA_FX_COMPRESSOR, call.getBoolean("compressor", false) ?: false)
+            putBoolean(VinylMediaService.EXTRA_FX_NORMALIZE, call.getBoolean("volumeNormalize", false) ?: false)
+            val crossfade = (call.getDouble("crossfadeSec", 0.0) ?: 0.0)
+            putFloat(
+                VinylMediaService.EXTRA_FX_CROSSFADE_SEC,
+                if (crossfade.isFinite()) crossfade.toFloat().coerceIn(0f, 8f) else 0f,
+            )
+        }
+        withController(call) { ctrl ->
+            ctrl.sendCustomCommand(
+                SessionCommand(VinylMediaService.ACTION_UPDATE_AUDIO_FX, Bundle.EMPTY),
+                args,
+            )
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun getState(call: PluginCall) {
         withController(call) { ctrl ->
             val snapshot = NativePlaybackQueueStore.getSnapshot()

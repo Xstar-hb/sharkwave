@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { MEDIA_ALLOWED_HEADER_NAMES, sanitizeHeaders } from '../lib/proxyUtils';
-import type { Track } from '../types/music';
+import type { AudioEffectsConfig, Track } from '../types/music';
 
 export interface VinylAudioPlayOptions {
   trackId?: string;
@@ -62,6 +62,7 @@ export interface VinylAudioNativePlugin {
   openWebLogin?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<{ cookie: string }>;
   setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   syncPlaybackContext?(opts: SyncPlaybackContextOptions): Promise<void>;
+  setAudioEffects?(opts: AudioEffectsConfig): Promise<void>;
   getState?(): Promise<VinylAudioNativeState>;
   addListener(
     eventName: 'gravityTilt',

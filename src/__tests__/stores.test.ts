@@ -203,7 +203,7 @@ describe('usePlayerStore', () => {
     });
   });
 
-  it('plays a centered card in place without opening full-screen lyrics', () => {
+  it('plays a centered card opening full-screen stage by default and respects openStage=false', () => {
     const card = DEMO_ALBUMS[0];
     const store = usePlayerStore.getState();
     store.playCardInPlace(card, 1);
@@ -211,13 +211,35 @@ describe('usePlayerStore', () => {
     const state = usePlayerStore.getState();
     expect(state.currentCardId).toBe(card.id);
     expect(state.currentTrack?.id).toBe(card.tracks[1].id);
+    expect(state.playbackSource).toBe('album');
     expect(state.queue).toHaveLength(card.tracks.length);
     expect(state.queueIndex).toBe(1);
     expect(state.isPlaying).toBe(true);
-    expect(state.lyricsOpen).toBe(false);
+    expect(state.lyricsOpen).toBe(true);
+
+    store.playCardInPlace(card, 0, { openStage: false, source: 'playlist' });
+    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+    expect(usePlayerStore.getState().playbackSource).toBe('playlist');
 
     store.setLyricsOpen(true);
     expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+  });
+
+  it('replaces queue preserving current track & progress when hydrating full album', () => {
+    const t1 = makeTrack('a1');
+    const t2 = makeTrack('a2');
+    const t3 = makeTrack('a3');
+    const store = usePlayerStore.getState();
+    store.playTrack(t2, [t2], 'alb-1', 'album');
+    store.setProgress(45, 180);
+
+    store.replaceQueuePreservingCurrent([t1, t2, t3], 'album', 'alb-1');
+    const next = usePlayerStore.getState();
+    expect(next.queue.map((t) => t.id)).toEqual(['a1', 'a2', 'a3']);
+    expect(next.queueIndex).toBe(1);
+    expect(next.currentTrack?.id).toBe('a2');
+    expect(next.currentTime).toBe(45);
+    expect(next.isPlaying).toBe(true);
   });
 
   it('handles empty card safely and cycles play modes and queue navigation', () => {

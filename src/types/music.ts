@@ -1,6 +1,31 @@
-export type AudioQuality = 'super' | 'high' | 'standard' | 'low';
+export type AudioQuality = 'hires' | 'super' | 'high' | 'standard' | 'low';
 
 export type StageTab = 'albums' | 'playlists' | 'palette' | 'explore';
+
+export type StageBackdropStyle = 'ambient' | 'ripple';
+
+export type PlaybackSource = 'album' | 'playlist';
+
+export type EqPresetId =
+  | 'off'
+  | 'pop'
+  | 'rock'
+  | 'vocal'
+  | 'bass'
+  | 'classical'
+  | 'electronic'
+  | 'custom';
+
+export interface AudioEffectsConfig {
+  eqPreset: EqPresetId;
+  eqBands: [number, number, number, number, number];
+  spatialAudio: boolean;
+  concertHall: boolean;
+  stereoReverb: boolean;
+  compressor: boolean;
+  volumeNormalize: boolean;
+  crossfadeSec: number;
+}
 
 export type ColorBucketId =
   | 'all'

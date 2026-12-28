@@ -48,14 +48,7 @@ function selectVisibleCards(state: FilterSlice): AlbumCard[] {
       cards = state.playlists;
       break;
     case 'palette': {
-      const seen = new Set<string>();
-      cards = [...state.albums, ...state.playlists].filter((card) => {
-        if (seen.has(card.id)) {
-          return false;
-        }
-        seen.add(card.id);
-        return true;
-      });
+      cards = state.albums.length > 0 ? state.albums : state.playlists;
       break;
     }
     case 'explore':
@@ -83,7 +76,11 @@ function selectVisibleCards(state: FilterSlice): AlbumCard[] {
     }
   }
 
-  if (state.colorFilter !== 'all') {
+  // Palette color filtering never alters or hides Playlists / Explore
+  if (
+    state.colorFilter !== 'all' &&
+    (state.activeTab === 'palette' || state.activeTab === 'albums')
+  ) {
     cards = cards.filter((card) => card.colorBucket === state.colorFilter);
   }
 

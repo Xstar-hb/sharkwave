@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Disc3, Play, Shuffle } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
-import { COLOR_BUCKETS } from '../../lib/colorPalette';
+import { COLOR_BUCKETS, computePaletteRingMarkers } from '../../lib/colorPalette';
 import type { AlbumCard, ColorBucketId } from '../../types/music';
 
 interface PaletteRadioViewProps {
   cards: AlbumCard[];
+  allCards?: AlbumCard[];
   activeColor: ColorBucketId;
   currentCardId: string | null;
   isPlaying: boolean;
@@ -84,6 +85,7 @@ export function angleDegToColorBucket(deg: number): Exclude<ColorBucketId, 'all'
 
 export function PaletteRadioView({
   cards,
+  allCards,
   activeColor,
   currentCardId,
   isPlaying,
@@ -93,6 +95,11 @@ export function PaletteRadioView({
   onHapticTick,
 }: PaletteRadioViewProps) {
   const meta = BUCKET_META[activeColor] ?? BUCKET_META.all;
+  const densitySource = allCards ?? cards;
+  const { markers: ringMarkers, bucketCounts } = useMemo(
+    () => computePaletteRingMarkers(densitySource),
+    [densitySource],
+  );
   const wheelRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const activePointerIdRef = useRef<number | null>(null);
@@ -244,13 +251,46 @@ export function PaletteRadioView({
                   onHapticTick?.();
                 }
               }}
-              className="relative flex h-[82px] w-[82px] shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-full shadow-[0_10px_24px_rgba(0,0,0,0.55)] active:cursor-grabbing lg:h-[94px] lg:w-[94px]"
+              className="relative flex h-[104px] w-[104px] shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-full shadow-[0_10px_24px_rgba(0,0,0,0.55)] active:cursor-grabbing lg:h-[112px] lg:w-[112px]"
               style={{
                 background:
                   'conic-gradient(from 0deg, #E11D48 0deg, #F59E0B 65deg, #10B981 145deg, #0EA5E9 215deg, #8B5CF6 285deg, #475569 325deg, #E11D48 360deg)',
               }}
             >
-              <span className="pointer-events-none flex h-[70%] w-[70%] flex-col items-center justify-center rounded-full border border-white/15 bg-[#121218]/92 px-1 text-center shadow-inner">
+              {/* Concentration markers indicating where songs cluster along the hue ring */}
+              {ringMarkers.map((marker) => {
+                const mRad = ((marker.angleDeg - 90) * Math.PI) / 180;
+                const dotRadii =
+                  marker.dotCount === 3
+                    ? [40.5, 46, 51.5]
+                    : marker.dotCount === 2
+                      ? [42, 47.5]
+                      : [44.5];
+                return dotRadii.map((rPct, dIdx) => {
+                  const mx = 50 + Math.cos(mRad) * rPct;
+                  const my = 50 + Math.sin(mRad) * rPct;
+                  const dotSize = dIdx === 0 ? 3.5 + marker.density * 2.2 : 2.8 + marker.density * 1.4;
+                  return (
+                    <span
+                      key={`${marker.sector}-${dIdx}`}
+                      aria-hidden="true"
+                      data-testid="palette-density-dot"
+                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/35"
+                      style={{
+                        left: `${mx.toFixed(2)}%`,
+                        top: `${my.toFixed(2)}%`,
+                        width: `${dotSize.toFixed(1)}px`,
+                        height: `${dotSize.toFixed(1)}px`,
+                        backgroundColor: 'rgba(255, 255, 255, 0.94)',
+                        opacity: +(0.48 + marker.density * 0.48).toFixed(2),
+                        boxShadow: `0 0 8px ${marker.color}`,
+                      }}
+                    />
+                  );
+                });
+              })}
+
+              <span className="pointer-events-none relative z-10 flex h-[66%] w-[66%] flex-col items-center justify-center rounded-full border border-white/15 bg-[#121218]/92 px-1 text-center shadow-inner">
                 <span className="text-[10.5px] leading-tight font-semibold text-white">
                   {meta.title}
                 </span>
@@ -262,7 +302,7 @@ export function PaletteRadioView({
               <span
                 aria-hidden="true"
                 data-testid="palette-wheel-thumb"
-                className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/45 shadow-[0_0_12px_rgba(255,255,255,0.95)]"
+                className="pointer-events-none absolute z-20 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/45 shadow-[0_0_12px_rgba(255,255,255,0.95)]"
                 style={{ left: `${dotX}%`, top: `${dotY}%` }}
               />
             </div>
@@ -305,6 +345,11 @@ export function PaletteRadioView({
                     style={{ background: bucket.swatch }}
                   />
                   <span>{bucket.label}</span>
+                  {bucket.id !== 'all' && (bucketCounts[bucket.id] ?? 0) > 0 && (
+                    <span className="text-[9px] text-white/48 tabular-nums">
+                      {bucketCounts[bucket.id]}
+                    </span>
+                  )}
                 </button>
               );
             })}

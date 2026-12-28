@@ -60,7 +60,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     resetStores();
   });
 
-  it('clicking the centered 3D card starts playback in place without opening lyrics', () => {
+  it('clicking the centered 3D card starts playback and opens the full-screen vinyl player stage', () => {
     render(<App />);
 
     const heroCardBtn = screen.getByTestId('coverflow-active-card');
@@ -71,27 +71,34 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
 
     const player = usePlayerStore.getState();
     expect(player.isPlaying).toBe(true);
-    expect(player.lyricsOpen).toBe(false);
+    expect(player.lyricsOpen).toBe(true);
+    expect(player.playbackSource).toBe('album');
     expect(player.currentCardId).toBe(DEMO_ALBUMS[0].id);
     expect(player.currentTrack?.id).toBe(DEMO_ALBUMS[0].tracks[0].id);
     expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
 
-    // Clicking the active centered card again pauses in place, still keeping lyrics closed
+    // Closing the full-screen stage returns to CoverFlow while keeping playback active
+    fireEvent.click(screen.getByRole('button', { name: '收起全屏歌词' }));
+    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+    // Clicking the active centered card again pauses in place
     fireEvent.click(heroCardBtn);
     expect(usePlayerStore.getState().isPlaying).toBe(false);
-    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
     expect(audioEngine.pause).toHaveBeenCalledTimes(1);
   });
 
-  it('dock body expands full-screen lyrics while transport buttons toggle playback without opening lyrics', () => {
+  it('dock body expands full-screen lyrics while pause/queue buttons do not force open lyrics', () => {
     render(<App />);
 
-    // First start playback via the centered card
+    // First start playback via the centered card, then collapse back to CoverFlow
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
     expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '收起全屏歌词' }));
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
 
-    // Clicking Play/Pause inside the bottom Liquid Glass dock toggles play state WITHOUT opening lyrics
+    // Clicking Pause inside the bottom Liquid Glass dock toggles play state WITHOUT opening lyrics
     const dock = screen.getByTestId('bottom-liquid-dock');
     expect(dock).toHaveClass('apple-liquid-dock');
 
@@ -102,14 +109,17 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(usePlayerStore.getState().isPlaying).toBe(false);
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: '播放' }));
-    expect(usePlayerStore.getState().isPlaying).toBe(true);
-    expect(usePlayerStore.getState().lyricsOpen).toBe(false);
-
     // Clicking queue button also must NOT open lyrics
     fireEvent.click(screen.getByRole('button', { name: '打开播放队列' }));
     expect(useLibraryStore.getState().queueOpen).toBe(true);
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    // Clicking Play from paused enters the main playback stage
+    fireEvent.click(screen.getByRole('button', { name: '播放' }));
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '收起全屏歌词' }));
 
     // Clicking the track info / body of the Liquid Glass dock expands full-screen lyrics
     fireEvent.click(screen.getByTestId('dock-expand-trigger'));
@@ -125,7 +135,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
     expect(useLibraryStore.getState().activeTab).toBe('palette');
 
-    const oceanSwatch = screen.getByRole('button', { name: '深海' });
+    const oceanSwatch = screen.getByRole('button', { name: /^深海(?:\s*\d+)?$/ });
     expect(oceanSwatch).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '全部' })).toBeInTheDocument();
 
@@ -201,6 +211,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
 
     // Move to the empty card and click it (no floating title above covers; hero aria-label reflects 空歌单)
+    fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(screen.queryByTestId('coverflow-active-title')).not.toBeInTheDocument();
     expect(screen.getByTestId('coverflow-active-card')).toHaveAttribute('aria-label', '播放 空歌单');
@@ -255,7 +266,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(resolveSpy).toHaveBeenCalledTimes(1);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
-    // Pause before resolution completes
+    // Pause before resolution completes (collapse stage first so dock buttons are isolated)
+    fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: '暂停' }));
     expect(usePlayerStore.getState().isPlaying).toBe(false);
     expect(audioEngine.pause).toHaveBeenCalledTimes(1);
@@ -283,12 +295,14 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     );
   });
 
-  it('all transport buttons in dock stopPropagation without opening lyrics and HUD omits inline padding', () => {
+  it('all non-play transport buttons in dock stopPropagation without opening lyrics and HUD omits inline padding', () => {
     render(<App />);
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
     expect(usePlayerStore.getState().lyricsOpen).toBe(false);
 
-    const transportNames = ['切换播放模式', '上一首', '暂停', '播放', '下一首', '打开播放队列'];
+    const transportNames = ['切换播放模式', '上一首', '暂停', '下一首', '打开播放队列'];
     for (const name of transportNames) {
       const btn = screen.getByRole('button', { name });
       fireEvent.click(btn);
@@ -464,15 +478,15 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
-    // Switch to the second card and attempt playback
+    // Auto-skip moves off broken track onto a playable track/album with a transient toast
+    fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
 
     await waitFor(() => {
-      expect(usePlayerStore.getState().isPlaying).toBe(false);
+      expect(usePlayerStore.getState().statusMessage).toContain('无法播放');
     });
     expect(stopSpy).toHaveBeenCalled();
-    expect(usePlayerStore.getState().currentTime).toBe(0);
   });
 
   it('hides center play button during drag/settling, reveals after settle, and fires haptic ticks across notches', () => {
@@ -526,12 +540,15 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     }
   });
 
-  it('auto-hides top HUD and morphs bottom dock into Dynamic Island after 5s of playback inactivity', () => {
+  it('auto-hides top HUD and morphs bottom dock into compact Dynamic Island after 5s of CoverFlow playback inactivity', () => {
     vi.useFakeTimers();
     try {
       render(<App />);
       fireEvent.click(screen.getByTestId('coverflow-active-card'));
       expect(usePlayerStore.getState().isPlaying).toBe(true);
+      // Close stage back to CoverFlow while music keeps playing
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(usePlayerStore.getState().lyricsOpen).toBe(false);
 
       const header = document.querySelector('header[data-immersive-hidden]') as HTMLElement;
       const dock = screen.getByTestId('bottom-liquid-dock');
@@ -545,6 +562,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       expect(dock).toBeVisible();
       expect(dock).toHaveAttribute('data-island-mode', 'true');
       expect(dock).toHaveClass('apple-liquid-dock--island');
+      expect(dock.className).toContain('h-[30px]');
+      expect(dock.className).toContain('w-fit');
 
       // Clicking the Dynamic Island's own Pause button must work without pointerdown race swallowing it
       const islandPauseBtn = screen.getByRole('button', { name: '暂停' });
@@ -552,8 +571,9 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       fireEvent.click(islandPauseBtn);
       expect(usePlayerStore.getState().isPlaying).toBe(false);
 
-      // Restart playback and verify tapping outside the dock wakes the HUD back up
+      // Restart playback and collapse stage back to CoverFlow; verify tapping outside wakes HUD
       fireEvent.click(screen.getByTestId('coverflow-active-card'));
+      fireEvent.keyDown(window, { key: 'Escape' });
       act(() => {
         vi.advanceTimersByTime(5100);
       });
@@ -650,6 +670,10 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
       Object.defineProperty(evt, 'pointerType', { value: 'touch' });
       wheel.dispatchEvent(evt);
     };
+
+    // Palette density dots render on hue ring
+    const dots = screen.getAllByTestId('palette-density-dot');
+    expect(dots.length).toBeGreaterThan(0);
 
     // Start near top-right (~50deg -> amber), then slide to bottom (~200deg -> ocean)
     act(() => {

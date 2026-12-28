@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { COLOR_BUCKETS, classifyColorBucket } from '../lib/colorPalette';
+import {
+  COLOR_BUCKETS,
+  classifyColorBucket,
+  computePaletteRingMarkers,
+  extractHexAngleDeg,
+} from '../lib/colorPalette';
+import type { AlbumCard } from '../types/music';
 
 describe('colorPalette', () => {
   it('exposes all 7 ordered color buckets with localized labels', () => {
@@ -49,5 +55,53 @@ describe('colorPalette', () => {
     expect(classifyColorBucket('#GGGGGG')).toBe('obsidian');
     expect(classifyColorBucket('invalid')).toBe('obsidian');
     expect(classifyColorBucket('')).toBe('obsidian');
+  });
+
+  it('computes hue angles and ring concentration density markers accurately', () => {
+    expect(extractHexAngleDeg('#FF0000')).toBeCloseTo(0, 1);
+    expect(extractHexAngleDeg('#00FF00')).toBeCloseTo(120, 1);
+    expect(extractHexAngleDeg('#0000FF')).toBeCloseTo(240, 1);
+
+    const cards: AlbumCard[] = [
+      {
+        id: 'c1',
+        title: 'Crimson 1',
+        subtitle: '',
+        artwork: '',
+        dominantColor: '#C8324B',
+        colorBucket: 'crimson',
+        platform: 'demo',
+        kind: 'album',
+        tracks: [],
+      },
+      {
+        id: 'c2',
+        title: 'Crimson 2',
+        subtitle: '',
+        artwork: '',
+        dominantColor: '#D03040',
+        colorBucket: 'crimson',
+        platform: 'demo',
+        kind: 'album',
+        tracks: [],
+      },
+      {
+        id: 'c3',
+        title: 'Ocean 1',
+        subtitle: '',
+        artwork: '',
+        dominantColor: '#0E78A8',
+        colorBucket: 'ocean',
+        platform: 'demo',
+        kind: 'album',
+        tracks: [],
+      },
+    ];
+
+    const res = computePaletteRingMarkers(cards);
+    expect(res.bucketCounts.crimson).toBe(2);
+    expect(res.bucketCounts.ocean).toBe(1);
+    expect(res.markers.some((m) => m.dotCount === 3 && m.count === 2)).toBe(true);
+    expect(res.markers.some((m) => m.count === 1)).toBe(true);
   });
 });

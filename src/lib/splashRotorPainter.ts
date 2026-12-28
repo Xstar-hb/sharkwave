@@ -4,33 +4,77 @@ export const DISC_SAMPLE_INNER_PCT = 52.98;
 export const DISC_CY_PCT = 36.923;
 export const DISC_RX_PCT = 17.26;
 export const DISC_RY_PCT = 28.02;
-export const DISC_MASK_RX_PCT = 17.42;
-export const DISC_MASK_RY_PCT = 28.22;
+export const DISC_MASK_RX_PCT = 17.65;
+export const DISC_MASK_RY_PCT = 28.45;
 
 const DEG_TO_RAD = Math.PI / 180;
 
+export type StardustTier = 'micro' | 'medium' | 'bright';
+
 export interface StardustDotSpec {
   id: number;
-  ring: 'a' | 'b';
+  ring: 'a' | 'b' | 'c';
+  tier: StardustTier;
   angleDeg: number;
   radiusPct: number;
   sizePx: number;
   opacity: number;
   tone: 'copper' | 'starlight';
+  twinkleDelaySec: number;
 }
 
-// 18 subtle micro-stardust dots in two slow outer orbits that never obscure the central vinyl or wordmark
+// 48 multi-tier celestial stars across 3 slow concentric orbital rings (micro / medium / bright)
 export const CELESTIAL_STARDUST_DOTS: readonly StardustDotSpec[] = Array.from(
-  { length: 18 },
+  { length: 48 },
   (_, idx) => {
-    const ring: 'a' | 'b' = idx % 2 === 0 ? 'a' : 'b';
-    const slotInRing = Math.floor(idx / 2);
-    const baseAngle = slotInRing * 40 + (ring === 'b' ? 21 : 4);
-    const radiusPct = ring === 'a' ? 36 + (idx % 3) * 4.5 : 41 + ((idx + 1) % 3) * 3.8;
-    const sizePx = idx % 5 === 0 ? 2.5 : idx % 2 === 0 ? 1.9 : 1.5;
-    const opacity = +(0.22 + (idx % 4) * 0.08).toFixed(2);
-    const tone: 'copper' | 'starlight' = idx % 3 === 0 ? 'starlight' : 'copper';
-    return { id: idx, ring, angleDeg: baseAngle, radiusPct, sizePx, opacity, tone };
+    const ring: 'a' | 'b' | 'c' = idx < 16 ? 'a' : idx < 32 ? 'b' : 'c';
+    const slotInRing = idx % 16;
+    const baseAngle =
+      slotInRing * (360 / 16) +
+      (ring === 'b' ? 11.25 : ring === 'c' ? 5.6 : 2.2) +
+      ((idx * 17) % 9) -
+      4;
+    const radiusPct =
+      ring === 'a'
+        ? 39.5 + (idx % 3) * 3.8
+        : ring === 'b'
+          ? 42 + ((idx + 1) % 3) * 3.4
+          : 44 + ((idx + 2) % 3) * 2.8;
+
+    let tier: StardustTier = 'micro';
+    let sizePx = 1.4 + (idx % 3) * 0.4;
+    let opacity = 0.26 + (idx % 4) * 0.06;
+
+    if (idx % 6 === 0) {
+      tier = 'bright';
+      sizePx = 4.4 + (idx % 3) * 0.6;
+      opacity = 0.85 + (idx % 3) * 0.05;
+    } else if (idx % 3 === 1) {
+      tier = 'medium';
+      sizePx = 2.8 + (idx % 3) * 0.45;
+      opacity = 0.54 + (idx % 3) * 0.09;
+    }
+
+    const tone: 'copper' | 'starlight' =
+      tier === 'bright'
+        ? idx % 12 === 0
+          ? 'starlight'
+          : 'copper'
+        : idx % 3 === 0
+          ? 'starlight'
+          : 'copper';
+
+    return {
+      id: idx,
+      ring,
+      tier,
+      angleDeg: baseAngle,
+      radiusPct: +radiusPct.toFixed(2),
+      sizePx: +sizePx.toFixed(2),
+      opacity: +opacity.toFixed(2),
+      tone,
+      twinkleDelaySec: +((idx * 0.37) % 4.5).toFixed(2),
+    };
   },
 );
 

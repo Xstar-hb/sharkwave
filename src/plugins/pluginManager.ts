@@ -8,6 +8,8 @@ import {
   type ResolvedMediaSource,
 } from './pluginSandbox';
 
+export type PluginCapability = 'search' | 'play' | 'lyric' | 'toplist' | 'sheet' | 'import';
+
 export const QUALITY_FALLBACK_ORDER: AudioQuality[] = [
   'super',
   'high',
@@ -22,7 +24,8 @@ const PLATFORM_ALIASES: Record<string, string[]> = {
 };
 
 function buildQualityOrder(preferred: AudioQuality): AudioQuality[] {
-  const startIdx = QUALITY_FALLBACK_ORDER.indexOf(preferred);
+  const normalized: AudioQuality = preferred === 'hires' ? 'super' : preferred;
+  const startIdx = QUALITY_FALLBACK_ORDER.indexOf(normalized);
   if (startIdx <= 0) {
     return [...QUALITY_FALLBACK_ORDER];
   }
@@ -316,6 +319,53 @@ export class PluginManager {
 
   listPlugins(): PluginMeta[] {
     return Array.from(this.loaded.values(), (entry) => ({ ...entry.meta }));
+  }
+
+  getPluginCapabilities(id: string): PluginCapability[] {
+    const plugin = this.loaded.get(id);
+    if (!plugin) return [];
+    const caps: PluginCapability[] = [];
+    if (typeof plugin.instance.search === 'function') caps.push('search');
+    if (typeof plugin.instance.getMediaSource === 'function') caps.push('play');
+    if (typeof plugin.instance.getLyric === 'function') caps.push('lyric');
+    if (typeof plugin.instance.getTopLists === 'function') caps.push('toplist');
+    if (
+      typeof plugin.instance.getRecommendSheetsByTag === 'function' ||
+      typeof plugin.instance.getMusicSheetInfo === 'function'
+    ) {
+      caps.push('sheet');
+    }
+    if (typeof plugin.instance.importMusicSheet === 'function') caps.push('import');
+    return caps;
+  }
+
+  async refreshPlugin(id: string): Promise<PluginMeta> {
+    const existing = this.loaded.get(id);
+    if (!existing) {
+      throw new Error('未找到该音源插件');
+    }
+    const sourceUrl = existing.meta.sourceUrl?.trim();
+    if (!sourceUrl || !isValidHttpUrl(sourceUrl)) {
+      throw new Error('本地导入的插件没有远程订阅链接，无法自动更新');
+    }
+    const response = await this.requester<string>({
+      url: sourceUrl,
+      method: 'GET',
+      responseType: 'text',
+    });
+    if (response.status >= 400 || typeof response.data !== 'string' || !response.data.trim()) {
+      throw new Error(`更新插件失败 (HTTP ${response.status})`);
+    }
+    const refreshed = loadMusicFreePlugin(response.data, {
+      id: existing.meta.id,
+      enabled: existing.meta.enabled,
+      addedAt: existing.meta.addedAt,
+      sourceUrl,
+      userVariables: existing.meta.userVariables,
+      requester: this.requester,
+    });
+    this.loaded.set(id, refreshed);
+    return { ...refreshed.meta };
   }
 
   private getActivePlugins(scope?: string): LoadedPlugin[] {

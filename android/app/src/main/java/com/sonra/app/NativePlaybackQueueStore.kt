@@ -88,7 +88,7 @@ object NativePlaybackQueueStore {
                 else -> "sequence"
             }
             quality = when (newQuality) {
-                "super", "high", "standard", "low" -> newQuality
+                "hires", "super", "high", "standard", "low" -> newQuality
                 else -> "high"
             }
             cookies = newCookies

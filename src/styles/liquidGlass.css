@@ -110,17 +110,17 @@
 
 /* Compact Apple Dynamic Island morph when auto-fullscreen immersive mode is active */
 .apple-liquid-dock--island {
-  height: 34px !important;
+  height: 30px !important;
   background: linear-gradient(
     180deg,
-    rgba(22, 22, 28, 0.78) 0%,
-    rgba(10, 10, 14, 0.86) 100%
+    rgba(14, 14, 18, 0.92) 0%,
+    rgba(4, 4, 6, 0.96) 100%
   );
   box-shadow:
-    0 14px 34px -8px rgba(0, 0, 0, 0.84),
-    0 4px 12px -2px rgba(0, 0, 0, 0.56),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+    0 12px 30px -6px rgba(0, 0, 0, 0.9),
+    0 3px 10px -2px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
 }
 
 /* Dual-layer optical specular rim (1px bevel brighter along top edge & lower bounce) */
@@ -462,11 +462,15 @@
   .startup-vinyl-spin,
   .startup-stardust-orbit-a,
   .startup-stardust-orbit-b,
+  .startup-stardust-orbit-c,
+  .startup-star-twinkle,
   .acrylic-aurora-blob,
   .fluid-mesh-orbit-a,
   .fluid-mesh-orbit-b,
   .fluid-aurora-glide-a,
   .fluid-aurora-glide-b,
+  .water-ripple-ring,
+  .water-caustic-wave,
   .album-wall-row-left,
   .album-wall-row-right {
     animation: none !important;
@@ -677,10 +681,79 @@
   will-change: transform;
 }
 
+.startup-stardust-orbit-c {
+  animation: vinyl-spin 74s linear infinite;
+  will-change: transform;
+}
+
+@keyframes startup-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: translate(-50%, -50%) scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+}
+
+.startup-star-twinkle {
+  animation: startup-star-twinkle 3.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 .startup-stardust-dot {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+@keyframes water-ripple-expand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.24);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.56;
+  }
+  65% {
+    opacity: 0.24;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.48);
+    opacity: 0;
+  }
+}
+
+.water-ripple-ring {
+  position: absolute;
+  border-radius: 9999px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  filter: blur(18px);
+  pointer-events: none;
+  animation: water-ripple-expand 9.5s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes water-caustic-wave {
+  0%,
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1.04) rotate(-2deg);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.16) rotate(3deg);
+    opacity: 0.72;
+  }
+}
+
+.water-caustic-wave {
+  animation: water-caustic-wave 14s ease-in-out infinite;
+  filter: blur(28px);
+  pointer-events: none;
+  will-change: transform, opacity;
 }
 
 /* Suppress Android WebView / Chrome default video play-button overlay while decoding frame 0 */

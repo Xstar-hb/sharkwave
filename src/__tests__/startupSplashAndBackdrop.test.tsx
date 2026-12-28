@@ -81,7 +81,12 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(video.className).toContain('startup-video-clean');
     expect(video.className).toContain('opacity-0');
     expect(screen.getByTestId('startup-celestial-field')).toBeInTheDocument();
-    expect(screen.getAllByTestId('startup-stardust-dot')).toHaveLength(18);
+    const stars = screen.getAllByTestId('startup-stardust-dot');
+    expect(stars).toHaveLength(48);
+    expect(stars.some((s) => s.getAttribute('data-star-tier') === 'bright')).toBe(true);
+    expect(stars.some((s) => s.getAttribute('data-star-tier') === 'medium')).toBe(true);
+    expect(stars.some((s) => s.getAttribute('data-star-tier') === 'micro')).toBe(true);
+    expect(screen.getByTestId('startup-vinyl-rotor-frame').style.aspectRatio).toBe('1 / 1');
 
     // Video reveals cleanly on playing event and triggers rhythmic startup waveform haptics once
     fireEvent.playing(video);
@@ -167,7 +172,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(keepScreenSpy).toHaveBeenLastCalledWith(false);
   });
 
-  it('FluidRippleBackdrop animates continuously while playing and pauses smoothly when paused', () => {
+  it('FluidRippleBackdrop renders blurred water ripples by default and switches cleanly to ambient meshes', () => {
     const { rerender, container } = render(
       <FluidRippleBackdrop
         dominantColor="#b84245"
@@ -177,23 +182,31 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     );
 
     const backdrop = screen.getByTestId('fluid-ripple-backdrop');
+    expect(backdrop).toHaveAttribute('data-backdrop-variant', 'ripple');
     expect(backdrop).toHaveAttribute('data-motion-state', 'running');
-    expect(container.querySelector('.fluid-mesh-orbit-a')).toBeInTheDocument();
-    expect(container.querySelector('.fluid-mesh-orbit-b')).toBeInTheDocument();
-    expect(container.querySelector('.fluid-aurora-glide-a')).toBeInTheDocument();
-    expect(container.querySelector('.fluid-aurora-glide-b')).toBeInTheDocument();
+    expect(container.querySelectorAll('.water-ripple-ring')).toHaveLength(6);
+    expect(container.querySelectorAll('.water-caustic-wave')).toHaveLength(2);
 
     rerender(
       <FluidRippleBackdrop
         dominantColor="#b84245"
         artwork="https://example.com/cover.jpg"
         isPlaying={false}
+        variant="ambient"
       />,
+    );
+    expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
+      'data-backdrop-variant',
+      'ambient',
     );
     expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
       'data-motion-state',
       'paused',
     );
+    expect(container.querySelector('.fluid-mesh-orbit-a')).toBeInTheDocument();
+    expect(container.querySelector('.fluid-mesh-orbit-b')).toBeInTheDocument();
+    expect(container.querySelector('.fluid-aurora-glide-a')).toBeInTheDocument();
+    expect(container.querySelector('.fluid-aurora-glide-b')).toBeInTheDocument();
   });
 
   it('CoverFlowStage keeps slot stability across steps and restores valid img.src after empty deck transition', () => {
@@ -377,7 +390,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
 
   it('paintHalfVinylRotor renders fallback single-sawtooth rotor, resets canvas black on read error, and keeps square stardust wrappers', () => {
     expect(paintHalfVinylRotor(null, null)).toBe(false);
-    expect(CELESTIAL_STARDUST_DOTS).toHaveLength(18);
+    expect(CELESTIAL_STARDUST_DOTS).toHaveLength(48);
     expect(CELESTIAL_STARDUST_DOTS.every((dot) => dot.radiusPct >= 36)).toBe(true);
 
     const makeMockCtx = (throwOnGetImageData: boolean) => {

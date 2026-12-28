@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.os.Process
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
@@ -52,11 +53,66 @@ class VinylMediaService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var forwardingPlayer: VinylForwardingPlayer? = null
     private var mediaSession: MediaSession? = null
+    private val audioEffectsController = NativeAudioEffectsController()
+    private var fadeStartMs = 0L
+    private var fadeDurationMs = 0L
+
+    private val fadeTickRunnable = object : Runnable {
+        override fun run() {
+            if (serviceDestroyed) return
+            val exo = player ?: return
+            val crossfadeSec = audioEffectsController.getCrossfadeSec()
+            if (crossfadeSec <= 0f || !exo.isPlaying) {
+                if (exo.volume != 1f) exo.volume = 1f
+                if (crossfadeSec > 0f) {
+                    mainHandler.postDelayed(this, FADE_TICK_MS)
+                }
+                return
+            }
+            val now = System.currentTimeMillis()
+            var targetVol = 1f
+            if (fadeDurationMs > 0L && now - fadeStartMs < fadeDurationMs) {
+                val t = ((now - fadeStartMs).toFloat() / fadeDurationMs.toFloat()).coerceIn(0f, 1f)
+                targetVol = kotlin.math.sin(t * Math.PI * 0.5).toFloat()
+            } else {
+                fadeDurationMs = 0L
+                val durMs = exo.duration
+                val posMs = exo.currentPosition
+                val fadeOutMs = (crossfadeSec * 1000f).toLong()
+                if (durMs > fadeOutMs * 2 && posMs >= 0L) {
+                    val remainingMs = durMs - posMs
+                    if (remainingMs in 1L..fadeOutMs) {
+                        targetVol = (remainingMs.toFloat() / fadeOutMs.toFloat()).coerceIn(0.03f, 1f)
+                    }
+                }
+            }
+            exo.volume = targetVol
+            mainHandler.postDelayed(this, FADE_TICK_MS)
+        }
+    }
 
     private val internalPlayerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 consecutiveErrors.set(0)
+                player?.let { exo ->
+                    audioEffectsController.reapplyIfNeeded(exo.audioSessionId)
+                }
+                ensureFadeTickerState()
+            } else {
+                mainHandler.removeCallbacks(fadeTickRunnable)
+                player?.volume = 1f
+            }
+        }
+
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            audioEffectsController.reapplyIfNeeded(audioSessionId)
+            val reverbId = audioEffectsController.getAuxReverbEffectId()
+            val sendLevel = audioEffectsController.getAuxReverbSendLevel()
+            try {
+                player?.setAuxEffectInfo(AuxEffectInfo(reverbId, sendLevel))
+            } catch (_: Exception) {
+                // Ignore if ROM rejects auxiliary effect routing
             }
         }
 
@@ -291,6 +347,8 @@ class VinylMediaService : MediaSessionService() {
     override fun onDestroy() {
         serviceDestroyed = true
         transitionEpoch.incrementAndGet()
+        mainHandler.removeCallbacks(fadeTickRunnable)
+        audioEffectsController.release()
         resolverExecutor.shutdownNow()
         player?.removeListener(internalPlayerListener)
         mediaSession?.run {
@@ -317,6 +375,7 @@ class VinylMediaService : MediaSessionService() {
             if (isTrustedController(controller)) {
                 sessionCommandsBuilder.add(SessionCommand(ACTION_PLAY_TRACK, Bundle.EMPTY))
                 sessionCommandsBuilder.add(SessionCommand(ACTION_SYNC_CONTEXT, Bundle.EMPTY))
+                sessionCommandsBuilder.add(SessionCommand(ACTION_UPDATE_AUDIO_FX, Bundle.EMPTY))
             }
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -346,6 +405,30 @@ class VinylMediaService : MediaSessionService() {
                 ACTION_SYNC_CONTEXT -> {
                     syncRepeatMode()
                     forwardingPlayer?.notifyCommandsChanged()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                ACTION_UPDATE_AUDIO_FX -> {
+                    val bands = args.getIntArray(EXTRA_FX_EQ_BANDS) ?: intArrayOf(0, 0, 0, 0, 0)
+                    val cfg = NativeAudioEffectsConfig(
+                        eqBandsDb = bands,
+                        spatialAudio = args.getBoolean(EXTRA_FX_SPATIAL, false),
+                        concertHall = args.getBoolean(EXTRA_FX_HALL, false),
+                        stereoReverb = args.getBoolean(EXTRA_FX_REVERB, false),
+                        compressor = args.getBoolean(EXTRA_FX_COMPRESSOR, false),
+                        volumeNormalize = args.getBoolean(EXTRA_FX_NORMALIZE, false),
+                        crossfadeSec = args.getFloat(EXTRA_FX_CROSSFADE_SEC, 0f).coerceIn(0f, 8f),
+                    )
+                    player?.let { exo ->
+                        audioEffectsController.attachOrUpdate(exo.audioSessionId, cfg)
+                        val reverbId = audioEffectsController.getAuxReverbEffectId()
+                        val sendLevel = audioEffectsController.getAuxReverbSendLevel()
+                        try {
+                            exo.setAuxEffectInfo(AuxEffectInfo(reverbId, sendLevel))
+                        } catch (_: Exception) {
+                            // Ignore if ROM rejects auxiliary effect routing
+                        }
+                    }
+                    ensureFadeTickerState()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 else -> super.onCustomCommand(session, controller, customCommand, args)
@@ -438,9 +521,32 @@ class VinylMediaService : MediaSessionService() {
         syncRepeatMode()
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.prepare()
+        val crossfadeSec = audioEffectsController.getCrossfadeSec()
+        if (crossfadeSec > 0f) {
+            fadeStartMs = System.currentTimeMillis()
+            fadeDurationMs = (crossfadeSec * 1000f).toLong()
+            exoPlayer.volume = 0f
+        } else {
+            fadeDurationMs = 0L
+            exoPlayer.volume = 1f
+        }
         exoPlayer.play()
+        ensureFadeTickerState()
         forwardingPlayer?.notifyCommandsChanged()
         return true
+    }
+
+    private fun ensureFadeTickerState() {
+        mainHandler.removeCallbacks(fadeTickRunnable)
+        val crossfadeSec = audioEffectsController.getCrossfadeSec()
+        if (crossfadeSec <= 0f) {
+            fadeDurationMs = 0L
+            player?.volume = 1f
+            return
+        }
+        if (player?.isPlaying == true) {
+            mainHandler.post(fadeTickRunnable)
+        }
     }
 
     private fun advanceAndPlayNative(direction: Int, autoEnded: Boolean) {
@@ -448,7 +554,7 @@ class VinylMediaService : MediaSessionService() {
         val candidates = NativePlaybackQueueStore.computeTargetIndices(
             direction = direction,
             autoEnded = autoEnded,
-            maxCandidates = 3,
+            maxCandidates = MAX_BG_CANDIDATES,
         )
         if (candidates.isEmpty()) return
 
@@ -573,6 +679,14 @@ class VinylMediaService : MediaSessionService() {
     companion object {
         const val ACTION_PLAY_TRACK = "com.sonra.app.ACTION_PLAY_TRACK"
         const val ACTION_SYNC_CONTEXT = "com.sonra.app.ACTION_SYNC_CONTEXT"
+        const val ACTION_UPDATE_AUDIO_FX = "com.sonra.app.ACTION_UPDATE_AUDIO_FX"
+        const val EXTRA_FX_EQ_BANDS = "eqBands"
+        const val EXTRA_FX_SPATIAL = "spatialAudio"
+        const val EXTRA_FX_HALL = "concertHall"
+        const val EXTRA_FX_REVERB = "stereoReverb"
+        const val EXTRA_FX_COMPRESSOR = "compressor"
+        const val EXTRA_FX_NORMALIZE = "volumeNormalize"
+        const val EXTRA_FX_CROSSFADE_SEC = "crossfadeSec"
         const val EXTRA_TRACK_ID = "trackId"
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
@@ -585,7 +699,9 @@ class VinylMediaService : MediaSessionService() {
         private const val READ_TIMEOUT_MS = 20_000
         private const val PREV_RESTART_THRESHOLD_MS = 3_500L
         private const val BG_ADVANCE_WAKELOCK_MS = 20_000L
-        private const val MAX_BG_ERROR_SKIPS = 3
+        private const val MAX_BG_ERROR_SKIPS = 6
+        private const val MAX_BG_CANDIDATES = 6
+        private const val FADE_TICK_MS = 64L
         private const val DEFAULT_USER_AGENT = "SharkWave/1.0 Android"
         private const val ARTWORK_CACHE_DIR = "vinyl_artwork"
         private const val MAX_ARTWORK_BYTES = 2L * 1024L * 1024L

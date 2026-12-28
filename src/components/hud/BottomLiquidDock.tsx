@@ -62,8 +62,8 @@ const DockProgressGroove = memo(function DockProgressGroove({
     <div
       aria-hidden="true"
       className={[
-        'pointer-events-none absolute z-10 h-[2px] overflow-hidden rounded-full bg-white/10',
-        immersiveHidden ? 'inset-x-4 bottom-[2px]' : 'inset-x-7 bottom-[3px]',
+        'pointer-events-none absolute z-10 overflow-hidden rounded-full bg-white/10',
+        immersiveHidden ? 'inset-x-3.5 bottom-[1.5px] h-[1.5px]' : 'inset-x-7 bottom-[3px] h-[2px]',
       ].join(' ')}
     >
       <div
@@ -191,7 +191,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
             className={[
               'apple-liquid-dock flex cursor-pointer items-center justify-between',
               immersiveHidden
-                ? 'apple-liquid-dock--island h-[34px] w-[clamp(192px,26vw,246px)] gap-1.5 px-2'
+                ? 'apple-liquid-dock--island h-[30px] w-fit min-w-[144px] max-w-[min(42vw,204px)] gap-1.5 px-1.5'
                 : 'h-[50px] w-[clamp(284px,38vw,380px)] lg:w-[clamp(320px,36vw,408px)] gap-1.5 px-2.5 sm:px-3',
             ].join(' ')}
           >
@@ -239,7 +239,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               <span
                 className={[
                   'relative shrink-0 overflow-hidden border border-white/18 bg-[#121318] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-all duration-400',
-                  immersiveHidden ? 'h-5 w-5 rounded-full' : 'h-8 w-8 rounded-[7px]',
+                  immersiveHidden ? 'h-[18px] w-[18px] rounded-full' : 'h-8 w-8 rounded-[7px]',
                 ].join(' ')}
               >
                 {displayArtwork ? (
@@ -252,7 +252,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                 ) : (
                   <span className="flex h-full w-full items-center justify-center text-white/45">
                     <Disc3
-                      className={immersiveHidden ? 'h-3 w-3' : 'h-4 w-4'}
+                      className={immersiveHidden ? 'h-2.5 w-2.5' : 'h-4 w-4'}
                       strokeWidth={1.5}
                     />
                   </span>
@@ -263,7 +263,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                 <span
                   className={[
                     'truncate font-medium tracking-tight text-white/94',
-                    immersiveHidden ? 'text-[11px]' : 'text-[12.5px]',
+                    immersiveHidden ? 'max-w-[104px] text-[10.5px]' : 'text-[12.5px]',
                   ].join(' ')}
                 >
                   {displayTitle}
@@ -281,14 +281,14 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               {immersiveHidden ? (
                 <>
                   {isPlaying && (
-                    <span className="mr-1 flex items-end gap-[2px]" aria-hidden="true">
-                      <span className="vinyl-eq-bar h-2.5 w-[2px] rounded-full bg-white/80" />
+                    <span className="mr-0.5 flex items-end gap-[2px]" aria-hidden="true">
+                      <span className="vinyl-eq-bar h-2 w-[2px] rounded-full bg-white/80" />
                       <span
-                        className="vinyl-eq-bar h-3 w-[2px] rounded-full bg-white/90"
+                        className="vinyl-eq-bar h-2.5 w-[2px] rounded-full bg-white/90"
                         style={{ animationDelay: '180ms' }}
                       />
                       <span
-                        className="vinyl-eq-bar h-2 w-[2px] rounded-full bg-white/75"
+                        className="vinyl-eq-bar h-1.5 w-[2px] rounded-full bg-white/75"
                         style={{ animationDelay: '360ms' }}
                       />
                     </span>
@@ -300,13 +300,13 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onTogglePlay();
                     }}
-                    className="apple-dock-btn h-6 w-6 bg-white/14 text-white hover:bg-white/24"
+                    className="apple-dock-btn h-[22px] w-[22px] bg-white/14 text-white hover:bg-white/24"
                   >
                     {isPlaying ? (
-                      <Pause className="h-3 w-3 fill-current" strokeWidth={1.6} />
+                      <Pause className="h-2.5 w-2.5 fill-current" strokeWidth={1.6} />
                     ) : (
                       <Play
-                        className="h-3 w-3 translate-x-[0.5px] fill-current"
+                        className="h-2.5 w-2.5 translate-x-[0.5px] fill-current"
                         strokeWidth={1.6}
                       />
                     )}

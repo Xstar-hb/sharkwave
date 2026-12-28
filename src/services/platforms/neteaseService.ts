@@ -350,6 +350,7 @@ export async function syncNeteaseAccount(
 }
 
 const NETEASE_QUALITY_MAP: Record<AudioQuality, string> = {
+  hires: 'hires',
   super: 'lossless',
   high: 'exhigh',
   standard: 'higher',
@@ -367,7 +368,11 @@ export async function fetchNeteaseSongUrl(
 
   const preferredLevel = NETEASE_QUALITY_MAP[quality];
   const levelsToTry =
-    preferredLevel === 'standard' ? ['standard'] : [preferredLevel, 'standard'];
+    quality === 'hires'
+      ? ['hires', 'lossless', 'exhigh', 'standard']
+      : preferredLevel === 'standard'
+        ? ['standard']
+        : [preferredLevel, 'standard'];
 
   const mediaHeaders: Record<string, string> = {
     Referer: 'https://music.163.com',

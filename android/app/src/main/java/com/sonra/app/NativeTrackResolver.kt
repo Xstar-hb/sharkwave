@@ -59,13 +59,13 @@ object NativeTrackResolver {
         val cleanId = track.id.removePrefix("netease:").trim()
         if (!cleanId.all { it.isDigit() } || cleanId.isEmpty()) return null
 
-        val preferredLevel = when (quality) {
-            "super" -> "lossless"
-            "high" -> "exhigh"
-            "standard" -> "higher"
-            else -> "standard"
+        val levels = when (quality) {
+            "hires" -> listOf("hires", "lossless", "exhigh", "standard")
+            "super" -> listOf("lossless", "exhigh", "standard")
+            "high" -> listOf("exhigh", "standard")
+            "standard" -> listOf("higher", "standard")
+            else -> listOf("standard")
         }
-        val levels = if (preferredLevel == "standard") listOf("standard") else listOf(preferredLevel, "standard")
         val rawCookie = NativePlaybackQueueStore.getCookie("netease")?.trim().orEmpty()
         val cookieHeader = when {
             rawCookie.isEmpty() -> "os=pc; appver=2.9.7"
@@ -79,7 +79,7 @@ object NativeTrackResolver {
                 val payload = JSONObject().apply {
                     put("ids", "[${cleanId}]")
                     put("level", level)
-                    put("encodeType", if (level == "lossless") "flac" else "mp3")
+                    put("encodeType", if (level == "lossless" || level == "hires") "flac" else "mp3")
                     put("header", """{"os":"pc","appver":"2.9.7"}""")
                 }.toString()
 
@@ -116,6 +116,7 @@ object NativeTrackResolver {
         val cookie = NativePlaybackQueueStore.getCookie("qq")?.trim().orEmpty()
         val uin = extractCookieUin(cookie)
         val filenames = when (quality) {
+            "hires" -> listOf("RS01$mid.flac", "F000$mid.flac", "M800$mid.mp3", "M500$mid.mp3", "C400$mid.m4a")
             "super" -> listOf("F000$mid.flac", "M800$mid.mp3", "M500$mid.mp3", "C400$mid.m4a")
             "high" -> listOf("M800$mid.mp3", "M500$mid.mp3", "C400$mid.m4a")
             "standard" -> listOf("M500$mid.mp3", "C400$mid.m4a")

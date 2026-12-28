@@ -50,18 +50,69 @@ export function getPlatformMeta(platform?: string): PlatformBadgeMeta {
   };
 }
 
-export const QUALITY_OPTIONS: Array<{ id: AudioQuality; label: string; badge: string }> = [
-  { id: 'super', label: '无损 SQ', badge: 'SQ' },
-  { id: 'high', label: '高品 HQ', badge: 'HQ' },
-  { id: 'standard', label: '标准', badge: '标准' },
-  { id: 'low', label: '流畅', badge: '流畅' },
+export interface QualityOptionMeta {
+  id: AudioQuality;
+  label: string;
+  shortTitle: string;
+  badge: string;
+  spec: string;
+  desc: string;
+  hourlyData: string;
+}
+
+export const QUALITY_OPTIONS: QualityOptionMeta[] = [
+  {
+    id: 'standard',
+    label: '标准 128k',
+    shortTitle: '标准',
+    badge: '标准',
+    spec: '128k',
+    desc: '标准流畅音质',
+    hourlyData: '每小时约 55 MB',
+  },
+  {
+    id: 'high',
+    label: '高品质 320k',
+    shortTitle: '高品质',
+    badge: 'HQ',
+    spec: '320k',
+    desc: '高解析 MP3 · 均衡省流',
+    hourlyData: '每小时约 140 MB',
+  },
+  {
+    id: 'super',
+    label: '无损 FLAC',
+    shortTitle: '无损',
+    badge: 'SQ',
+    spec: 'FLAC',
+    desc: 'CD 级母带无损音质',
+    hourlyData: '每小时约 360 MB',
+  },
+  {
+    id: 'hires',
+    label: 'Hi-Res 24bit',
+    shortTitle: 'Hi-Res',
+    badge: 'Hi-Res',
+    spec: '24bit',
+    desc: '录音室级高解析度',
+    hourlyData: '每小时约 1 GB',
+  },
 ];
 
+export function getQualityMeta(quality?: AudioQuality): QualityOptionMeta {
+  if (quality === 'low') {
+    return QUALITY_OPTIONS[0];
+  }
+  return QUALITY_OPTIONS.find((item) => item.id === quality) ?? QUALITY_OPTIONS[1];
+}
+
 export function getQualityLabel(quality?: AudioQuality): string {
-  return QUALITY_OPTIONS.find((item) => item.id === quality)?.label ?? '高品 HQ';
+  if (quality === 'low') return '流畅';
+  return QUALITY_OPTIONS.find((item) => item.id === quality)?.label ?? '高品质 320k';
 }
 
 export function getQualityBadge(quality?: AudioQuality): string {
+  if (quality === 'low') return '流畅';
   return QUALITY_OPTIONS.find((item) => item.id === quality)?.badge ?? 'HQ';
 }
 
