@@ -55,7 +55,19 @@ jobs:
 
       - name: Sync Capacitor and build debug APK
         if: steps.android.outputs.exists == 'true'
+        env:
+          SHARKWAVE_KEYSTORE_BASE64: ${{ secrets.SHARKWAVE_KEYSTORE_BASE64 }}
+          SHARKWAVE_KEYSTORE_PASSWORD: ${{ secrets.SHARKWAVE_KEYSTORE_PASSWORD }}
+          SHARKWAVE_KEY_ALIAS: ${{ secrets.SHARKWAVE_KEY_ALIAS }}
+          SHARKWAVE_KEY_PASSWORD: ${{ secrets.SHARKWAVE_KEY_PASSWORD }}
         run: |
+          if [ -n "$SHARKWAVE_KEYSTORE_BASE64" ]; then
+            echo "$SHARKWAVE_KEYSTORE_BASE64" | base64 -d > /tmp/sharkwave-signing.p12
+            export SHARKWAVE_KEYSTORE_FILE=/tmp/sharkwave-signing.p12
+            echo "Using deterministic SharkWave signing keystore."
+          else
+            echo "::warning::SHARKWAVE_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore."
+          fi
           npx cap sync android
           cd android
           chmod +x gradlew
@@ -63,6 +75,10 @@ jobs:
           cd ..
           mkdir -p release
           cp android/app/build/outputs/apk/debug/app-debug.apk release/SharkWave-debug.apk
+
+      - name: Clean up temporary signing keystore
+        if: always()
+        run: rm -f /tmp/sharkwave-signing.p12
 
       - name: Upload APK artifact
         if: steps.android.outputs.exists == 'true'

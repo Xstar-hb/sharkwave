@@ -11,6 +11,7 @@ interface TopHudBarProps {
   totalTrackCount: number;
   cardCount: number;
   isPlaying: boolean;
+  hasUpdateAvailable?: boolean;
   onTabChange: (tab: StageTab) => void;
   onToggleWallView: () => void;
   onToggleGravity?: () => void;
@@ -18,6 +19,7 @@ interface TopHudBarProps {
   onColorChange: (color: ColorBucketId) => void;
   onOpenSearch: () => void;
   onRefresh: () => void;
+  onOpenBrandMenu?: () => void;
 }
 
 const STAGE_TABS: Array<{ id: StageTab; label: string }> = [
@@ -36,6 +38,7 @@ export function TopHudBar({
   totalTrackCount,
   cardCount,
   isPlaying,
+  hasUpdateAvailable = false,
   onTabChange,
   onToggleWallView,
   onToggleGravity,
@@ -43,6 +46,7 @@ export function TopHudBar({
   onColorChange,
   onOpenSearch,
   onRefresh,
+  onOpenBrandMenu,
 }: TopHudBarProps) {
   return (
     <header
@@ -54,26 +58,34 @@ export function TopHudBar({
       ].join(' ')}
     >
       <div className="top-hud-grid flex items-start justify-between gap-4">
-        {/* Top-left minimal SHARKWAVE brand mark */}
-        <div
+        {/* Top-left clickable SHARKWAVE brand trigger (opens app menu & updater) */}
+        <button
+          type="button"
+          data-testid="brand-menu-trigger"
+          aria-label="SharkWave 应用菜单与更新"
+          aria-haspopup="dialog"
+          onClick={() => onOpenBrandMenu?.()}
           className={[
-            'top-hud-brand flex h-9 items-center gap-2',
+            'top-hud-brand group flex h-9 cursor-pointer items-center gap-2 rounded-full pr-2.5 text-left transition-transform duration-200 hover:opacity-100 active:scale-[0.95]',
             immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
           ].join(' ')}
         >
-          <span className="text-[12px] font-semibold tracking-[0.26em] text-white/94">
+          <span className="text-[12px] font-semibold tracking-[0.26em] text-white/94 transition-colors group-hover:text-white">
             SHARKWAVE
           </span>
           <span
             aria-hidden="true"
+            data-testid={hasUpdateAvailable ? 'brand-update-dot' : undefined}
             className={[
               'h-1.5 w-1.5 rounded-full transition-all duration-500',
-              isPlaying
-                ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.8)]'
-                : 'bg-white/70',
+              hasUpdateAvailable
+                ? 'animate-pulse bg-amber-300 shadow-[0_0_10px_rgba(252,211,77,0.95)]'
+                : isPlaying
+                  ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.8)]'
+                  : 'bg-white/70',
             ].join(' ')}
           />
-        </div>
+        </button>
 
         {/* Top-center segmented pill + micro sub-pills + optional color palette */}
         <nav

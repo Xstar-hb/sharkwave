@@ -470,3 +470,61 @@ export async function toggleKuGouTrackLike(
   }).catch(() => null);
   return res?.data?.status === 1;
 }
+
+export async function searchKuGouTracks(
+  keyword: string,
+  cookie?: string,
+  limit = 15,
+  requester: HttpRequester = httpRequest,
+): Promise<Track[]> {
+  const q = keyword.trim();
+  if (!q) return [];
+  const qs = new URLSearchParams({
+    format: 'json',
+    keyword: q,
+    page: '1',
+    pagesize: String(limit),
+    showtype: '1',
+  }).toString();
+  const headers: Record<string, string> = {
+    'User-Agent': KUGOU_UA,
+    Referer: 'https://www.kugou.com/',
+  };
+  if (cookie?.trim()) {
+    headers.Cookie = cookie.trim();
+  }
+  const res = await requester<{
+    data?: {
+      info?: Array<{
+        hash?: string;
+        songname?: string;
+        singername?: string;
+        album_name?: string;
+        duration?: number;
+        album_id?: string;
+        mixsongid?: number;
+      }>;
+    };
+  }>({
+    url: `https://mobilecdn.kugou.com/api/v3/search/song?${qs}`,
+    method: 'GET',
+    headers,
+    responseType: 'json',
+    timeout: 12_000,
+  }).catch(() => null);
+
+  const items = res?.data?.data?.info ?? [];
+  return items
+    .filter((item) => item.hash && item.songname)
+    .map((item) => ({
+      id: `kugou:${item.hash}`,
+      title: String(item.songname),
+      artist: item.singername || '未知歌手',
+      album: item.album_name || '单曲',
+      artwork: '',
+      duration: typeof item.duration === 'number' && item.duration > 0 ? item.duration : 0,
+      platform: 'kugou' as const,
+      dominantColor: pickColorForSeed(`kugou:${item.album_id || item.hash}`),
+      rawPluginItem: { hash: item.hash, albumId: item.album_id, mixsongid: item.mixsongid },
+    }));
+}

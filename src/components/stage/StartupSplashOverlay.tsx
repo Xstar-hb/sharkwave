@@ -366,16 +366,31 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
               className="startup-vinyl-spin h-full w-full rounded-full"
               style={{ animationPlayState: rotorActive ? 'running' : 'paused' }}
             />
-            {/* Stationary fixed-angle anisotropic studio light sheen using overlay blend
-                so rotating #000000 sawtooth cutouts remain pure black */}
+            {/* Stationary zero-chroma-shift studio lighting:
+                1. Neutral achromatic multiply layer carves smooth light/shadow without shifting copper hue
+                2. Subtle cool-champagne color-dodge layer adds specular glint while keeping #000000 sawtooth pure black */}
+            <div
+              aria-hidden="true"
+              data-testid="startup-vinyl-fixed-shadow"
+              className="pointer-events-none absolute inset-0 rounded-full"
+              style={{
+                mixBlendMode: 'multiply',
+                background:
+                  'conic-gradient(from -32deg at 50% 50%, #ffffff 0deg, #efefef 28deg, #bcbcbc 76deg, #d8d8d8 122deg, #fafafa 174deg, #ececec 210deg, #bdbdbd 260deg, #dcdcdc 312deg, #ffffff 360deg)',
+                maskImage:
+                  'radial-gradient(circle, transparent 28.5%, black 30%, black 98%, transparent 100%)',
+                WebkitMaskImage:
+                  'radial-gradient(circle, transparent 28.5%, black 30%, black 98%, transparent 100%)',
+              }}
+            />
             <div
               aria-hidden="true"
               data-testid="startup-vinyl-fixed-sheen"
               className="pointer-events-none absolute inset-0 rounded-full"
               style={{
-                mixBlendMode: 'overlay',
+                mixBlendMode: 'color-dodge',
                 background:
-                  'conic-gradient(from -32deg at 50% 50%, rgba(255,238,220,0.62) 0deg, rgba(255,228,200,0.16) 28deg, rgba(0,0,0,0.42) 76deg, rgba(0,0,0,0.08) 120deg, rgba(255,232,208,0.48) 172deg, rgba(255,224,196,0.12) 208deg, rgba(0,0,0,0.42) 258deg, rgba(0,0,0,0.1) 310deg, rgba(255,238,220,0.62) 360deg)',
+                  'conic-gradient(from -32deg at 50% 50%, rgba(255,248,242,0.26) 0deg, rgba(255,248,242,0.08) 26deg, rgba(0,0,0,0) 68deg, rgba(0,0,0,0) 130deg, rgba(255,246,238,0.2) 174deg, rgba(255,246,238,0.05) 204deg, rgba(0,0,0,0) 246deg, rgba(0,0,0,0) 318deg, rgba(255,248,242,0.26) 360deg)',
                 maskImage:
                   'radial-gradient(circle, transparent 28.5%, black 30%, black 98%, transparent 100%)',
                 WebkitMaskImage:

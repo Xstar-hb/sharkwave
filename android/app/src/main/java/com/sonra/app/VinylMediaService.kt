@@ -22,6 +22,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -57,6 +58,8 @@ class VinylMediaService : MediaSessionService() {
     private var pendingFadeInOnReady = false
     private var fadeStartMs = 0L
     private var fadeDurationMs = 0L
+    @Volatile
+    private var userMasterVolume = 1f
 
     private val fadeTickRunnable = object : Runnable {
         override fun run() {
@@ -64,7 +67,7 @@ class VinylMediaService : MediaSessionService() {
             if (serviceDestroyed) return
             val dur = fadeDurationMs
             if (dur <= 0L || !exo.isPlaying) {
-                exo.volume = 1f
+                exo.volume = userMasterVolume
                 fadeDurationMs = 0L
                 return
             }
@@ -72,7 +75,7 @@ class VinylMediaService : MediaSessionService() {
             val start = fadeStartMs
             if (start > 0L && now - start < dur) {
                 val t = ((now - start).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                exo.volume = kotlin.math.sin(t * Math.PI * 0.5).toFloat().coerceIn(0.05f, 1f)
+                exo.volume = (kotlin.math.sin(t * Math.PI * 0.5).toFloat().coerceIn(0.05f, 1f)) * userMasterVolume
                 mainHandler.postDelayed(this, FADE_TICK_MS)
                 return
             }
@@ -82,12 +85,12 @@ class VinylMediaService : MediaSessionService() {
                 val remain = totalMs - posMs
                 if (remain in 1L..dur) {
                     val t = (remain.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                    exo.volume = t.coerceIn(0.05f, 1f)
+                    exo.volume = (t.coerceIn(0.05f, 1f)) * userMasterVolume
                     mainHandler.postDelayed(this, FADE_TICK_MS)
                     return
                 }
             }
-            exo.volume = 1f
+            exo.volume = userMasterVolume
             // Schedule a single wake-up right when the tail fade window starts instead of polling every 192ms
             if (totalMs > dur * 2L && posMs >= 0L) {
                 val delayMs = (totalMs - posMs - dur).coerceAtLeast(FADE_TICK_MS)
@@ -102,7 +105,7 @@ class VinylMediaService : MediaSessionService() {
             pendingFadeInOnReady = false
             fadeStartMs = System.currentTimeMillis()
             fadeDurationMs = (crossfadeSec * 1000f).toLong()
-            exo.volume = 0.08f
+            exo.volume = 0.08f * userMasterVolume
         }
     }
 
@@ -135,7 +138,7 @@ class VinylMediaService : MediaSessionService() {
         ) {
             if (!serviceDestroyed && reason == Player.DISCONTINUITY_REASON_SEEK) {
                 fadeStartMs = 0L
-                player?.volume = 1f
+                player?.volume = userMasterVolume
                 ensureFadeTickerState()
             }
         }
@@ -148,7 +151,7 @@ class VinylMediaService : MediaSessionService() {
             } else {
                 mainHandler.removeCallbacks(fadeTickRunnable)
                 fadeStartMs = 0L
-                player?.volume = 1f
+                player?.volume = userMasterVolume
             }
         }
 
@@ -165,7 +168,7 @@ class VinylMediaService : MediaSessionService() {
                 mainHandler.removeCallbacks(fadeTickRunnable)
                 pendingFadeInOnReady = false
                 fadeStartMs = 0L
-                player?.volume = 1f
+                player?.volume = userMasterVolume
             }
             if (playbackState != Player.STATE_ENDED) return
             val mode = NativePlaybackQueueStore.getPlayMode()
@@ -185,7 +188,7 @@ class VinylMediaService : MediaSessionService() {
             mainHandler.removeCallbacks(fadeTickRunnable)
             pendingFadeInOnReady = false
             fadeStartMs = 0L
-            player?.volume = 1f
+            player?.volume = userMasterVolume
             if (serviceDestroyed || !NativePlaybackQueueStore.hasQueue()) return
             if (consecutiveErrors.incrementAndGet() <= MAX_BG_ERROR_SKIPS) {
                 advanceAndPlayNative(direction = 1, autoEnded = true)
@@ -431,6 +434,7 @@ class VinylMediaService : MediaSessionService() {
                 sessionCommandsBuilder.add(SessionCommand(ACTION_PLAY_TRACK, Bundle.EMPTY))
                 sessionCommandsBuilder.add(SessionCommand(ACTION_SYNC_CONTEXT, Bundle.EMPTY))
                 sessionCommandsBuilder.add(SessionCommand(ACTION_UPDATE_AUDIO_FX, Bundle.EMPTY))
+                sessionCommandsBuilder.add(SessionCommand(ACTION_SET_VOLUME, Bundle.EMPTY))
             }
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -480,6 +484,12 @@ class VinylMediaService : MediaSessionService() {
                     ensureFadeTickerState()
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                ACTION_SET_VOLUME -> {
+                    val vol = args.getFloat(EXTRA_VOLUME, 1f).coerceIn(0f, 1f)
+                    userMasterVolume = vol
+                    player?.volume = vol
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 else -> super.onCustomCommand(session, controller, customCommand, args)
             }
         }
@@ -512,7 +522,7 @@ class VinylMediaService : MediaSessionService() {
         val artwork = args.getString(EXTRA_ARTWORK)?.trim().orEmpty()
         val headersMap = sanitizeRequestHeaders(args.getBundle(EXTRA_HEADERS))
 
-        return playResolvedStreamOnMain(title, artist, album, artwork, rawUrl, headersMap)
+        return playResolvedStreamOnMain(title, artist, album, artwork, rawUrl, headersMap, trackId)
     }
 
     private fun playResolvedStreamOnMain(
@@ -522,6 +532,7 @@ class VinylMediaService : MediaSessionService() {
         artwork: String,
         rawUrl: String,
         headersMap: Map<String, String>,
+        trackId: String? = null,
     ): Boolean {
         val exoPlayer = player ?: return false
         if (serviceDestroyed || rawUrl.isBlank()) return false
@@ -539,7 +550,21 @@ class VinylMediaService : MediaSessionService() {
             .setUserAgent(userAgent)
             .setDefaultRequestProperties(extraHeaders)
 
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val lowerUrl = rawUrl.lowercase()
+        val upstreamFactory = if (lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://")) {
+            try {
+                CacheDataSource.Factory()
+                    .setCache(AudioCacheManager.getCache(this))
+                    .setUpstreamDataSourceFactory(httpFactory)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            } catch (_: Exception) {
+                httpFactory
+            }
+        } else {
+            httpFactory
+        }
+
+        val dataSourceFactory = DefaultDataSource.Factory(this, upstreamFactory)
 
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title.ifBlank { "未知曲目" })
@@ -559,6 +584,10 @@ class VinylMediaService : MediaSessionService() {
             .setUri(mediaUri)
             .setMediaMetadata(metadataBuilder.build())
 
+        if (!trackId.isNullOrBlank()) {
+            itemBuilder.setCustomCacheKey("sw:$trackId")
+        }
+
         inferStreamingMimeType(mediaUri)?.let { mimeType ->
             itemBuilder.setMimeType(mimeType)
         }
@@ -570,7 +599,7 @@ class VinylMediaService : MediaSessionService() {
         syncRepeatMode()
         mainHandler.removeCallbacks(fadeTickRunnable)
         // Never leave ExoPlayer muted during buffering; fade begins strictly once STATE_READY + isPlaying
-        exoPlayer.volume = 1f
+        exoPlayer.volume = userMasterVolume
         val crossfadeSec = audioEffectsController.getCrossfadeSec()
         pendingFadeInOnReady = crossfadeSec > 0f
         fadeStartMs = 0L
@@ -589,7 +618,7 @@ class VinylMediaService : MediaSessionService() {
             pendingFadeInOnReady = false
             fadeStartMs = 0L
             fadeDurationMs = 0L
-            player?.volume = 1f
+            player?.volume = userMasterVolume
             return
         }
         fadeDurationMs = (crossfadeSec * 1000f).toLong()
@@ -636,6 +665,7 @@ class VinylMediaService : MediaSessionService() {
                             artwork = track.artwork,
                             rawUrl = resolved.url,
                             headersMap = resolved.headers,
+                            trackId = track.id,
                         )
                     }
                     return@execute
@@ -729,6 +759,8 @@ class VinylMediaService : MediaSessionService() {
         const val ACTION_PLAY_TRACK = "com.sonra.app.ACTION_PLAY_TRACK"
         const val ACTION_SYNC_CONTEXT = "com.sonra.app.ACTION_SYNC_CONTEXT"
         const val ACTION_UPDATE_AUDIO_FX = "com.sonra.app.ACTION_UPDATE_AUDIO_FX"
+        const val ACTION_SET_VOLUME = "com.sonra.app.ACTION_SET_VOLUME"
+        const val EXTRA_VOLUME = "volume"
         const val EXTRA_FX_EQ_BANDS = "eqBands"
         const val EXTRA_FX_SPATIAL = "spatialAudio"
         const val EXTRA_FX_HALL = "concertHall"

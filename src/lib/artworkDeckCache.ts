@@ -4,7 +4,24 @@ const FALLBACK_SVG_CACHE = new Map<string, string>();
 const MAX_FALLBACK_CACHE = 80;
 
 const WARM_IMAGE_LRU = new Map<string, HTMLImageElement>();
-const MAX_WARM_CACHE = 100;
+const MAX_WARM_CACHE = 160;
+const ARTWORK_CACHE_NAME = 'sharkwave-artwork-v1';
+
+function prefetchToCacheStorage(url: string): void {
+  if (typeof caches === 'undefined' || typeof fetch !== 'function') return;
+  if (!/^https?:\/\//i.test(url)) return;
+  void caches
+    .open(ARTWORK_CACHE_NAME)
+    .then(async (cache) => {
+      const existing = await cache.match(url);
+      if (existing) return;
+      const resp = await fetch(url, { mode: 'no-cors' });
+      await cache.put(url, resp);
+    })
+    .catch(() => {
+      // Ignore quota or offline prefetch errors
+    });
+}
 
 /**
  * Builds a deterministic dark-obsidian vinyl fallback SVG data URI so cards without cover art
@@ -89,6 +106,7 @@ export function warmDeckArtworks(rawUrls: Array<string | undefined>): () => void
       if (typeof img.decode === 'function') {
         void img.decode().catch(() => {});
       }
+      prefetchToCacheStorage(url);
       if (WARM_IMAGE_LRU.size >= MAX_WARM_CACHE) {
         const oldest = WARM_IMAGE_LRU.keys().next().value;
         if (oldest !== undefined) WARM_IMAGE_LRU.delete(oldest);

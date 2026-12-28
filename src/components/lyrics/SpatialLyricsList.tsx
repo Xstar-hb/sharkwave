@@ -5,6 +5,8 @@ interface SpatialLyricsListProps {
   rawLrc?: string;
   currentTime: number;
   loading?: boolean;
+  showTranslation?: boolean;
+  lyricOffsetSec?: number;
   onSeek: (time: number) => void;
 }
 
@@ -38,12 +40,14 @@ export function SpatialLyricsList({
   rawLrc,
   currentTime,
   loading = false,
+  showTranslation = true,
+  lyricOffsetSec = 0,
   onSeek,
 }: SpatialLyricsListProps) {
   const lines = useMemo(() => parseLrc(rawLrc ?? ''), [rawLrc]);
   const activeIndex = useMemo(
-    () => findActiveLyricIndex(lines, currentTime),
-    [lines, currentTime],
+    () => findActiveLyricIndex(lines, Math.max(0, currentTime + lyricOffsetSec)),
+    [lines, currentTime, lyricOffsetSec],
   );
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -102,7 +106,7 @@ export function SpatialLyricsList({
               aria-current={isActive ? 'true' : undefined}
               onClick={(e) => {
                 e.stopPropagation();
-                onSeek(line.time);
+                onSeek(Math.max(0, line.time - lyricOffsetSec));
               }}
               style={{
                 opacity: style.opacity,
@@ -127,7 +131,7 @@ export function SpatialLyricsList({
               >
                 {line.text}
               </span>
-              {line.translation && (
+              {showTranslation && line.translation && (
                 <span
                   className={[
                     'mt-0.5 text-[12.5px] leading-[1.4] sm:text-[13.5px]',

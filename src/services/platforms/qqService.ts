@@ -514,3 +514,79 @@ export async function toggleQQTrackLike(
   }).catch(() => null);
   return res?.data?.code === 0;
 }
+
+export async function searchQQTracks(
+  keyword: string,
+  cookie?: string,
+  limit = 15,
+  requester: HttpRequester = httpRequest,
+): Promise<Track[]> {
+  const q = keyword.trim();
+  if (!q) return [];
+  const payload = {
+    comm: { ct: 24, cv: 0 },
+    req_0: {
+      module: 'music.search.SearchCgiService',
+      method: 'DoSearchForQQMusicDesktop',
+      param: {
+        search_type: 0,
+        query: q,
+        page_num: 1,
+        num_per_page: limit,
+      },
+    },
+  };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Referer: 'https://y.qq.com/',
+    'User-Agent': QQ_UA,
+  };
+  if (cookie?.trim()) {
+    headers.Cookie = cookie.trim();
+  }
+  const res = await requester<{
+    req_0?: {
+      data?: {
+        body?: {
+          song?: {
+            list?: Array<{
+              id?: number;
+              mid?: string;
+              name?: string;
+              interval?: number;
+              singer?: Array<{ name?: string }>;
+              album?: { mid?: string; name?: string };
+            }>;
+          };
+        };
+      };
+    };
+  }>({
+    url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+    method: 'POST',
+    headers,
+    data: JSON.stringify(payload),
+    responseType: 'json',
+    timeout: 12_000,
+  }).catch(() => null);
+
+  const list = res?.data?.req_0?.data?.body?.song?.list ?? [];
+  return list
+    .filter((s) => s.mid && s.name)
+    .map((s) => {
+      const albummid = s.album?.mid || '';
+      return {
+        id: `qq:${s.mid}`,
+        title: String(s.name),
+        artist: (s.singer ?? []).map((a) => a.name).filter(Boolean).join(' / ') || '未知歌手',
+        album: s.album?.name || '单曲',
+        artwork: albummid
+          ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albummid}.jpg`
+          : '',
+        duration: typeof s.interval === 'number' && s.interval > 0 ? s.interval : 0,
+        platform: 'qq' as const,
+        dominantColor: pickColorForSeed(`qq:${albummid || s.mid}`),
+        rawPluginItem: { songmid: s.mid, mid: s.mid, id: s.id, albummid },
+      };
+    });
+}

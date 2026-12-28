@@ -3,8 +3,11 @@ import {
   AudioLines,
   Building2,
   Gauge,
+  HardDrive,
   Headphones,
+  Moon,
   SlidersHorizontal,
+  Trash2,
   Volume2,
   Waves,
   X,
@@ -13,6 +16,7 @@ import {
   QUALITY_SEGMENTS,
   formatAudioFxSummary,
 } from '../../lib/audioEffects';
+import type { SleepTimerMode } from '../../store/usePlayerStore';
 import type { AudioEffectsConfig, AudioQuality, EqPresetId } from '../../types/music';
 import { AudioEqSection } from './AudioEqSection';
 
@@ -20,11 +24,18 @@ interface AudioSettingsModalProps {
   open: boolean;
   quality: AudioQuality;
   audioEffects: AudioEffectsConfig;
+  sleepTimerMode?: SleepTimerMode;
+  sleepTimerRemainLabel?: string | null;
+  cacheUsedMb?: number;
+  cacheLimitMb?: number;
   onClose: () => void;
   onChangeQuality: (quality: AudioQuality) => void;
   onUpdateEffects: (patch: Partial<AudioEffectsConfig>) => void;
   onSelectEqPreset: (preset: EqPresetId) => void;
   onSetEqBand: (index: number, db: number) => void;
+  onSetSleepTimer?: (mode: SleepTimerMode, minutes?: number) => void;
+  onSetCacheLimitMb?: (limitMb: number) => void;
+  onClearCache?: () => void;
 }
 
 interface EffectToggleSpec {
@@ -91,11 +102,18 @@ export function AudioSettingsModal({
   open,
   quality,
   audioEffects,
+  sleepTimerMode = 'off',
+  sleepTimerRemainLabel = null,
+  cacheUsedMb = 0,
+  cacheLimitMb = 1024,
   onClose,
   onChangeQuality,
   onUpdateEffects,
   onSelectEqPreset,
   onSetEqBand,
+  onSetSleepTimer,
+  onSetCacheLimitMb,
+  onClearCache,
 }: AudioSettingsModalProps) {
   if (!open) return null;
 
@@ -268,6 +286,103 @@ export function AudioSettingsModal({
                 {LOUDNESS_TOGGLES.map(renderToggleRow)}
               </div>
             </div>
+
+            {onSetSleepTimer && (
+              <div
+                data-testid="sleep-timer-section"
+                className="rounded-2xl border border-white/10 bg-white/[0.04] p-3"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[12px] font-medium text-white/90">
+                    <Moon className="h-3.5 w-3.5 text-amber-200" strokeWidth={1.8} />
+                    <span>睡眠定时</span>
+                  </span>
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-amber-100/90 tabular-nums">
+                    {sleepTimerMode === 'off'
+                      ? '关闭'
+                      : sleepTimerMode === 'end-of-album'
+                        ? '播完本专'
+                        : sleepTimerRemainLabel || '计时中'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {[
+                    { key: 'off', label: '关闭', mode: 'off' as const, mins: undefined },
+                    { key: '15', label: '15分', mode: 'duration' as const, mins: 15 },
+                    { key: '30', label: '30分', mode: 'duration' as const, mins: 30 },
+                    { key: '60', label: '60分', mode: 'duration' as const, mins: 60 },
+                    { key: 'album', label: '本专', mode: 'end-of-album' as const, mins: undefined },
+                  ].map((opt) => {
+                    const active =
+                      (opt.mode === 'off' && sleepTimerMode === 'off') ||
+                      (opt.mode === 'end-of-album' && sleepTimerMode === 'end-of-album');
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => onSetSleepTimer(opt.mode, opt.mins)}
+                        className={[
+                          'rounded-lg border py-1 text-[10.5px] font-medium transition-colors',
+                          active
+                            ? 'border-amber-200/45 bg-amber-400/22 text-amber-100'
+                            : 'border-white/10 bg-white/[0.04] text-white/68 hover:text-white',
+                        ].join(' ')}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {onSetCacheLimitMb && (
+              <div
+                data-testid="audio-cache-section"
+                className="rounded-2xl border border-white/10 bg-white/[0.04] p-3"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[12px] font-medium text-white/90">
+                    <HardDrive className="h-3.5 w-3.5 text-emerald-200" strokeWidth={1.8} />
+                    <span>离线音频缓存</span>
+                  </span>
+                  <span className="text-[10px] text-white/55 tabular-nums">
+                    {cacheUsedMb.toFixed(1)} / {cacheLimitMb} MB
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="grid flex-1 grid-cols-3 gap-1">
+                    {[512, 1024, 2048].map((mb) => {
+                      const active = cacheLimitMb === mb;
+                      return (
+                        <button
+                          key={mb}
+                          type="button"
+                          onClick={() => onSetCacheLimitMb(mb)}
+                          className={[
+                            'rounded-lg border py-1 text-[10px] font-medium tabular-nums transition-colors',
+                            active
+                              ? 'border-emerald-300/45 bg-emerald-400/20 text-emerald-100'
+                              : 'border-white/10 bg-white/[0.04] text-white/66 hover:text-white',
+                          ].join(' ')}
+                        >
+                          {mb === 1024 ? '1 GB' : mb === 2048 ? '2 GB' : '512 MB'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="清理音频缓存"
+                    onClick={() => onClearCache?.()}
+                    className="apple-glass-chip inline-flex h-[26px] items-center gap-1 rounded-lg px-2 text-[10px] text-white/75 hover:text-rose-200"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>清理</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

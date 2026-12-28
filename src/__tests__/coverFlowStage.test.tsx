@@ -128,7 +128,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     const filterGroup = screen.getByRole('group', { name: '色盘筛选' });
     const oceanSwatch = within(filterGroup).getByRole('button', { name: /深海/ });
     expect(oceanSwatch).toBeInTheDocument();
-    expect(within(filterGroup).getByRole('button', { name: '全部' })).toBeInTheDocument();
+    expect(screen.getByTestId('palette-wheel-reset-btn')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getAllByTestId('palette-density-dot').length).toBeGreaterThan(0);
 
     fireEvent.click(oceanSwatch);

@@ -847,6 +847,55 @@ class VinylAudioPlugin : Plugin() {
         mainHandler.removeCallbacks(progressRunnable)
     }
 
+    @PluginMethod
+    fun setVolume(call: PluginCall) {
+        val raw = call.getDouble("volume") ?: 1.0
+        val vol = raw.toFloat().coerceIn(0f, 1f)
+        val args = Bundle().apply {
+            putFloat(VinylMediaService.EXTRA_VOLUME, vol)
+        }
+        withController(call) { ctrl ->
+            val command = SessionCommand(VinylMediaService.ACTION_SET_VOLUME, Bundle.EMPTY)
+            val resultFuture = ctrl.sendCustomCommand(command, args)
+            resultFuture.addListener(
+                { call.resolve() },
+                ContextCompat.getMainExecutor(context),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun getAudioCacheStats(call: PluginCall) {
+        try {
+            val stats = AudioCacheManager.getStats(context)
+            call.resolve(
+                JSObject()
+                    .put("usedBytes", stats.usedBytes)
+                    .put("limitBytes", stats.limitBytes)
+                    .put("fileCount", stats.fileCount),
+            )
+        } catch (err: Exception) {
+            call.reject(err.message ?: "Failed to read cache stats")
+        }
+    }
+
+    @PluginMethod
+    fun setAudioCacheLimit(call: PluginCall) {
+        val limitMb = (call.getInt("limitMb") ?: 1024).toLong()
+        val limitBytes = AudioCacheManager.setLimitMb(context, limitMb)
+        call.resolve(JSObject().put("limitBytes", limitBytes))
+    }
+
+    @PluginMethod
+    fun clearAudioCache(call: PluginCall) {
+        Thread {
+            val cleared = AudioCacheManager.clear(context)
+            mainHandler.post {
+                call.resolve(JSObject().put("cleared", cleared))
+            }
+        }.start()
+    }
+
     private fun emitStateChange(isPlaying: Boolean) {
         val payload = JSObject()
         payload.put("isPlaying", isPlaying)

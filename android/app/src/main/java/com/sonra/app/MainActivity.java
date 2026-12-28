@@ -20,6 +20,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(VinylAudioPlugin.class);
         registerPlugin(LocalAudioPlugin.class);
+        registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         configureWebViewForMedia();
         applyImmersiveFullscreen();

@@ -24,6 +24,27 @@ const QUALITY_STORAGE_KEY = 'sharkwave:audioQuality';
 const BACKDROP_STORAGE_KEY = 'sharkwave:stageBackdropStyle';
 const PLAYER_THEME_STORAGE_KEY = 'sharkwave_stage_player_theme_v1';
 const EFFECTS_STORAGE_KEY = 'sharkwave:audioEffects';
+const LYRIC_PREFS_STORAGE_KEY = 'sharkwave:lyricPrefs';
+
+export type SleepTimerMode = 'off' | 'duration' | 'end-of-album';
+
+interface LyricPrefs {
+  showLyricTranslation: boolean;
+  lyricOffsetSec: number;
+}
+
+function clampLyricOffset(sec: number): number {
+  if (!Number.isFinite(sec)) return 0;
+  return Math.max(-5, Math.min(5, Math.round(sec * 2) / 2));
+}
+
+function loadInitialLyricPrefs(): LyricPrefs {
+  const saved = loadJson<Partial<LyricPrefs> | null>(LYRIC_PREFS_STORAGE_KEY, null);
+  return {
+    showLyricTranslation: saved?.showLyricTranslation !== false,
+    lyricOffsetSec: clampLyricOffset(saved?.lyricOffsetSec ?? 0),
+  };
+}
 
 function clampTrackIndex(index: number, count: number): number {
   if (!Number.isFinite(index) || count <= 0) {
@@ -75,6 +96,10 @@ export interface PlayerState {
   audioEffects: AudioEffectsConfig;
   lyricsOpen: boolean;
   vinylMode: boolean;
+  showLyricTranslation: boolean;
+  lyricOffsetSec: number;
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerEndAt: number | null;
   statusMessage: string | null;
   playCardInPlace: (card: AlbumCard, trackIndex?: number, opts?: PlayCardOptions) => void;
   playTrack: (
@@ -103,8 +128,15 @@ export interface PlayerState {
   setEqBand: (index: number, db: number) => void;
   setLyricsOpen: (v: boolean) => void;
   toggleVinylMode: () => void;
+  toggleLyricTranslation: () => void;
+  adjustLyricOffset: (deltaSec: number) => void;
+  resetLyricOffset: () => void;
+  setSleepTimer: (mode: SleepTimerMode, minutes?: number) => void;
+  clearSleepTimer: () => void;
   setStatusMessage: (msg: string | null) => void;
 }
+
+const initialLyricPrefs = loadInitialLyricPrefs();
 
 export const usePlayerStore = create<PlayerState>((set) => ({
   currentTrack: null,
@@ -122,6 +154,10 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   audioEffects: loadInitialEffects(),
   lyricsOpen: false,
   vinylMode: true,
+  showLyricTranslation: initialLyricPrefs.showLyricTranslation,
+  lyricOffsetSec: initialLyricPrefs.lyricOffsetSec,
+  sleepTimerMode: 'off',
+  sleepTimerEndAt: null,
   statusMessage: null,
 
   playCardInPlace: (card, trackIndex = 0, opts) =>
@@ -356,5 +392,47 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     }),
   setLyricsOpen: (lyricsOpen) => set({ lyricsOpen }),
   toggleVinylMode: () => set((state) => ({ vinylMode: !state.vinylMode })),
+  toggleLyricTranslation: () =>
+    set((state) => {
+      const showLyricTranslation = !state.showLyricTranslation;
+      saveJson(LYRIC_PREFS_STORAGE_KEY, {
+        showLyricTranslation,
+        lyricOffsetSec: state.lyricOffsetSec,
+      });
+      return { showLyricTranslation };
+    }),
+  adjustLyricOffset: (deltaSec) =>
+    set((state) => {
+      const lyricOffsetSec = clampLyricOffset(state.lyricOffsetSec + deltaSec);
+      saveJson(LYRIC_PREFS_STORAGE_KEY, {
+        showLyricTranslation: state.showLyricTranslation,
+        lyricOffsetSec,
+      });
+      return { lyricOffsetSec };
+    }),
+  resetLyricOffset: () =>
+    set((state) => {
+      saveJson(LYRIC_PREFS_STORAGE_KEY, {
+        showLyricTranslation: state.showLyricTranslation,
+        lyricOffsetSec: 0,
+      });
+      return { lyricOffsetSec: 0 };
+    }),
+  setSleepTimer: (mode, minutes) => {
+    if (mode === 'off') {
+      set({ sleepTimerMode: 'off', sleepTimerEndAt: null });
+      return;
+    }
+    if (mode === 'end-of-album') {
+      set({ sleepTimerMode: 'end-of-album', sleepTimerEndAt: null });
+      return;
+    }
+    const safeMins = Math.max(1, Math.min(240, Math.round(minutes ?? 30)));
+    set({
+      sleepTimerMode: 'duration',
+      sleepTimerEndAt: Date.now() + safeMins * 60_000,
+    });
+  },
+  clearSleepTimer: () => set({ sleepTimerMode: 'off', sleepTimerEndAt: null }),
   setStatusMessage: (statusMessage) => set({ statusMessage }),
 }));

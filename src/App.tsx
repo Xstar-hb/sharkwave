@@ -3,9 +3,11 @@ import { audioEngine } from './audio/audioEngine';
 import {
   isNativeAndroid,
   type NativeQueueTrackPayload,
+  type UpdateDownloadProgressEvent,
   type VinylAudioNativeState,
 } from './audio/nativeBridge';
 import { AudioSettingsModal } from './components/drawers/AudioSettingsModal';
+import { BrandMenuModal } from './components/drawers/BrandMenuModal';
 import { PluginSyncModal } from './components/drawers/PluginSyncModal';
 import { QueueDrawer } from './components/drawers/QueueDrawer';
 import { SearchOverlay } from './components/drawers/SearchOverlay';
@@ -18,19 +20,38 @@ import { AmbientBackdrop } from './components/stage/AmbientBackdrop';
 import { CoverFlowStage } from './components/stage/CoverFlowStage';
 import { ExploreTasteView } from './components/stage/ExploreTasteView';
 import { PaletteRadioView } from './components/stage/PaletteRadioView';
+import { StandbyClockOverlay } from './components/stage/StandbyClockOverlay';
 import { StartupSplashOverlay } from './components/stage/StartupSplashOverlay';
+import { APP_VERSION } from './lib/appMeta';
 import {
   extractArtworkDominantColor,
   getCachedArtworkDominantColor,
 } from './lib/artworkColor';
 import { createGravityCalibrator } from './lib/coverFlowPhysics';
+import {
+  getAutoCheckUpdateEnabled,
+  restoreFromNativeMirrorIfEmpty,
+  setAutoCheckUpdateEnabled,
+  syncBackupToNativeMirror,
+} from './lib/dataBackup';
 import { getQualityLabel } from './lib/platformMeta';
 import { loadTopPlayedTracks, recordTrackPlay, type PlayStatEntry } from './lib/playStats';
+import { loadJson, saveJson } from './lib/storage';
 import { sharedPluginManager } from './plugins/runtime';
+import {
+  cancelAutoUpdate,
+  checkLatestRelease,
+  getRuntimeAppVersion,
+  resumePendingAutoUpdateInstall,
+  startAutoUpdate,
+  type ReleaseCheckResult,
+} from './services/appUpdater';
 import {
   fetchDirectPlatformLyric,
   fetchFullAlbumDetails,
+  rescueTrackAcrossPlatforms,
   resolveDirectPlatformTrack,
+  syncPlatformAccount,
   syncPlatformTrackFavorite,
   type CloudPlatformId,
   type HydratedAlbumInfo,
@@ -98,6 +119,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const audioEffects = usePlayerStore((s) => s.audioEffects);
   const lyricsOpen = usePlayerStore((s) => s.lyricsOpen);
   const vinylMode = usePlayerStore((s) => s.vinylMode);
+  const showLyricTranslation = usePlayerStore((s) => s.showLyricTranslation);
+  const lyricOffsetSec = usePlayerStore((s) => s.lyricOffsetSec);
+  const sleepTimerMode = usePlayerStore((s) => s.sleepTimerMode);
+  const sleepTimerEndAt = usePlayerStore((s) => s.sleepTimerEndAt);
   const statusMessage = usePlayerStore((s) => s.statusMessage);
   const playCardInPlace = usePlayerStore((s) => s.playCardInPlace);
   const playTrack = usePlayerStore((s) => s.playTrack);
@@ -114,6 +139,11 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const setEqBand = usePlayerStore((s) => s.setEqBand);
   const setLyricsOpen = usePlayerStore((s) => s.setLyricsOpen);
   const toggleVinylMode = usePlayerStore((s) => s.toggleVinylMode);
+  const toggleLyricTranslation = usePlayerStore((s) => s.toggleLyricTranslation);
+  const adjustLyricOffset = usePlayerStore((s) => s.adjustLyricOffset);
+  const resetLyricOffset = usePlayerStore((s) => s.resetLyricOffset);
+  const setSleepTimer = usePlayerStore((s) => s.setSleepTimer);
+  const clearSleepTimer = usePlayerStore((s) => s.clearSleepTimer);
   const setStatusMessage = usePlayerStore((s) => s.setStatusMessage);
 
   const [hydratedLyrics, setHydratedLyrics] = useState<Record<string, string>>({});
@@ -127,6 +157,21 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const [immersiveHud, setImmersiveHud] = useState(false);
   const [stageInitialTracklistOpen, setStageInitialTracklistOpen] = useState(false);
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
+  const [brandMenuOpen, setBrandMenuOpen] = useState(false);
+  const [standbyOpen, setStandbyOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState(APP_VERSION);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [downloadState, setDownloadState] = useState<UpdateDownloadProgressEvent | null>(null);
+  const [autoCheckUpdate, setAutoCheckUpdate] = useState<boolean>(() => getAutoCheckUpdateEnabled());
+  const [sleepTimerRemainLabel, setSleepTimerRemainLabel] = useState<string | null>(null);
+  const [cacheUsedMb, setCacheUsedMb] = useState(0);
+  const [cacheLimitMb, setCacheLimitMb] = useState<number>(() =>
+    loadJson<number>('sharkwave:audioCacheLimitMb', 1024),
+  );
+  const updateListenerCleanupRef = useRef<(() => void) | null>(null);
+  const autoSyncStartedRef = useRef(false);
   const [splashOpen, setSplashOpen] = useState<boolean>(() => {
     if (typeof initialSplashOpen === 'boolean') {
       return initialSplashOpen;
@@ -691,14 +736,57 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           (Boolean(rawItem?.hash) || /^kugou:[A-Fa-f0-9]{16,}$/.test(track.id)));
 
       if (canResolveDirect) {
+        const currentAccounts = useAccountStore.getState().accounts;
         const direct = await resolveDirectPlatformTrack(
           track,
-          useAccountStore.getState().accounts,
+          currentAccounts,
           quality,
         ).catch(() => null);
         if (playRequestIdRef.current !== requestId) {
           return;
         }
+        if (direct?.url && !direct.isTrial) {
+          loadedTrackIdRef.current = track.id;
+          resolvedMediaRef.current.set(track.id, {
+            url: direct.url,
+            headers: direct.headers,
+          });
+          setTopPlayed(recordTrackPlay(track));
+          syncNativeQueueContext();
+          await audioEngine.loadAndPlay(track, {
+            url: direct.url,
+            headers: direct.headers,
+            quality,
+          });
+          return;
+        }
+
+        // Cross-platform silent rescue for unplayable/grey/trial tracks
+        const rescued = await rescueTrackAcrossPlatforms(track, currentAccounts, quality).catch(
+          () => null,
+        );
+        if (playRequestIdRef.current !== requestId) {
+          return;
+        }
+        if (rescued?.url) {
+          loadedTrackIdRef.current = track.id;
+          resolvedMediaRef.current.set(track.id, {
+            url: rescued.url,
+            headers: rescued.headers,
+          });
+          setTopPlayed(recordTrackPlay(track));
+          usePlayerStore
+            .getState()
+            .setStatusMessage(`已从${rescued.matchedPlatformLabel}自动补全「${track.title}」`);
+          syncNativeQueueContext();
+          await audioEngine.loadAndPlay(track, {
+            url: rescued.url,
+            headers: rescued.headers,
+            quality,
+          });
+          return;
+        }
+
         if (direct?.url) {
           loadedTrackIdRef.current = track.id;
           resolvedMediaRef.current.set(track.id, {
@@ -1565,6 +1653,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     });
     const offEnded = audioEngine.onEnded(() => {
       const store = usePlayerStore.getState();
+      if (store.sleepTimerMode === 'end-of-album' && store.queueIndex >= store.queue.length - 1) {
+        store.clearSleepTimer();
+        store.setIsPlaying(false);
+        void audioEngine.pause();
+        void audioEngine.setPlaybackVolume(1);
+        store.setStatusMessage('本张专辑已播完，已自动暂停');
+        return;
+      }
       if (store.playMode === 'loop-one' && store.currentTrack) {
         store.setProgress(0, store.duration);
         void audioEngine.seek(0);
@@ -1764,11 +1860,187 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [gravitySensorActive]);
 
-  // Keep screen awake whenever staying on the FullScreen playback stage or actively playing music
-  const shouldKeepScreenOn = !splashOpen && (lyricsOpen || isPlaying);
+  // Keep screen awake whenever staying on the FullScreen playback stage, StandBy mode, or actively playing
+  const shouldKeepScreenOn = !splashOpen && (lyricsOpen || standbyOpen || isPlaying);
   useEffect(() => {
     void audioEngine.setKeepScreenOn(shouldKeepScreenOn);
   }, [shouldKeepScreenOn]);
+
+  // Read runtime app version & auto-restore from native SharedPreferences mirror if WebView storage is empty
+  useEffect(() => {
+    void getRuntimeAppVersion().then((info) => {
+      if (info.versionName) setAppVersion(info.versionName);
+    });
+    void restoreFromNativeMirrorIfEmpty().then((restored) => {
+      if (restored) {
+        setStatusMessage('已自动恢复本地账号与同步曲库');
+      }
+    });
+  }, [setStatusMessage]);
+
+  // Debounced native mirror backup whenever accounts/playlists/albums/settings change
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncBackupToNativeMirror();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [accounts, albums, audioEffects, playlists, plugins, quality, stageBackdropStyle, stagePlayerTheme]);
+
+  // Refresh audio cache stats when opening audio settings or brand menu
+  useEffect(() => {
+    if (!audioSettingsOpen && !brandMenuOpen) return;
+    void audioEngine.getAudioCacheStats().then((stats) => {
+      setCacheUsedMb(stats.usedBytes / (1024 * 1024));
+      if (stats.limitBytes > 0) {
+        setCacheLimitMb(Math.round(stats.limitBytes / (1024 * 1024)));
+      }
+    });
+  }, [audioSettingsOpen, brandMenuOpen]);
+
+  // Update checker & installer handlers
+  const handleCheckUpdate = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setCheckingUpdate(true);
+        setUpdateError(null);
+      }
+      try {
+        const res = await checkLatestRelease(appVersion);
+        setReleaseInfo(res);
+        if (!silent) {
+          setStatusMessage(
+            res.hasUpdate ? `发现新版本 v${res.latestVersion}` : `当前已是最新版本 v${appVersion}`,
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          setUpdateError(err instanceof Error ? err.message : '检查更新失败');
+        }
+      } finally {
+        if (!silent) {
+          setCheckingUpdate(false);
+        }
+      }
+    },
+    [appVersion, setStatusMessage],
+  );
+
+  const handleStartUpdate = useCallback(() => {
+    if (!releaseInfo) return;
+    updateListenerCleanupRef.current?.();
+    setDownloadState({ percent: 0, downloadedBytes: 0, totalBytes: releaseInfo.apkAsset?.size ?? 0, stage: 'downloading' });
+    void startAutoUpdate(releaseInfo, (ev) => {
+      setDownloadState(ev);
+      if (ev.stage === 'error' && ev.message) {
+        setStatusMessage(ev.message);
+      } else if (ev.stage === 'permission-required') {
+        setStatusMessage('请在系统设置中允许安装未知应用，返回后点击继续安装');
+      }
+    })
+      .then((cleanup) => {
+        updateListenerCleanupRef.current = cleanup;
+      })
+      .catch((err: unknown) => {
+        setDownloadState(null);
+        setStatusMessage(err instanceof Error ? err.message : '启动更新失败');
+      });
+  }, [releaseInfo, setStatusMessage]);
+
+  const handleCancelDownload = useCallback(() => {
+    updateListenerCleanupRef.current?.();
+    updateListenerCleanupRef.current = null;
+    void cancelAutoUpdate();
+    setDownloadState(null);
+  }, []);
+
+  const handleResumeInstall = useCallback(() => {
+    void resumePendingAutoUpdateInstall().then((res) => {
+      if (res.needsPermission) {
+        setStatusMessage('请先开启「允许安装未知应用」权限');
+      } else if (res.launched) {
+        setDownloadState(null);
+      }
+    });
+  }, [setStatusMessage]);
+
+  useEffect(() => {
+    return () => {
+      updateListenerCleanupRef.current?.();
+      updateListenerCleanupRef.current = null;
+    };
+  }, []);
+
+  // Silent update check 3s after splash dismiss
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test' || splashOpen || !autoCheckUpdate) return;
+    const timer = window.setTimeout(() => {
+      void handleCheckUpdate(true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [autoCheckUpdate, handleCheckUpdate, splashOpen]);
+
+  // Startup silent incremental sync of connected platforms (15-min cooldown, never interrupts playback)
+  useEffect(() => {
+    if (import.meta.env.MODE === 'test' || splashOpen || autoSyncStartedRef.current) return;
+    const lastSyncAt = loadJson<number>('sharkwave:lastAutoSyncAt', 0);
+    if (Date.now() - lastSyncAt < 15 * 60_000) return;
+    autoSyncStartedRef.current = true;
+    const timer = window.setTimeout(() => {
+      const currentAccounts = useAccountStore.getState().accounts;
+      const targets = (Object.values(currentAccounts) as PlatformAccount[]).filter(
+        (acc) => acc && (acc.cookie || acc.token || acc.uid),
+      );
+      if (targets.length === 0) return;
+      saveJson('sharkwave:lastAutoSyncAt', Date.now());
+      void Promise.allSettled(
+        targets.map(async (acc) => {
+          const result = await syncPlatformAccount(acc);
+          if (result.playlists.length > 0 || result.albums.length > 0) {
+            useLibraryStore
+              .getState()
+              .syncPlatformLibrary(acc.platform, result.playlists, result.albums);
+            useAccountStore.getState().updateSyncMeta(acc.platform, {
+              syncedPlaylistCount: result.playlists.length,
+              syncedTrackCount: result.trackCount,
+              lastSyncedAt: Date.now(),
+            });
+          }
+        }),
+      );
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [splashOpen]);
+
+  // Sleep timer 1s tick with smooth 15s final fade-out
+  useEffect(() => {
+    if (sleepTimerMode !== 'duration' || !sleepTimerEndAt) {
+      setSleepTimerRemainLabel(null);
+      return;
+    }
+    const updateTick = () => {
+      const remainMs = sleepTimerEndAt - Date.now();
+      if (remainMs <= 0) {
+        clearSleepTimer();
+        setSleepTimerRemainLabel(null);
+        usePlayerStore.getState().setIsPlaying(false);
+        void audioEngine.pause();
+        void audioEngine.setPlaybackVolume(1);
+        setStatusMessage('睡眠定时已到，已暂停播放');
+        return;
+      }
+      const totalSec = Math.ceil(remainMs / 1000);
+      const mm = Math.floor(totalSec / 60);
+      const ss = totalSec % 60;
+      setSleepTimerRemainLabel(`${mm}:${String(ss).padStart(2, '0')}`);
+      if (remainMs <= 15_000) {
+        const vol = Math.max(0.05, remainMs / 15_000);
+        void audioEngine.setPlaybackVolume(vol);
+      }
+    };
+    updateTick();
+    const id = window.setInterval(updateTick, 1000);
+    return () => window.clearInterval(id);
+  }, [clearSleepTimer, setStatusMessage, sleepTimerEndAt, sleepTimerMode]);
 
   // Auto-dismiss transient status toast after 2.4s.
   useEffect(() => {
@@ -1784,6 +2056,16 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (splashOpen) {
+          return;
+        }
+        if (standbyOpen) {
+          e.preventDefault();
+          setStandbyOpen(false);
+          return;
+        }
+        if (brandMenuOpen) {
+          e.preventDefault();
+          setBrandMenuOpen(false);
           return;
         }
         if (audioSettingsOpen) {
@@ -1831,6 +2113,8 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       if (
         splashOpen ||
+        standbyOpen ||
+        brandMenuOpen ||
         audioSettingsOpen ||
         lyricsOpen ||
         detailAlbum ||
@@ -1861,6 +2145,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     audioSettingsOpen,
+    brandMenuOpen,
     detailAlbum,
     lyricsOpen,
     pluginModalOpen,
@@ -1874,6 +2159,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     setSearchOpen,
     setWallView,
     splashOpen,
+    standbyOpen,
     wallView,
   ]);
 
@@ -1894,6 +2180,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           totalTrackCount={totalTrackCount}
           cardCount={visibleCards.length}
           isPlaying={isPlaying}
+          hasUpdateAvailable={Boolean(releaseInfo?.hasUpdate)}
           onTabChange={setActiveTab}
           onToggleWallView={() => setWallView(!wallView)}
           onToggleGravity={() => {
@@ -1907,6 +2194,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           onColorChange={setColorFilter}
           onOpenSearch={() => setSearchOpen(true)}
           onRefresh={handleRefresh}
+          onOpenBrandMenu={() => setBrandMenuOpen(true)}
         />
       )}
 
@@ -2076,6 +2364,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             audioEffects.replayGain ||
             audioEffects.crossfadeSec > 0,
         )}
+        showLyricTranslation={showLyricTranslation}
+        lyricOffsetSec={lyricOffsetSec}
+        sleepTimerMode={sleepTimerMode}
+        sleepTimerRemainLabel={sleepTimerRemainLabel}
+        onToggleLyricTranslation={toggleLyricTranslation}
+        onAdjustLyricOffset={adjustLyricOffset}
+        onResetLyricOffset={resetLyricOffset}
+        onOpenStandby={() => setStandbyOpen(true)}
         onChangeBackdropStyle={setStageBackdropStyle}
         onChangePlayerTheme={setStagePlayerTheme}
         onOpenAudioSettings={() => setAudioSettingsOpen(true)}
@@ -2127,6 +2423,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         playlists={playlists}
         exploreCards={exploreCards}
         sourceScope={sourceScope}
+        accounts={accounts}
         likedTrackIds={likedTrackIds}
         onClose={() => setSearchOpen(false)}
         onPlayTrack={(track, list) =>
@@ -2167,11 +2464,81 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         open={audioSettingsOpen}
         quality={quality}
         audioEffects={audioEffects}
+        sleepTimerMode={sleepTimerMode}
+        sleepTimerRemainLabel={sleepTimerRemainLabel}
+        cacheUsedMb={cacheUsedMb}
+        cacheLimitMb={cacheLimitMb}
         onClose={() => setAudioSettingsOpen(false)}
         onChangeQuality={handleChangeQuality}
         onUpdateEffects={updateAudioEffects}
         onSelectEqPreset={setEqPreset}
         onSetEqBand={setEqBand}
+        onSetSleepTimer={(mode, mins) => {
+          setSleepTimer(mode, mins);
+          if (mode === 'off') {
+            void audioEngine.setPlaybackVolume(1);
+            setStatusMessage('已关闭睡眠定时');
+          } else if (mode === 'end-of-album') {
+            setStatusMessage('将在播完当前专辑后自动暂停');
+          } else {
+            setStatusMessage(`已开启 ${mins ?? 30} 分钟睡眠定时`);
+          }
+        }}
+        onSetCacheLimitMb={(mb) => {
+          saveJson('sharkwave:audioCacheLimitMb', mb);
+          setCacheLimitMb(mb);
+          void audioEngine.setAudioCacheLimit(mb);
+          setStatusMessage(`音频缓存上限已设为 ${mb === 1024 ? '1 GB' : mb === 2048 ? '2 GB' : '512 MB'}`);
+        }}
+        onClearCache={() => {
+          void audioEngine.clearAudioCache().then((ok) => {
+            if (ok) {
+              setCacheUsedMb(0);
+              setStatusMessage('已清理离线音频缓存');
+            } else {
+              setStatusMessage('清理缓存失败，请稍后重试');
+            }
+          });
+        }}
+      />
+
+      <BrandMenuModal
+        open={brandMenuOpen}
+        currentVersion={appVersion}
+        accountCount={Object.keys(accounts).length}
+        syncedAlbumCount={albums.filter((a) => a.platform !== 'demo').length}
+        playlistCount={playlists.length}
+        cacheSummary={`缓存 ${cacheUsedMb.toFixed(1)} MB`}
+        releaseInfo={releaseInfo}
+        checkingUpdate={checkingUpdate}
+        updateError={updateError}
+        downloadState={downloadState}
+        autoCheckUpdate={autoCheckUpdate}
+        onClose={() => setBrandMenuOpen(false)}
+        onCheckUpdate={() => void handleCheckUpdate(false)}
+        onStartUpdate={handleStartUpdate}
+        onCancelDownload={handleCancelDownload}
+        onResumeInstall={handleResumeInstall}
+        onToggleAutoCheck={(enabled) => {
+          setAutoCheckUpdate(enabled);
+          setAutoCheckUpdateEnabled(enabled);
+        }}
+        onOpenStandby={() => setStandbyOpen(true)}
+        onStatusMessage={setStatusMessage}
+      />
+
+      <StandbyClockOverlay
+        open={standbyOpen}
+        track={currentTrack}
+        dominantColor={stageDominantColor}
+        rawLrc={activeRawLrc}
+        isPlaying={isPlaying}
+        showTranslation={showLyricTranslation}
+        lyricOffsetSec={lyricOffsetSec}
+        onExit={() => setStandbyOpen(false)}
+        onTogglePlay={handleDockTogglePlay}
+        onPrev={handlePrev}
+        onNext={handleNext}
       />
 
       {statusMessage && (

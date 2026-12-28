@@ -6,6 +6,11 @@ import {
   getQualityBadge,
 } from '../../lib/platformMeta';
 import { sharedPluginManager } from '../../plugins/runtime';
+import {
+  searchDirectPlatforms,
+  type CloudPlatformId,
+  type PlatformAccount,
+} from '../../services/platforms';
 import type { AlbumCard, SourceScope, Track } from '../../types/music';
 
 interface SearchOverlayProps {
@@ -14,12 +19,23 @@ interface SearchOverlayProps {
   playlists: AlbumCard[];
   exploreCards: AlbumCard[];
   sourceScope: SourceScope;
+  accounts?: Partial<Record<CloudPlatformId, PlatformAccount>>;
   likedTrackIds: Set<string>;
   onClose: () => void;
   onPlayTrack: (track: Track, queue: Track[]) => void;
   onAddToQueue: (track: Track) => void;
   onBookmarkTrack: (track: Track) => void;
 }
+
+type SearchFilterTab = 'all' | 'netease' | 'qq' | 'kugou' | 'plugin';
+
+const SEARCH_FILTER_TABS: ReadonlyArray<{ id: SearchFilterTab; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'netease', label: '网易云' },
+  { id: 'qq', label: 'QQ' },
+  { id: 'kugou', label: '酷狗' },
+  { id: 'plugin', label: '插件' },
+];
 
 function collectLocalTracks(
   albums: AlbumCard[],
@@ -45,6 +61,7 @@ export function SearchOverlay({
   playlists,
   exploreCards,
   sourceScope,
+  accounts = {},
   likedTrackIds,
   onClose,
   onPlayTrack,
@@ -53,7 +70,9 @@ export function SearchOverlay({
 }: SearchOverlayProps) {
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
-  const [remoteTracks, setRemoteTracks] = useState<Track[]>([]);
+  const [directTracks, setDirectTracks] = useState<Track[]>([]);
+  const [pluginTracks, setPluginTracks] = useState<Track[]>([]);
+  const [filterTab, setFilterTab] = useState<SearchFilterTab>('all');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
@@ -83,6 +102,19 @@ export function SearchOverlay({
     );
   }, [allLocalTracks, query]);
 
+  const filteredOnlineTracks = useMemo(() => {
+    if (filterTab === 'plugin') return pluginTracks;
+    if (filterTab === 'netease' || filterTab === 'qq' || filterTab === 'kugou') {
+      return directTracks.filter((t) => t.platform === filterTab);
+    }
+    const seen = new Set<string>();
+    return [...directTracks, ...pluginTracks].filter((t) => {
+      if (seen.has(t.id)) return false;
+      seen.add(t.id);
+      return true;
+    });
+  }, [directTracks, filterTab, pluginTracks]);
+
   if (!open) {
     return null;
   }
@@ -94,7 +126,8 @@ export function SearchOverlay({
     if (!trimmed) {
       requestSeqRef.current += 1;
       setSearching(false);
-      setRemoteTracks([]);
+      setDirectTracks([]);
+      setPluginTracks([]);
       setSearchError(null);
       return;
     }
@@ -104,25 +137,33 @@ export function SearchOverlay({
     setSearching(true);
     setSearchError(null);
     try {
-      const result = await sharedPluginManager.searchAll(
-        trimmed,
-        'music',
-        sourceScope,
-      );
+      const [directRes, pluginRes] = await Promise.allSettled([
+        searchDirectPlatforms(trimmed, accounts, 'all'),
+        sharedPluginManager.searchAll(trimmed, 'music', sourceScope),
+      ]);
       if (requestSeqRef.current !== reqId) {
         return;
       }
-      const tracks = result.filter(
-        (item): item is Track =>
-          Boolean(item) && typeof item === 'object' && 'artist' in item,
-      );
-      setRemoteTracks(tracks);
+      const nextDirect = directRes.status === 'fulfilled' ? directRes.value : [];
+      const nextPlugin =
+        pluginRes.status === 'fulfilled'
+          ? pluginRes.value.filter(
+              (item): item is Track =>
+                Boolean(item) && typeof item === 'object' && 'artist' in item,
+            )
+          : [];
+      setDirectTracks(nextDirect);
+      setPluginTracks(nextPlugin);
+      if (directRes.status === 'rejected' && pluginRes.status === 'rejected') {
+        setSearchError('在线音源搜索失败，请检查网络连接');
+      }
     } catch (err) {
       if (requestSeqRef.current !== reqId) {
         return;
       }
       setSearchError(err instanceof Error ? err.message : '在线音源搜索失败');
-      setRemoteTracks([]);
+      setDirectTracks([]);
+      setPluginTracks([]);
     } finally {
       if (requestSeqRef.current === reqId) {
         setSearching(false);
@@ -248,7 +289,8 @@ export function SearchOverlay({
                 requestSeqRef.current += 1;
                 setSearching(false);
                 setSubmittedQuery('');
-                setRemoteTracks([]);
+                setDirectTracks([]);
+                setPluginTracks([]);
                 setSearchError(null);
               }
             }}
@@ -297,18 +339,48 @@ export function SearchOverlay({
             </section>
           )}
 
-          {remoteTracks.length > 0 && (
+          {(directTracks.length > 0 || pluginTracks.length > 0) && (
             <section className="flex flex-col gap-1.5">
-              <h3 className="px-1 text-[11px] font-medium tracking-wide text-white/52">
-                在线音源搜索结果 ({remoteTracks.length})
-              </h3>
-              <ul className="flex flex-col gap-1.5">
-                {remoteTracks.map((track) => renderTrackRow(track, remoteTracks))}
-              </ul>
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <h3 className="text-[11px] font-medium tracking-wide text-white/52">
+                  全网三平台聚合结果 ({filteredOnlineTracks.length})
+                </h3>
+                <div role="tablist" aria-label="搜索平台筛选" className="flex items-center gap-1">
+                  {SEARCH_FILTER_TABS.map((tab) => {
+                    const active = filterTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFilterTab(tab.id)}
+                        className={[
+                          'rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors',
+                          active
+                            ? 'border-white/35 bg-white/20 text-white'
+                            : 'border-white/10 bg-white/[0.04] text-white/60 hover:text-white',
+                        ].join(' ')}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {filteredOnlineTracks.length > 0 ? (
+                <ul className="flex flex-col gap-1.5">
+                  {filteredOnlineTracks.map((track) => renderTrackRow(track, filteredOnlineTracks))}
+                </ul>
+              ) : (
+                <p className="py-3 text-center text-[11px] text-white/44">
+                  当前平台暂无结果，可切换上方标签查看其他平台
+                </p>
+              )}
             </section>
           )}
 
-          {hasKeyword && !searching && localResults.length === 0 && remoteTracks.length === 0 && (
+          {hasKeyword && !searching && localResults.length === 0 && directTracks.length === 0 && pluginTracks.length === 0 && (
             <p className="py-6 text-center text-[12px] text-white/46">
               未找到匹配曲目，可尝试切换音源或导入 MusicFree 插件
             </p>

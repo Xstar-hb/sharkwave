@@ -7,6 +7,7 @@ import {
   loginKuGouWithCookie,
   loginKuGouWithSmsCode,
   pollKuGouQr,
+  searchKuGouTracks,
   sendKuGouSmsCode,
   syncKuGouAccount,
   toggleKuGouTrackLike,
@@ -19,17 +20,19 @@ import {
   loginNeteaseWithCookie,
   lookupNeteaseByUid,
   pollNeteaseQr,
+  searchNeteaseTracks,
   syncNeteaseAccount,
   toggleNeteaseTrackLike,
 } from './neteaseService';
 import {
   createQQQr,
-  fetchQQLyric,
   fetchQQPlaylistCard,
+  fetchQQLyric,
   fetchQQSongUrl,
   loginQQWithCookie,
   lookupQQByUin,
   pollQQQr,
+  searchQQTracks,
   syncQQAccount,
   toggleQQTrackLike,
 } from './qqService';
@@ -46,6 +49,49 @@ export * from './types';
 export { fetchFullAlbumDetails, type HydratedAlbumInfo } from './albumDetailService';
 export { fetchNeteasePlaylistCard, fetchQQPlaylistCard };
 export { sendKuGouSmsCode, loginKuGouWithSmsCode };
+export { searchNeteaseTracks, searchQQTracks, searchKuGouTracks };
+export {
+  rescueTrackAcrossPlatforms,
+  scoreTrackMatch,
+  type RescueResult,
+} from './crossPlatformRescue';
+
+export async function searchDirectPlatforms(
+  keyword: string,
+  accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
+  platformFilter?: CloudPlatformId | 'all',
+  requester?: HttpRequester,
+): Promise<Track[]> {
+  const q = keyword.trim();
+  if (!q) return [];
+  const targets: CloudPlatformId[] =
+    platformFilter && platformFilter !== 'all'
+      ? [platformFilter]
+      : ['netease', 'qq', 'kugou'];
+
+  const settled = await Promise.allSettled(
+    targets.map((p) => {
+      if (p === 'netease') return searchNeteaseTracks(q, accounts.netease?.cookie, 12, requester);
+      if (p === 'qq') return searchQQTracks(q, accounts.qq?.cookie, 12, requester);
+      return searchKuGouTracks(q, accounts.kugou?.cookie, 12, requester);
+    }),
+  );
+
+  const buckets = settled.map((s) => (s.status === 'fulfilled' ? s.value : []));
+  const maxLen = Math.max(0, ...buckets.map((b) => b.length));
+  const interleaved: Track[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const bucket of buckets) {
+      const item = bucket[i];
+      if (item && !seen.has(item.id)) {
+        seen.add(item.id);
+        interleaved.push(item);
+      }
+    }
+  }
+  return interleaved;
+}
 
 export async function createPlatformQr(
   platform: CloudPlatformId,

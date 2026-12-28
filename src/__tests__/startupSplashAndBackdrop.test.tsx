@@ -488,8 +488,13 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(rotorFrame.style.height).toBeTruthy();
     expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'false');
     expect(rotorFrame.style.transform).toContain(`scaleY(${DISC_VIDEO_ASPECT_Y.toFixed(4)})`);
+    const fixedShadow = screen.getByTestId('startup-vinyl-fixed-shadow');
     const fixedSheen = screen.getByTestId('startup-vinyl-fixed-sheen');
+    expect(rotorFrame.contains(fixedShadow)).toBe(true);
     expect(rotorFrame.contains(fixedSheen)).toBe(true);
+    expect(fixedShadow.style.mixBlendMode).toBe('multiply');
+    expect(fixedSheen.style.mixBlendMode).toBe('color-dodge');
+    expect(fixedSheen.style.mixBlendMode).not.toBe('overlay');
     expect(fixedSheen.className).not.toContain('startup-vinyl-spin');
 
     fireEvent.error(screen.getByTestId('startup-splash-video'));

@@ -201,15 +201,15 @@ export function PaletteRadioView({
       className="relative z-10 h-full w-full overflow-hidden px-4 pt-[66px] pb-[58px] sm:px-7 sm:pt-[76px] sm:pb-[66px]"
     >
       <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-3 min-[560px]:flex-row min-[560px]:items-stretch min-[560px]:gap-4">
-        {/* Compact Top-Left Color-Wheel Panel */}
+        {/* Compact Top-Left Color-Wheel Panel (Plan A: Minimal Symmetric Console) */}
         <aside
           data-testid="palette-wheel-panel"
-          className="glass-scroll relative flex max-h-full shrink-0 flex-col justify-between gap-2 overflow-y-auto rounded-[18px] border border-white/15 p-2.5 shadow-[0_18px_44px_-14px_rgba(0,0,0,0.78)] backdrop-blur-2xl min-[560px]:w-[228px] min-[560px]:self-start lg:w-[254px] lg:p-3"
+          className="glass-scroll relative flex max-h-full shrink-0 flex-col justify-between gap-2 overflow-y-auto rounded-[20px] border border-white/14 px-2.5 py-2 shadow-[0_18px_44px_-14px_rgba(0,0,0,0.78)] backdrop-blur-2xl min-[560px]:w-[224px] min-[560px]:self-start lg:w-[244px] lg:p-2.5"
           style={{
-            background: `linear-gradient(145deg, ${meta.tintHex}42 0%, rgba(18, 18, 24, 0.84) 68%, rgba(11, 11, 15, 0.92) 100%)`,
+            background: `linear-gradient(155deg, ${meta.tintHex}28 0%, rgba(16, 16, 22, 0.86) 62%, rgba(10, 10, 14, 0.94) 100%)`,
           }}
         >
-          {/* Compact wheel + metadata row */}
+          {/* Compact wheel + de-duplicated metadata row */}
           <div className="flex items-center gap-2.5">
             {/* Interactive 360-degree draggable/slidable hue wheel */}
             <div
@@ -251,7 +251,7 @@ export function PaletteRadioView({
                   onHapticTick?.();
                 }
               }}
-              className="relative flex h-[104px] w-[104px] shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-full shadow-[0_10px_24px_rgba(0,0,0,0.55)] active:cursor-grabbing lg:h-[112px] lg:w-[112px]"
+              className="relative flex h-[96px] w-[96px] shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-full shadow-[0_10px_24px_rgba(0,0,0,0.55)] active:cursor-grabbing lg:h-[104px] lg:w-[104px]"
               style={{
                 background:
                   'conic-gradient(from 0deg, #E11D48 0deg, #F59E0B 65deg, #10B981 145deg, #0EA5E9 215deg, #8B5CF6 285deg, #475569 325deg, #E11D48 360deg)',
@@ -290,14 +290,29 @@ export function PaletteRadioView({
                 });
               })}
 
-              <span className="pointer-events-none relative z-10 flex h-[64%] w-[64%] flex-col items-center justify-center rounded-full border border-white/15 bg-[#121218]/94 px-1 text-center shadow-inner">
-                <span className="text-[10.5px] leading-tight font-semibold text-white">
-                  {meta.title}
+              {/* Clickable wheel center hub: clean count + one-tap reset to 'all' */}
+              <button
+                type="button"
+                data-testid="palette-wheel-reset-btn"
+                aria-label="重置为全彩漫游"
+                aria-pressed={activeColor === 'all'}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  lastBucketRef.current = 'all';
+                  onSelectColor('all');
+                  onHapticTick?.();
+                }}
+                className="relative z-10 flex h-[62%] w-[62%] cursor-pointer flex-col items-center justify-center rounded-full border border-white/16 bg-[#111117]/95 px-1 text-center shadow-inner transition-transform hover:scale-[1.03] active:scale-[0.95]"
+              >
+                <span className="text-[16px] leading-none font-bold tracking-tight text-white tabular-nums">
+                  {cards.length}
                 </span>
-                <span className="mt-0.5 text-[8.5px] text-white/55 tabular-nums">
-                  {cards.length} 张
+                <span className="mt-1 text-[8px] font-medium tracking-wide text-white/56">
+                  {activeColor === 'all' ? '张 · 全彩' : '点击复原'}
                 </span>
-              </span>
+              </button>
+
               {/* Luminous draggable ring thumb */}
               <span
                 aria-hidden="true"
@@ -308,20 +323,45 @@ export function PaletteRadioView({
             </div>
 
             <div className="min-w-0 flex-1">
-              <p className="text-[9.5px] tracking-wide text-white/52">滑动色轮切色</p>
-              <h2 className="mt-0.5 truncate text-[15px] font-bold tracking-tight text-white">
+              <div className="flex items-center justify-between gap-1">
+                <p className="text-[9.5px] tracking-wide text-white/50">滑动色轮切色</p>
+                {activeColor !== 'all' && (
+                  <button
+                    type="button"
+                    aria-pressed={false}
+                    onClick={() => {
+                      lastBucketRef.current = 'all';
+                      onSelectColor('all');
+                      onHapticTick?.();
+                    }}
+                    className="rounded-full border border-white/15 bg-white/8 px-1.5 py-0 text-[8.5px] font-medium text-white/75 transition-colors hover:bg-white/16 hover:text-white"
+                  >
+                    全部
+                  </button>
+                )}
+              </div>
+              <h2 className="mt-0.5 truncate text-[14.5px] font-bold tracking-tight text-white">
                 {meta.title}
               </h2>
-              <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/60">
+              <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-white/58">
                 {meta.tagline}
               </p>
             </div>
           </div>
 
-          {/* Compact hue pills */}
-          <div role="group" aria-label="色盘筛选" className="flex flex-wrap gap-1">
-            {COLOR_BUCKETS.map((bucket) => {
+          {/* Symmetric 2x3 chromatic hue grid (no orphan trailing row) */}
+          <div
+            role="group"
+            aria-label="色盘筛选"
+            data-testid="palette-bucket-grid"
+            className="grid grid-cols-2 gap-1.5"
+          >
+            {COLOR_BUCKETS.filter(
+              (bucket): bucket is typeof bucket & { id: Exclude<ColorBucketId, 'all'> } =>
+                bucket.id !== 'all',
+            ).map((bucket) => {
               const isActive = activeColor === bucket.id;
+              const count = bucketCounts[bucket.id] ?? 0;
               return (
                 <button
                   key={bucket.id}
@@ -333,23 +373,23 @@ export function PaletteRadioView({
                     onHapticTick?.();
                   }}
                   className={[
-                    'apple-glass-chip flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap',
+                    'apple-glass-chip flex items-center justify-between gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium whitespace-nowrap transition-all active:scale-96',
                     isActive
-                      ? 'border-white/40 bg-white/22 text-white'
-                      : 'text-white/70 hover:text-white',
+                      ? 'border-white/42 bg-white/22 text-white shadow-sm'
+                      : 'text-white/72 hover:text-white',
                   ].join(' ')}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-full ring-1 ring-white/30"
-                    style={{ background: bucket.swatch }}
-                  />
-                  <span>{bucket.label}</span>
-                  {bucket.id !== 'all' && (bucketCounts[bucket.id] ?? 0) > 0 && (
-                    <span className="text-[9px] text-white/50 tabular-nums">
-                      {bucketCounts[bucket.id]}
-                    </span>
-                  )}
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/30"
+                      style={{ background: bucket.swatch }}
+                    />
+                    <span className="truncate">{bucket.label}</span>
+                  </span>
+                  <span className="shrink-0 text-[9px] text-white/48 tabular-nums">
+                    {count}
+                  </span>
                 </button>
               );
             })}

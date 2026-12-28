@@ -463,3 +463,45 @@ export async function toggleNeteaseTrackLike(
   ).catch(() => null);
   return res?.data?.code === 200;
 }
+
+export async function searchNeteaseTracks(
+  keyword: string,
+  cookie?: string,
+  limit = 15,
+  requester: HttpRequester = httpRequest,
+): Promise<Track[]> {
+  const q = keyword.trim();
+  if (!q) return [];
+  const res = await postWeapi<{
+    code?: number;
+    result?: {
+      songs?: Array<{
+        id?: number;
+        name?: string;
+        dt?: number;
+        ar?: Array<{ name?: string }>;
+        al?: { id?: number; name?: string; picUrl?: string };
+      }>;
+    };
+  }>(
+    '/weapi/cloudsearch/get/web',
+    { s: q, type: 1, limit, offset: 0, total: true },
+    cookie,
+    requester,
+  ).catch(() => null);
+
+  const songs = res?.data?.result?.songs ?? [];
+  return songs
+    .filter((s) => s.id && s.name)
+    .map((s) => ({
+      id: `netease:${s.id}`,
+      title: String(s.name),
+      artist: (s.ar ?? []).map((a) => a.name).filter(Boolean).join(' / ') || '未知歌手',
+      album: s.al?.name || '单曲',
+      artwork: toHttpsUrl(s.al?.picUrl),
+      duration: typeof s.dt === 'number' && s.dt > 0 ? Math.round(s.dt / 1000) : 0,
+      platform: 'netease' as const,
+      dominantColor: pickColorForSeed(`netease:${s.al?.id || s.id}`),
+      rawPluginItem: { id: s.id, albumId: s.al?.id },
+    }));
+}

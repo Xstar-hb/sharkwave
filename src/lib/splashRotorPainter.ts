@@ -211,7 +211,7 @@ export function paintHalfVinylRotor(
           const pg = px[off + 1];
           const pb = px[off + 2];
           const luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
-          if (luma > 55) {
+          if (luma > 80) {
             const rBin = Math.min(ringBins - 1, Math.floor(r));
             sumR[rBin] += pr;
             sumG[rBin] += pg;
@@ -250,14 +250,21 @@ export function paintHalfVinylRotor(
           const pg = px[off + 1];
           const pb = px[off + 2];
           const luma = 0.299 * pr + 0.587 * pg + 0.114 * pb;
-          if (luma <= 32) continue;
-          const lt = Math.max(0, Math.min(1, (luma - 32) / (85 - 32)));
+          // Crush dark H.264 shadow fringes around the sawtooth cutout to pure #000000
+          // so no reddish-brown halo lingers around the black edge.
+          if (luma <= 62) {
+            px[off] = 0;
+            px[off + 1] = 0;
+            px[off + 2] = 0;
+            px[off + 3] = 255;
+            continue;
+          }
+          const lt = Math.max(0, Math.min(1, (luma - 62) / (98 - 62)));
           const smoothLt = lt * lt * (3 - 2 * lt);
-          const blend = 0.84 * smoothLt;
           const rBin = Math.min(ringBins - 1, Math.floor(r));
-          px[off] = Math.round(pr + (avgR[rBin] - pr) * blend);
-          px[off + 1] = Math.round(pg + (avgG[rBin] - pg) * blend);
-          px[off + 2] = Math.round(pb + (avgB[rBin] - pb) * blend);
+          px[off] = Math.round(avgR[rBin] * smoothLt);
+          px[off + 1] = Math.round(avgG[rBin] * smoothLt);
+          px[off + 2] = Math.round(avgB[rBin] * smoothLt);
           px[off + 3] = 255;
         }
       }

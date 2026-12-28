@@ -71,6 +71,10 @@ export interface VinylAudioNativePlugin {
     volumeNormalize: boolean;
     crossfadeSec: number;
   }): Promise<void>;
+  setVolume?(opts: { volume: number }): Promise<void>;
+  getAudioCacheStats?(): Promise<{ usedBytes: number; limitBytes: number; fileCount: number }>;
+  setAudioCacheLimit?(opts: { limitMb: number }): Promise<{ limitBytes: number }>;
+  clearAudioCache?(): Promise<{ cleared: boolean }>;
   getState?(): Promise<VinylAudioNativeState>;
   addListener(
     eventName: 'gravityTilt',
@@ -102,8 +106,34 @@ export interface LocalAudioNativePlugin {
   scanMediaStore(): Promise<{ tracks: Track[]; granted: boolean }>;
 }
 
+export interface UpdateDownloadProgressEvent {
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  stage: 'downloading' | 'verifying' | 'permission-required' | 'installing' | 'error' | 'cancelled';
+  message?: string;
+}
+
+export interface AppUpdaterNativePlugin {
+  getAppVersion(): Promise<{ versionName: string; versionCode: number }>;
+  downloadAndInstall(opts: {
+    url: string;
+    fallbackUrls?: string[];
+    fileName?: string;
+  }): Promise<{ started: boolean; stage?: string; path?: string }>;
+  cancelDownload(): Promise<{ cancelled: boolean }>;
+  resumePendingInstall(): Promise<{ launched: boolean; needsPermission?: boolean }>;
+  saveStateBackup(opts: { json: string }): Promise<{ saved: boolean }>;
+  loadStateBackup(): Promise<{ json: string }>;
+  addListener(
+    eventName: 'downloadProgress',
+    listenerFunc: (data: UpdateDownloadProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
 export const VinylAudio = registerPlugin<VinylAudioNativePlugin>('VinylAudio');
 export const LocalAudio = registerPlugin<LocalAudioNativePlugin>('LocalAudio');
+export const AppUpdater = registerPlugin<AppUpdaterNativePlugin>('AppUpdater');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';

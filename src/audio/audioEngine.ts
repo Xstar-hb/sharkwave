@@ -1145,6 +1145,53 @@ export class AudioEngine {
     };
   }
 
+  async setPlaybackVolume(volume: number): Promise<void> {
+    const clamped = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 1;
+    if (this.checkNative()) {
+      await this.vinylAudio.setVolume?.({ volume: clamped }).catch(() => {});
+      return;
+    }
+    if (this.audioEl) {
+      this.audioEl.volume = clamped;
+    }
+  }
+
+  async getAudioCacheStats(): Promise<{ usedBytes: number; limitBytes: number; fileCount: number }> {
+    if (this.checkNative() && typeof this.vinylAudio.getAudioCacheStats === 'function') {
+      try {
+        return await this.vinylAudio.getAudioCacheStats();
+      } catch {
+        // Fallback below
+      }
+    }
+    return { usedBytes: 0, limitBytes: 1024 * 1024 * 1024, fileCount: 0 };
+  }
+
+  async setAudioCacheLimit(limitMb: number): Promise<number> {
+    const clamped = Math.max(128, Math.min(4096, Math.round(limitMb)));
+    if (this.checkNative() && typeof this.vinylAudio.setAudioCacheLimit === 'function') {
+      try {
+        const res = await this.vinylAudio.setAudioCacheLimit({ limitMb: clamped });
+        return res.limitBytes;
+      } catch {
+        // Fallback below
+      }
+    }
+    return clamped * 1024 * 1024;
+  }
+
+  async clearAudioCache(): Promise<boolean> {
+    if (this.checkNative() && typeof this.vinylAudio.clearAudioCache === 'function') {
+      try {
+        const res = await this.vinylAudio.clearAudioCache();
+        return Boolean(res.cleared);
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
   dispose(): void {
     this.cancelWebFade();
     this.audioEventCleanup?.();

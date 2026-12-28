@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
+  Clock,
   Disc3,
   FileText,
   Heart,
   Home,
   LayoutGrid,
   ListMusic,
+  Moon,
   Pause,
   Play,
   Repeat,
@@ -19,7 +21,7 @@ import {
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime, getQualityBadge } from '../../lib/platformMeta';
-import { usePlayerStore } from '../../store/usePlayerStore';
+import { usePlayerStore, type SleepTimerMode } from '../../store/usePlayerStore';
 import type {
   AudioQuality,
   PlayMode,
@@ -52,6 +54,14 @@ interface FullScreenStageProps {
   backdropStyle?: StageBackdropStyle;
   playerTheme?: StagePlayerTheme;
   audioFxActive?: boolean;
+  showLyricTranslation?: boolean;
+  lyricOffsetSec?: number;
+  sleepTimerMode?: SleepTimerMode;
+  sleepTimerRemainLabel?: string | null;
+  onToggleLyricTranslation?: () => void;
+  onAdjustLyricOffset?: (deltaSec: number) => void;
+  onResetLyricOffset?: () => void;
+  onOpenStandby?: () => void;
   onChangeBackdropStyle?: (style: StageBackdropStyle) => void;
   onChangePlayerTheme?: (theme: StagePlayerTheme) => void;
   onOpenAudioSettings?: () => void;
@@ -90,6 +100,14 @@ export function FullScreenStage({
   backdropStyle = 'ambient',
   playerTheme = 'classic',
   audioFxActive = false,
+  showLyricTranslation = true,
+  lyricOffsetSec = 0,
+  sleepTimerMode = 'off',
+  sleepTimerRemainLabel = null,
+  onToggleLyricTranslation,
+  onAdjustLyricOffset,
+  onResetLyricOffset,
+  onOpenStandby,
   onChangeBackdropStyle,
   onChangePlayerTheme,
   onOpenAudioSettings,
@@ -175,8 +193,8 @@ export function FullScreenStage({
   const safeTime = Number.isFinite(resolvedTime) && resolvedTime >= 0 ? resolvedTime : 0;
   const clampedTime = safeDuration > 0 ? Math.min(safeTime, safeDuration) : safeTime;
   const activeLyricIdx = useMemo(
-    () => findActiveLyricIndex(lyricLines, clampedTime),
-    [clampedTime, lyricLines],
+    () => findActiveLyricIndex(lyricLines, Math.max(0, clampedTime + lyricOffsetSec)),
+    [clampedTime, lyricLines, lyricOffsetSec],
   );
   const activeLyricLine =
     activeLyricIdx >= 0 ? lyricLines[activeLyricIdx] : lyricLines[0] ?? null;
@@ -299,6 +317,66 @@ export function FullScreenStage({
             </button>
           )}
         </div>
+
+        <div className="flex items-center gap-1.5">
+          {fullLyricsMode && (
+            <div
+              data-testid="lyric-micro-toolbar"
+              className="apple-glass-pill flex h-8 items-center gap-0.5 rounded-full px-1.5 text-[10px]"
+            >
+              <button
+                type="button"
+                aria-label="切换歌词翻译"
+                aria-pressed={showLyricTranslation}
+                onClick={() => onToggleLyricTranslation?.()}
+                className={[
+                  'rounded-full px-2 py-0.5 font-semibold transition-colors',
+                  showLyricTranslation ? 'bg-white/22 text-white' : 'text-white/50 hover:text-white',
+                ].join(' ')}
+              >
+                译
+              </button>
+              <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-white/14" />
+              <button
+                type="button"
+                aria-label="歌词提前 0.5 秒"
+                onClick={() => onAdjustLyricOffset?.(-0.5)}
+                className="rounded-full px-1.5 py-0.5 text-white/70 hover:bg-white/10 hover:text-white"
+              >
+                -0.5s
+              </button>
+              <button
+                type="button"
+                aria-label="重置歌词时间偏移"
+                onClick={() => onResetLyricOffset?.()}
+                className="min-w-[34px] rounded-full px-1 py-0.5 text-center font-medium text-white/85 tabular-nums hover:bg-white/10"
+              >
+                {lyricOffsetSec > 0 ? `+${lyricOffsetSec.toFixed(1)}` : lyricOffsetSec.toFixed(1)}s
+              </button>
+              <button
+                type="button"
+                aria-label="歌词延后 0.5 秒"
+                onClick={() => onAdjustLyricOffset?.(0.5)}
+                className="rounded-full px-1.5 py-0.5 text-white/70 hover:bg-white/10 hover:text-white"
+              >
+                +0.5s
+              </button>
+            </div>
+          )}
+
+          {onOpenStandby && (
+            <button
+              type="button"
+              data-testid="stage-standby-btn"
+              aria-label="进入桌面摆件模式"
+              title="桌面摆件模式"
+              onClick={onOpenStandby}
+              className="apple-glass-pill flex h-8 w-8 items-center justify-center rounded-full text-white/78 hover:text-white"
+            >
+              <Clock className="h-3.5 w-3.5" strokeWidth={1.8} />
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Center Stage: Turntable View OR Multi-Line Spatial Lyrics View */}
@@ -329,6 +407,8 @@ export function FullScreenStage({
               rawLrc={rawLrc}
               currentTime={clampedTime}
               loading={lyricsLoading}
+              showTranslation={showLyricTranslation}
+              lyricOffsetSec={lyricOffsetSec}
               onSeek={onSeek}
             />
           </div>
@@ -370,7 +450,7 @@ export function FullScreenStage({
                 <span className="max-w-full truncate text-[13px] font-medium tracking-wide text-white/84 drop-shadow-[0_1px_8px_rgba(0,0,0,0.55)]">
                   {activeLyricLine.text}
                 </span>
-                {activeLyricLine.translation && (
+                {showLyricTranslation && activeLyricLine.translation && (
                   <span className="max-w-full truncate text-[10.5px] text-white/56">
                     {activeLyricLine.translation}
                   </span>
@@ -441,6 +521,21 @@ export function FullScreenStage({
               strokeWidth={1.8}
             />
           </button>
+          {sleepTimerMode !== 'off' && (
+            <button
+              type="button"
+              data-testid="stage-sleep-timer-badge"
+              aria-label="查看睡眠定时"
+              onClick={() => {
+                setAppearanceMenuOpen(false);
+                onOpenAudioSettings?.();
+              }}
+              className="apple-glass-pill flex h-8 items-center gap-1 rounded-full px-2.5 text-[10px] font-medium text-amber-200 tabular-nums"
+            >
+              <Moon className="h-3 w-3" strokeWidth={1.8} />
+              <span>{sleepTimerMode === 'end-of-album' ? '本专' : sleepTimerRemainLabel || '定时'}</span>
+            </button>
+          )}
         </div>
 
         {/* Bottom-center: Slim Timeline Pill OR Tap-Blank Expanded Transport Capsule */}
