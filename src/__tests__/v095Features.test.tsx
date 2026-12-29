@@ -102,7 +102,7 @@ describe('v0.9.5 features', () => {
     expect(res.apkAsset?.name).toBe('SharkWave-debug.apk');
   });
 
-  it('dataBackup round-trips accounts and settings and rejects invalid JSON', () => {
+  it('dataBackup round-trips credential-free account metadata and settings and rejects invalid JSON', () => {
     useAccountStore.getState().setAccount({
       platform: 'netease',
       uid: '42',
@@ -115,8 +115,16 @@ describe('v0.9.5 features', () => {
     usePlayerStore.getState().setQuality('super');
 
     const raw = exportBackupSnapshot();
+    expect(raw).not.toContain('MUSIC_U=abc');
     const parsed = parseAndValidateBackup(raw);
     expect(parsed.schema).toBe('sharkwave-backup-v1');
+    expect(parsed.scope).toBe('export');
+    expect(parsed.includesCredentials).toBe(false);
+    expect(parsed.data['sonra:platform-accounts']).not.toContain('MUSIC_U=abc');
+    const parsedAccount = JSON.parse(parsed.data['sonra:platform-accounts']).netease;
+    expect(parsedAccount.nickname).toBe('TestUser');
+    expect(parsedAccount.cookie).toBeUndefined();
+    expect(parsedAccount.token).toBeUndefined();
 
     window.localStorage.clear();
     useAccountStore.setState({ accounts: {} });
@@ -125,6 +133,10 @@ describe('v0.9.5 features', () => {
     const summary = applyBackupSnapshot(raw);
     expect(summary.accountCount).toBe(1);
     expect(useAccountStore.getState().accounts.netease?.nickname).toBe('TestUser');
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBeUndefined();
+    const storedAccounts = window.localStorage.getItem('sonra:platform-accounts') ?? '';
+    expect(storedAccounts).not.toContain('MUSIC_U=abc');
+    expect(JSON.parse(storedAccounts).netease.cookie).toBeUndefined();
     expect(usePlayerStore.getState().quality).toBe('super');
 
     expect(() => parseAndValidateBackup('not-json')).toThrow();

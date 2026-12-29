@@ -248,7 +248,7 @@ describe('data backup safety and durability', () => {
     ).toThrow(/必须是 JSON 字符串/);
   });
 
-  it('normalizes valid content, clamps lyric offsets, and accepts legacy snapshots', () => {
+  it('normalizes valid content, clamps lyric offsets, and safely imports legacy snapshots without restoring credentials', () => {
     const legacy = buildBackup({
       'sonra:platform-accounts': JSON.stringify({
         netease: { ...makeAccount(), cookie: 'MUSIC_U=legacy-cookie' },
@@ -267,7 +267,13 @@ describe('data backup safety and durability', () => {
       showLyricTranslation: false,
       lyricOffsetSec: 5,
     });
-    expect(JSON.parse(parsed.data['sonra:platform-accounts']).netease.cookie).toBe(
+    expect(JSON.parse(parsed.data['sonra:platform-accounts']).netease.nickname).toBe('TestUser');
+    expect(JSON.parse(parsed.data['sonra:platform-accounts']).netease.cookie).toBeUndefined();
+    expect(parsed.data['sonra:platform-accounts']).not.toContain('MUSIC_U=legacy-cookie');
+
+    // Only explicit internal compatibility reads may inspect legacy credentials.
+    const privileged = parseAndValidateBackup(legacy, { allowCredentials: true });
+    expect(JSON.parse(privileged.data['sonra:platform-accounts']).netease.cookie).toBe(
       'MUSIC_U=legacy-cookie',
     );
 
@@ -278,10 +284,22 @@ describe('data backup safety and durability', () => {
       playlistCount: 1,
       albumCount: 0,
     });
-    expect(useAccountStore.getState().accounts.netease?.cookie).toBe('MUSIC_U=legacy-cookie');
+    expect(useAccountStore.getState().accounts.netease?.nickname).toBe('TestUser');
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBeUndefined();
+    expect(window.localStorage.getItem('sonra:platform-accounts') ?? '').not.toContain(
+      'MUSIC_U=legacy-cookie',
+    );
     expect(useLibraryStore.getState().playlists).toHaveLength(1);
     expect(usePlayerStore.getState().showLyricTranslation).toBe(false);
     expect(usePlayerStore.getState().lyricOffsetSec).toBe(5);
+
+    // Safe legacy import keeps an existing local session for the same account.
+    useAccountStore
+      .getState()
+      .setAccount(makeAccount({ nickname: 'LocalUser', cookie: 'MUSIC_U=local-session' }));
+    applyBackupSnapshot(legacy);
+    expect(useAccountStore.getState().accounts.netease?.nickname).toBe('TestUser');
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBe('MUSIC_U=local-session');
   });
 
   it('redacts credentials and nested private fields from default exports while keeping safe metadata', () => {
@@ -377,6 +395,28 @@ describe('data backup safety and durability', () => {
     expect(JSON.parse(privateParsed.data['sonra:platform-accounts']).netease.cookie).toBe(
       'MUSIC_U=secret-account-cookie',
     );
+
+    // Applying the public export externally never restores credentials or nested secrets.
+    window.localStorage.clear();
+    resetStores();
+    applyBackupSnapshot(raw);
+    const storedValues = Array.from(
+      { length: window.localStorage.length },
+      (_, index) =>
+        window.localStorage.getItem(window.localStorage.key(index) ?? '') ?? '',
+    ).join('\n');
+    for (const secret of secrets) {
+      expect(storedValues).not.toContain(secret);
+    }
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBeUndefined();
+    expect(useLibraryStore.getState().playlists[0].tracks[0].headers).toEqual({
+      Referer: 'https://example.com/ok',
+    });
+    expect(useLibraryStore.getState().playlists[0].tracks[0].rawPluginItem).toEqual({
+      id: 'raw-1',
+      keep: 'visible-value',
+      nested: { title: 'nested-safe' },
+    });
   });
 
   it('distinguishes native private mirror from public export and restores mirror credentials', async () => {
@@ -406,12 +446,53 @@ describe('data backup safety and durability', () => {
     expect(parsedMirror.scope).toBe('private-mirror');
     expect(parsedMirror.includesCredentials).toBe(true);
 
+    // Even a private-shaped file imported through the external path stays credential-free.
+    window.localStorage.clear();
+    resetStores();
+    const externalSummary = applyBackupSnapshot(capturedMirrorJson);
+    expect(externalSummary.accountCount).toBe(1);
+    expect(useAccountStore.getState().accounts.netease?.nickname).toBe('MirrorUser');
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBeUndefined();
+    expect(window.localStorage.getItem('sonra:platform-accounts') ?? '').not.toContain(
+      'MUSIC_U=mirror-cookie',
+    );
+
+    // Only the internal native mirror restore path may restore the session.
     window.localStorage.clear();
     resetStores();
     nativeBridgeMock.loadStateBackup.mockResolvedValue({ json: capturedMirrorJson });
     await expect(restoreFromNativeMirrorIfEmpty()).resolves.toBe(true);
     expect(useAccountStore.getState().accounts.netease?.cookie).toBe('MUSIC_U=mirror-cookie');
     expect(useAccountStore.getState().accounts.netease?.token).toBe('mirror-token');
+  });
+
+  it('restores legacy native mirrors with credentials while external legacy import remains credential-free', async () => {
+    const legacyMirror = buildBackup({
+      'sonra:platform-accounts': JSON.stringify({
+        netease: makeAccount({
+          nickname: 'LegacyMirror',
+          cookie: 'MUSIC_U=legacy-mirror-cookie',
+        }),
+      }),
+    });
+
+    const externalSummary = applyBackupSnapshot(legacyMirror);
+    expect(externalSummary.accountCount).toBe(1);
+    expect(useAccountStore.getState().accounts.netease?.nickname).toBe('LegacyMirror');
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBeUndefined();
+    expect(window.localStorage.getItem('sonra:platform-accounts') ?? '').not.toContain(
+      'MUSIC_U=legacy-mirror-cookie',
+    );
+
+    window.localStorage.clear();
+    resetStores();
+    nativeBridgeMock.isNativeAndroid.mockReturnValue(true);
+    nativeBridgeMock.loadStateBackup.mockResolvedValue({ json: legacyMirror });
+    await expect(restoreFromNativeMirrorIfEmpty()).resolves.toBe(true);
+    expect(useAccountStore.getState().accounts.netease?.nickname).toBe('LegacyMirror');
+    expect(useAccountStore.getState().accounts.netease?.cookie).toBe(
+      'MUSIC_U=legacy-mirror-cookie',
+    );
   });
 
   it('keeps local sessions and plugin secrets when importing credential-free backups', () => {
@@ -746,6 +827,43 @@ describe('data backup safety and durability', () => {
     vi.resetModules();
     const arrayModule = await import('../store/useAccountStore');
     expect(arrayModule.useAccountStore.getState().accounts).toEqual({});
+  });
+
+  it('cold-starts useLibraryStore safely when persisted arrays contain null entries', async () => {
+    const validAlbum = makeCard({ id: 'cold-album', platform: 'netease' });
+    const validPlaylist = makeCard({
+      id: 'cold-playlist',
+      platform: 'netease',
+      kind: 'playlist',
+    });
+    window.localStorage.setItem(
+      'sonra:synced-albums',
+      JSON.stringify([null, validAlbum, null]),
+    );
+    window.localStorage.setItem(
+      'vinyl-stage:playlists',
+      JSON.stringify([null, validPlaylist]),
+    );
+    window.localStorage.setItem(
+      'vinyl-stage:plugins',
+      JSON.stringify([null, makePlugin()]),
+    );
+
+    vi.resetModules();
+    const fresh = await import('../store/useLibraryStore');
+    const state = fresh.useLibraryStore.getState();
+    expect(state.albums.map((album) => album.id)).toEqual(['cold-album']);
+    expect(state.playlists.map((playlist) => playlist.id)).toEqual(['cold-playlist']);
+    expect(state.plugins.map((plugin) => plugin.id)).toEqual(['plugin-1']);
+    expect(state.getVisibleCards().map((card) => card.id)).toEqual(['cold-album']);
+
+    window.localStorage.setItem('sonra:synced-albums', JSON.stringify([null]));
+    window.localStorage.setItem('vinyl-stage:playlists', JSON.stringify([null]));
+    vi.resetModules();
+    const freshFallback = await import('../store/useLibraryStore');
+    const fallbackState = freshFallback.useLibraryStore.getState();
+    expect(fallbackState.albums).toEqual(DEMO_ALBUMS);
+    expect(fallbackState.playlists).toEqual([]);
   });
 
   it('BrandMenuModal surfaces import and export errors and reports successful imports', async () => {

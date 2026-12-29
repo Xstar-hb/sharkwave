@@ -68,6 +68,13 @@ export interface ExportBackupOptions {
   includeCredentials?: boolean;
 }
 
+export interface ParseBackupOptions {
+  /** Internal native mirror/private compatibility paths may keep credentials. */
+  allowCredentials?: boolean;
+}
+
+export interface ApplyBackupOptions extends ParseBackupOptions {}
+
 export interface BackupApplySummary {
   restoredKeys: number;
   accountCount: number;
@@ -686,7 +693,10 @@ export function exportBackupSnapshot(options: ExportBackupOptions = {}): string 
   return JSON.stringify(snapshot, null, 2);
 }
 
-export function parseAndValidateBackup(raw: string): SharkWaveBackupSnapshot {
+export function parseAndValidateBackup(
+  raw: string,
+  options: ParseBackupOptions = {},
+): SharkWaveBackupSnapshot {
   if (!raw || typeof raw !== 'string') {
     throw new Error('备份内容为空');
   }
@@ -744,6 +754,11 @@ export function parseAndValidateBackup(raw: string): SharkWaveBackupSnapshot {
     exportedAt = obj.exportedAt;
   }
 
+  const allowCredentials = options.allowCredentials === true;
+  // Only explicitly private internal mirrors keep credentials by default;
+  // legacy/external snapshots are sanitized before being surfaced to callers.
+  const preserveCredentials = allowCredentials || scope === 'private-mirror';
+
   const dataObj = obj.data;
   const cleanData: Record<string, string> = {};
   for (const key of BACKUP_STORAGE_KEYS) {
@@ -758,7 +773,10 @@ export function parseAndValidateBackup(raw: string): SharkWaveBackupSnapshot {
     } catch {
       throw invalidBackupData(key, 'JSON 内容已损坏');
     }
-    const normalized = normalizeBackupValue(key, parsedValue);
+    let normalized = normalizeBackupValue(key, parsedValue);
+    if (!preserveCredentials) {
+      normalized = normalizeBackupValue(key, redactPrivateValue(normalized));
+    }
     cleanData[key] = JSON.stringify(normalized);
   }
   if (Object.keys(cleanData).length === 0) {
@@ -975,8 +993,12 @@ function restoreStoreSnapshot(snapshot: StoreStateSnapshot): void {
   });
 }
 
-export function applyBackupSnapshot(raw: string): BackupApplySummary {
-  const snapshot = parseAndValidateBackup(raw);
+export function applyBackupSnapshot(
+  raw: string,
+  options: ApplyBackupOptions = {},
+): BackupApplySummary {
+  const allowCredentials = options.allowCredentials === true;
+  const snapshot = parseAndValidateBackup(raw, { allowCredentials });
   const storage = getLocalStorage();
   if (!storage) {
     reportStorageError({
@@ -1007,12 +1029,17 @@ export function applyBackupSnapshot(raw: string): BackupApplySummary {
     }
   }
 
-  const isRedactedSnapshot =
-    snapshot.scope === 'export' || snapshot.includesCredentials === false;
-
   const dataToWrite: Record<string, string> = {};
   for (const key of keysToWrite) {
-    dataToWrite[key] = snapshot.data[key];
+    if (allowCredentials) {
+      dataToWrite[key] = snapshot.data[key];
+      continue;
+    }
+    // External imports must never write account/session credentials into storage,
+    // even for legacy or hand-crafted files that still contain them.
+    const parsedValue = JSON.parse(snapshot.data[key]);
+    const sanitized = normalizeBackupValue(key, redactPrivateValue(parsedValue));
+    dataToWrite[key] = JSON.stringify(sanitized);
   }
 
   if (dataToWrite[ACCOUNT_STORAGE_KEY] !== undefined) {
@@ -1027,7 +1054,7 @@ export function applyBackupSnapshot(raw: string): BackupApplySummary {
     );
   }
 
-  if (isRedactedSnapshot && dataToWrite['vinyl-stage:plugins'] !== undefined) {
+  if (!allowCredentials && dataToWrite['vinyl-stage:plugins'] !== undefined) {
     const importedPlugins = normalizePluginList(
       JSON.parse(dataToWrite['vinyl-stage:plugins']),
     );
@@ -1109,7 +1136,7 @@ export function applyBackupSnapshot(raw: string): BackupApplySummary {
     summary,
     keys: [...keysToWrite],
     scope,
-    includesCredentials: snapshot.includesCredentials === true,
+    includesCredentials: allowCredentials && snapshot.includesCredentials === true,
   });
   return summary;
 }
@@ -1166,7 +1193,7 @@ export async function restoreFromNativeMirrorIfEmpty(): Promise<boolean> {
   try {
     const res = await AppUpdater.loadStateBackup();
     if (!res?.json) return false;
-    const summary = applyBackupSnapshot(res.json);
+    const summary = applyBackupSnapshot(res.json, { allowCredentials: true });
     return summary.accountCount > 0 || summary.playlistCount > 0 || summary.albumCount > 0;
   } catch {
     return false;
