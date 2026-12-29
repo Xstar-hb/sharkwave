@@ -82,6 +82,8 @@ interface AppProps {
   initialSplashOpen?: boolean;
 }
 
+const BACKUP_APPLIED_EVENT = 'sharkwave:backup-applied';
+
 export default function App({ initialSplashOpen }: AppProps = {}) {
   const albums = useLibraryStore((s) => s.albums);
   const playlists = useLibraryStore((s) => s.playlists);
@@ -194,6 +196,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const mirrorReadyRef = useRef(false);
   const mirrorPendingBackupRef = useRef(false);
   const mirrorBackupTimerRef = useRef<number | null>(null);
+  const cacheStatsRequestIdRef = useRef(0);
+  const backupAppliedEventSeqRef = useRef(0);
+  const mirrorRestoreStartSeqRef = useRef(0);
   const [splashOpen, setSplashOpen] = useState<boolean>(() => {
     if (typeof initialSplashOpen === 'boolean') {
       return initialSplashOpen;
@@ -1962,6 +1967,33 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, []);
 
+  const applyStoredAppSettings = useCallback(() => {
+    const settings = readRestoredAppSettings();
+    // Invalidate any in-flight cache stats response so it cannot restore stale limits/usage.
+    cacheStatsRequestIdRef.current += 1;
+    setAutoCheckUpdate(settings.autoCheckUpdate);
+    setCacheLimitMb(settings.cacheLimitMb);
+    usePlayerStore.setState({
+      showLyricTranslation: settings.showLyricTranslation,
+      lyricOffsetSec: settings.lyricOffsetSec,
+    });
+    void audioEngine.setAudioCacheLimit(settings.cacheLimitMb);
+    return settings;
+  }, []);
+
+  // External backup imports (including A's window event) refresh App-owned cached settings immediately.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleBackupApplied = () => {
+      backupAppliedEventSeqRef.current += 1;
+      applyStoredAppSettings();
+    };
+    window.addEventListener(BACKUP_APPLIED_EVENT, handleBackupApplied);
+    return () => {
+      window.removeEventListener(BACKUP_APPLIED_EVENT, handleBackupApplied);
+    };
+  }, [applyStoredAppSettings]);
+
   useEffect(() => {
     void getRuntimeAppVersion().then((info) => {
       if (info.versionName) setAppVersion(info.versionName);
@@ -1969,20 +2001,16 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     let cancelled = false;
     let restorePromise = mirrorRestorePromiseRef.current;
     if (!restorePromise) {
+      mirrorRestoreStartSeqRef.current = backupAppliedEventSeqRef.current;
       restorePromise = restoreFromNativeMirrorIfEmpty().catch(() => false);
       mirrorRestorePromiseRef.current = restorePromise;
     }
     void restorePromise.then((restored) => {
       if (cancelled) return;
       if (restored) {
-        const settings = readRestoredAppSettings();
-        setAutoCheckUpdate(settings.autoCheckUpdate);
-        setCacheLimitMb(settings.cacheLimitMb);
-        usePlayerStore.setState({
-          showLyricTranslation: settings.showLyricTranslation,
-          lyricOffsetSec: settings.lyricOffsetSec,
-        });
-        void audioEngine.setAudioCacheLimit(settings.cacheLimitMb);
+        if (backupAppliedEventSeqRef.current === mirrorRestoreStartSeqRef.current) {
+          applyStoredAppSettings();
+        }
         setStatusMessage('已自动恢复本地账号与同步曲库');
       }
       mirrorReadyRef.current = true;
@@ -1994,7 +2022,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, [scheduleMirrorBackup, setStatusMessage]);
+  }, [applyStoredAppSettings, scheduleMirrorBackup, setStatusMessage]);
 
   // Debounced native mirror backup whenever accounts/playlists/albums/settings change
   useEffect(() => {
@@ -2030,13 +2058,23 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   // Refresh audio cache stats when opening audio settings or brand menu
   useEffect(() => {
+    cacheStatsRequestIdRef.current += 1;
+    const requestId = cacheStatsRequestIdRef.current;
     if (!audioSettingsOpen && !brandMenuOpen) return;
-    void audioEngine.getAudioCacheStats().then((stats) => {
-      setCacheUsedMb(stats.usedBytes / (1024 * 1024));
-      if (stats.limitBytes > 0) {
-        setCacheLimitMb(Math.round(stats.limitBytes / (1024 * 1024)));
-      }
-    });
+    let active = true;
+    void audioEngine
+      .getAudioCacheStats()
+      .then((stats) => {
+        if (!active || cacheStatsRequestIdRef.current !== requestId) return;
+        setCacheUsedMb(stats.usedBytes / (1024 * 1024));
+        if (stats.limitBytes > 0) {
+          setCacheLimitMb(Math.round(stats.limitBytes / (1024 * 1024)));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [audioSettingsOpen, brandMenuOpen]);
 
   // Update checker & installer handlers
@@ -2745,12 +2783,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           }
         }}
         onSetCacheLimitMb={(mb) => {
+          cacheStatsRequestIdRef.current += 1;
           saveJson('sharkwave:audioCacheLimitMb', mb);
           setCacheLimitMb(mb);
           void audioEngine.setAudioCacheLimit(mb);
           setStatusMessage(`音频缓存上限已设为 ${mb === 1024 ? '1 GB' : mb === 2048 ? '2 GB' : '512 MB'}`);
         }}
         onClearCache={() => {
+          cacheStatsRequestIdRef.current += 1;
           void audioEngine.clearAudioCache().then((ok) => {
             if (ok) {
               setCacheUsedMb(0);
