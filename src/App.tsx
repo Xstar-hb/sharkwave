@@ -24,6 +24,15 @@ import { StandbyClockOverlay } from './components/stage/StandbyClockOverlay';
 import { StartupSplashOverlay } from './components/stage/StartupSplashOverlay';
 import { APP_VERSION } from './lib/appMeta';
 import { extractAlbumAtmosphere } from './lib/albumAtmosphere';
+import {
+  AccountSyncGuard,
+  isSameAccountSession,
+  isSamePlatformAccount,
+  readRestoredAppSettings,
+  reconcilePlaylistResyncPlayback,
+  recordAutoSyncSuccess,
+  selectAutoSyncTargets,
+} from './lib/appSyncHelpers';
 import { warmDeckArtworks } from './lib/artworkDeckCache';
 import {
   extractArtworkDominantColor,
@@ -81,6 +90,8 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const colorFilter = useLibraryStore((s) => s.colorFilter);
   const activeIndex = useLibraryStore((s) => s.activeIndex);
   const gravitySwitchEnabled = useLibraryStore((s) => s.gravitySwitchEnabled);
+  const orientationLocked = useLibraryStore((s) => s.orientationLocked);
+  const wheelSoundEnabled = useLibraryStore((s) => s.wheelSoundEnabled);
   const searchOpen = useLibraryStore((s) => s.searchOpen);
   const pluginModalOpen = useLibraryStore((s) => s.pluginModalOpen);
   const queueOpen = useLibraryStore((s) => s.queueOpen);
@@ -171,6 +182,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   );
   const updateListenerCleanupRef = useRef<(() => void) | null>(null);
   const autoSyncStartedRef = useRef(false);
+  const accountSyncGuardRef = useRef<AccountSyncGuard | null>(null);
+  if (accountSyncGuardRef.current === null) {
+    accountSyncGuardRef.current = new AccountSyncGuard();
+  }
+  const mirrorRestorePromiseRef = useRef<Promise<boolean> | null>(null);
+  const mirrorReadyRef = useRef(false);
+  const mirrorPendingBackupRef = useRef(false);
+  const mirrorBackupTimerRef = useRef<number | null>(null);
   const [splashOpen, setSplashOpen] = useState<boolean>(() => {
     if (typeof initialSplashOpen === 'boolean') {
       return initialSplashOpen;
@@ -1270,15 +1289,15 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const handleResyncedPlaylist = useCallback(
     (card: AlbumCard) => {
       addOrUpdatePlaylist(card);
-      if (usePlayerStore.getState().currentCardId === card.id) {
-        const current = usePlayerStore.getState().currentTrack;
-        const nextIdx = current
-          ? card.tracks.findIndex((item) => item.id === current.id)
-          : -1;
-        usePlayerStore.setState({
-          queue: [...card.tracks],
-          queueIndex: card.tracks.length === 0 ? -1 : (nextIdx >= 0 ? nextIdx : 0),
-        });
+      const player = usePlayerStore.getState();
+      const playbackPatch = reconcilePlaylistResyncPlayback(card.id, card.tracks, {
+        currentCardId: player.currentCardId,
+        currentTrack: player.currentTrack,
+        queue: player.queue,
+        queueIndex: player.queueIndex,
+      });
+      if (playbackPatch) {
+        usePlayerStore.setState(playbackPatch);
       }
     },
     [addOrUpdatePlaylist],
@@ -1308,7 +1327,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handleAccountConnected = useCallback(
     (account: PlatformAccount, syncResult?: PlatformSyncResult) => {
-      setAccount(syncResult?.account ?? account);
+      const acceptedAccount = syncResult?.account ?? account;
+      const liveAccount = useAccountStore.getState().accounts[acceptedAccount.platform];
+      if (liveAccount && !isSamePlatformAccount(liveAccount, acceptedAccount)) {
+        return;
+      }
+      accountSyncGuardRef.current?.noteConnection(acceptedAccount);
+      setAccount(acceptedAccount);
       if (syncResult) {
         if (usePlayerStore.getState().currentTrack?.platform === 'demo') {
           playRequestIdRef.current += 1;
@@ -1325,13 +1350,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           });
           syncNativeQueueContext(true);
         }
-        syncPlatformLibrary(account.platform, syncResult.playlists, syncResult.albums);
+        syncPlatformLibrary(acceptedAccount.platform, syncResult.playlists, syncResult.albums);
         setActiveTab('albums');
         setStatusMessage(
-          `已同步 ${account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+          `已同步 ${acceptedAccount.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
         );
       } else {
-        setStatusMessage(`已连接 ${account.nickname}`);
+        setStatusMessage(`已连接 ${acceptedAccount.nickname}`);
       }
     },
     [setAccount, setActiveTab, setStatusMessage, syncNativeQueueContext, syncPlatformLibrary],
@@ -1339,6 +1364,17 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handleAccountSynced = useCallback(
     (syncResult: PlatformSyncResult) => {
+      const platform = syncResult.account.platform;
+      const liveAccount = useAccountStore.getState().accounts[platform];
+      if (!liveAccount || !isSameAccountSession(liveAccount, syncResult.account)) {
+        return;
+      }
+      const previousSyncedAt = liveAccount.lastSyncedAt ?? 0;
+      const nextSyncedAt = syncResult.account.lastSyncedAt ?? 0;
+      if (previousSyncedAt > 0 && nextSyncedAt > 0 && nextSyncedAt < previousSyncedAt) {
+        return;
+      }
+      accountSyncGuardRef.current?.noteExternalSyncApplied(syncResult.account);
       setAccount(syncResult.account);
       if (usePlayerStore.getState().currentTrack?.platform === 'demo') {
         playRequestIdRef.current += 1;
@@ -1369,6 +1405,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handleAccountLogout = useCallback(
     (platform: CloudPlatformId) => {
+      accountSyncGuardRef.current?.noteLogout(platform);
       void audioEngine.clearPlatformWebSession(platform);
       removeAccount(platform);
       removePlatformLibrary(platform);
@@ -1877,24 +1914,90 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   }, [shouldKeepScreenOn]);
 
   // Read runtime app version & auto-restore from native SharedPreferences mirror if WebView storage is empty
+  const scheduleMirrorBackup = useCallback(() => {
+    if (mirrorBackupTimerRef.current !== null) {
+      window.clearTimeout(mirrorBackupTimerRef.current);
+    }
+    mirrorBackupTimerRef.current = window.setTimeout(() => {
+      mirrorBackupTimerRef.current = null;
+      void syncBackupToNativeMirror();
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mirrorBackupTimerRef.current !== null) {
+        window.clearTimeout(mirrorBackupTimerRef.current);
+        mirrorBackupTimerRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     void getRuntimeAppVersion().then((info) => {
       if (info.versionName) setAppVersion(info.versionName);
     });
-    void restoreFromNativeMirrorIfEmpty().then((restored) => {
+    let cancelled = false;
+    let restorePromise = mirrorRestorePromiseRef.current;
+    if (!restorePromise) {
+      restorePromise = restoreFromNativeMirrorIfEmpty().catch(() => false);
+      mirrorRestorePromiseRef.current = restorePromise;
+    }
+    void restorePromise.then((restored) => {
+      if (cancelled) return;
       if (restored) {
+        const settings = readRestoredAppSettings();
+        setAutoCheckUpdate(settings.autoCheckUpdate);
+        setCacheLimitMb(settings.cacheLimitMb);
+        usePlayerStore.setState({
+          showLyricTranslation: settings.showLyricTranslation,
+          lyricOffsetSec: settings.lyricOffsetSec,
+        });
+        void audioEngine.setAudioCacheLimit(settings.cacheLimitMb);
         setStatusMessage('已自动恢复本地账号与同步曲库');
       }
+      mirrorReadyRef.current = true;
+      if (mirrorPendingBackupRef.current) {
+        mirrorPendingBackupRef.current = false;
+        scheduleMirrorBackup();
+      }
     });
-  }, [setStatusMessage]);
+    return () => {
+      cancelled = true;
+    };
+  }, [scheduleMirrorBackup, setStatusMessage]);
 
   // Debounced native mirror backup whenever accounts/playlists/albums/settings change
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void syncBackupToNativeMirror();
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [accounts, albums, audioEffects, playlists, plugins, quality, stageBackdropStyle, stagePlayerTheme]);
+    if (!mirrorReadyRef.current) {
+      mirrorPendingBackupRef.current = true;
+      return;
+    }
+    scheduleMirrorBackup();
+    return () => {
+      if (mirrorBackupTimerRef.current !== null) {
+        window.clearTimeout(mirrorBackupTimerRef.current);
+        mirrorBackupTimerRef.current = null;
+      }
+    };
+  }, [
+    accounts,
+    albums,
+    audioEffects,
+    autoCheckUpdate,
+    cacheLimitMb,
+    gravitySwitchEnabled,
+    lyricOffsetSec,
+    orientationLocked,
+    playlists,
+    plugins,
+    quality,
+    scheduleMirrorBackup,
+    showLyricTranslation,
+    stageBackdropStyle,
+    stagePlayerTheme,
+    wheelSoundEnabled,
+  ]);
 
   // Refresh audio cache stats when opening audio settings or brand menu
   useEffect(() => {
@@ -1992,53 +2095,75 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   // Startup session restoration & silent incremental sync of connected platforms
   useEffect(() => {
     if (import.meta.env.MODE === 'test' || splashOpen || autoSyncStartedRef.current) return;
-    autoSyncStartedRef.current = true;
     const timer = window.setTimeout(() => {
+      if (autoSyncStartedRef.current) return;
+      autoSyncStartedRef.current = true;
+      const guard = accountSyncGuardRef.current;
       const currentAccounts = useAccountStore.getState().accounts;
-      void restoreAllPlatformSessions(currentAccounts).then((restoredMap) => {
-        const expiredNames: string[] = [];
-        const nameMap: Record<CloudPlatformId, string> = {
-          netease: '网易云',
-          qq: 'QQ音乐',
-          kugou: '酷狗',
-        };
-        for (const [pid, updated] of Object.entries(restoredMap) as Array<
-          [CloudPlatformId, PlatformAccount | undefined]
-        >) {
-          if (!updated) continue;
-          useAccountStore.getState().setAccount(updated);
-          if (updated.authStatus === 'expired') {
-            expiredNames.push(nameMap[pid]);
-          }
-        }
-        if (expiredNames.length > 0) {
-          setStatusMessage(`${expiredNames.join(' / ')} 授权已过期，请在音源设置中重新登录`);
-        }
-
-        const lastSyncAt = loadJson<number>('sharkwave:lastAutoSyncAt', 0);
-        if (Date.now() - lastSyncAt < 15 * 60_000) return;
-
-        const latestAccounts = useAccountStore.getState().accounts;
-        const targets = (Object.values(latestAccounts) as PlatformAccount[]).filter(
-          (acc) =>
-            acc &&
-            acc.authStatus !== 'expired' &&
-            (acc.cookie || acc.token || acc.uid),
-        );
-        if (targets.length === 0) return;
-        saveJson('sharkwave:lastAutoSyncAt', Date.now());
-        void Promise.allSettled(
-          targets.map(async (acc) => {
-            const result = await syncPlatformAccount(acc);
-            if (result.playlists.length > 0 || result.albums.length > 0) {
-              useLibraryStore
-                .getState()
-                .syncPlatformLibrary(acc.platform, result.playlists, result.albums);
-              useAccountStore.getState().setAccount(result.account);
+      const restoreMarkers = guard?.captureSessionMarkers(currentAccounts) ?? {};
+      void restoreAllPlatformSessions(currentAccounts)
+        .then((restoredMap) => {
+          const expiredNames: string[] = [];
+          const nameMap: Record<CloudPlatformId, string> = {
+            netease: '网易云',
+            qq: 'QQ音乐',
+            kugou: '酷狗',
+          };
+          for (const [pid, updated] of Object.entries(restoredMap) as Array<
+            [CloudPlatformId, PlatformAccount | undefined]
+          >) {
+            if (!updated) continue;
+            if (
+              !guard?.isRestoredSessionCurrent(
+                pid,
+                restoreMarkers[pid],
+                useAccountStore.getState().accounts,
+              )
+            ) {
+              continue;
             }
-          }),
-        );
-      });
+            useAccountStore.getState().setAccount(updated);
+            if (updated.authStatus === 'expired') {
+              expiredNames.push(nameMap[pid]);
+            }
+          }
+          if (expiredNames.length > 0) {
+            setStatusMessage(`${expiredNames.join(' / ')} 授权已过期，请在音源设置中重新登录`);
+          }
+
+          const latestAccounts = useAccountStore.getState().accounts;
+          const targets = selectAutoSyncTargets(
+            Object.values(latestAccounts) as Array<PlatformAccount | undefined>,
+            Date.now(),
+          );
+          if (targets.length === 0) return;
+          void Promise.allSettled(
+            targets.map(async (acc) => {
+              if (!guard) return;
+              const token = guard.beginRequest(acc.platform, acc);
+              try {
+                const result = await syncPlatformAccount(acc);
+                const liveAccount = useAccountStore.getState().accounts[acc.platform];
+                if (!guard.isRequestCurrent(token)) return;
+                if (!liveAccount || !isSameAccountSession(liveAccount, result.account)) {
+                  return;
+                }
+                if (result.playlists.length > 0 || result.albums.length > 0) {
+                  useLibraryStore
+                    .getState()
+                    .syncPlatformLibrary(acc.platform, result.playlists, result.albums);
+                  useAccountStore.getState().setAccount(result.account);
+                }
+                recordAutoSyncSuccess(result.account);
+              } catch {
+                // Auto-sync failures must not start the per-account cooldown.
+              }
+            }),
+          );
+        })
+        .catch(() => {
+          // Session restoration failures must not start auto-sync cooldown either.
+        });
     }, 3200);
     return () => window.clearTimeout(timer);
   }, [setStatusMessage, splashOpen]);
