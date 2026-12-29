@@ -551,41 +551,41 @@ export function FullScreenStage({
               onPointerDown={keepDockAlive}
               onFocus={keepDockAlive}
               onKeyDown={keepDockAlive}
-              className="apple-liquid-dock flex h-[48px] w-[min(92vw,460px)] sm:w-[clamp(312px,52vw,500px)] items-center justify-between gap-2 px-3.5"
+              className="apple-liquid-dock stage-dock-expanded flex items-center justify-between gap-1.5 px-2.5"
             >
               <button
                 type="button"
                 aria-label="切换播放模式"
                 onClick={onCyclePlayMode}
                 className={[
-                  'apple-dock-btn relative z-10 h-7 w-7',
+                  'apple-dock-btn relative z-10 h-6 w-6',
                   playMode !== 'sequence' ? 'text-white' : 'text-white/64',
                 ].join(' ')}
               >
                 {playMode === 'loop-one' ? (
-                  <Repeat1 className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <Repeat1 className="h-3 w-3" strokeWidth={1.8} />
                 ) : playMode === 'shuffle' ? (
-                  <Shuffle className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <Shuffle className="h-3 w-3" strokeWidth={1.8} />
                 ) : (
-                  <Repeat className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <Repeat className="h-3 w-3" strokeWidth={1.8} />
                 )}
               </button>
 
-              <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2">
-                <span className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-white/18 bg-[#121318]">
+              <div className="relative z-10 flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="h-6 w-6 shrink-0 overflow-hidden rounded-[5px] border border-white/18 bg-[#121318]">
                   {coverSrc ? (
                     <img src={coverSrc} alt="" className="h-full w-full object-cover" />
                   ) : (
                     <span className="flex h-full w-full items-center justify-center text-white/45">
-                      <Disc3 className="h-4 w-4" />
+                      <Disc3 className="h-3.5 w-3.5" />
                     </span>
                   )}
                 </span>
                 <span className="min-w-0 flex-1 leading-tight">
-                  <span className="block truncate text-[11.5px] font-medium text-white/94">
+                  <span className="block truncate text-[10.5px] font-medium text-white/94">
                     {track?.title || 'SharkWave'}
                   </span>
-                  <span className="block truncate text-[9.5px] text-white/55">
+                  <span className="block truncate text-[8.5px] text-white/52">
                     {track?.artist || ''}
                   </span>
                 </span>
@@ -596,22 +596,22 @@ export function FullScreenStage({
                   type="button"
                   aria-label="上一首"
                   onClick={onPrev}
-                  className="apple-dock-btn h-8 w-8"
+                  className="apple-dock-btn h-6.5 w-6.5"
                 >
-                  <SkipBack className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
+                  <SkipBack className="h-3 w-3 fill-current" strokeWidth={1.8} />
                 </button>
 
                 <button
                   type="button"
                   aria-label={isPlaying ? '暂停' : '播放'}
                   onClick={onTogglePlay}
-                  className="apple-dock-btn h-8 w-8 bg-white/14 text-white hover:bg-white/24"
+                  className="apple-dock-btn h-7 w-7 bg-white/14 text-white hover:bg-white/24"
                 >
                   {isPlaying ? (
-                    <Pause className="h-3.5 w-3.5 fill-current" strokeWidth={1.6} />
+                    <Pause className="h-3 w-3 fill-current" strokeWidth={1.6} />
                   ) : (
                     <Play
-                      className="h-3.5 w-3.5 translate-x-[0.5px] fill-current"
+                      className="h-3 w-3 translate-x-[0.5px] fill-current"
                       strokeWidth={1.6}
                     />
                   )}
@@ -621,26 +621,26 @@ export function FullScreenStage({
                   type="button"
                   aria-label="下一首"
                   onClick={onNext}
-                  className="apple-dock-btn h-8 w-8"
+                  className="apple-dock-btn h-6.5 w-6.5"
                 >
-                  <SkipForward className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
+                  <SkipForward className="h-3 w-3 fill-current" strokeWidth={1.8} />
                 </button>
 
-                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-white/16" />
+                <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-white/16" />
 
                 <button
                   type="button"
                   aria-label="打开播放队列"
                   onClick={onOpenQueue}
-                  className="apple-dock-btn h-7 w-7 text-white/72 hover:text-white"
+                  className="apple-dock-btn h-6 w-6 text-white/72 hover:text-white"
                 >
-                  <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  <ListMusic className="h-3 w-3" strokeWidth={1.8} />
                 </button>
               </div>
 
               {/* GPU scaleX hairline timeline along bottom of expanded capsule */}
-              <div className="absolute inset-x-6 bottom-[2px] z-10 flex items-center">
-                <div className="pointer-events-none h-[2px] w-full overflow-hidden rounded-full bg-white/12">
+              <div className="absolute inset-x-5 bottom-[1.5px] z-10 flex items-center">
+                <div className="pointer-events-none h-[1.5px] w-full overflow-hidden rounded-full bg-white/12">
                   <div
                     className="h-full w-full rounded-full bg-white/85"
                     style={{
@@ -655,19 +655,19 @@ export function FullScreenStage({
           ) : (
             <div
               data-testid="stage-minimal-timeline"
-              className="apple-liquid-dock flex h-[32px] w-[clamp(204px,30vw,300px)] items-center gap-2 px-3"
+              className="apple-liquid-dock stage-dock-timeline flex items-center gap-1.5 px-2.5"
             >
-              <span className="relative z-10 w-8 shrink-0 text-right text-[9.5px] text-white/68 tabular-nums">
+              <span className="relative z-10 w-7 shrink-0 text-right text-[9px] text-white/66 tabular-nums">
                 {formatTime(clampedTime)}
               </span>
 
               <div className="relative z-10 flex flex-1 items-center">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 h-[2.5px] overflow-hidden rounded-full bg-white/20"
+                  className="pointer-events-none absolute inset-x-0 h-[2px] overflow-hidden rounded-full bg-white/20"
                 >
                   <div
-                    className="h-full w-full rounded-full bg-white/92 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+                    className="h-full w-full rounded-full bg-white/92 shadow-[0_0_5px_rgba(255,255,255,0.42)]"
                     style={{
                       transform: `scaleX(${(progressPct / 100).toFixed(4)})`,
                       transformOrigin: 'left center',
@@ -684,11 +684,11 @@ export function FullScreenStage({
                   value={safeDuration > 0 ? clampedTime : 0}
                   disabled={safeDuration <= 0}
                   onChange={(e) => onSeek(Number(e.target.value))}
-                  className="apple-scrub-range relative z-10 w-full disabled:opacity-40"
+                  className="apple-scrub-range apple-scrub-range--slim relative z-10 w-full disabled:opacity-40"
                 />
               </div>
 
-              <span className="relative z-10 w-8 shrink-0 text-left text-[9.5px] text-white/68 tabular-nums">
+              <span className="relative z-10 w-7 shrink-0 text-left text-[9px] text-white/66 tabular-nums">
                 {formatTime(safeDuration)}
               </span>
             </div>

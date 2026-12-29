@@ -2529,7 +2529,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       <StandbyClockOverlay
         open={standbyOpen}
-        track={currentTrack}
+        track={currentTrack ?? activeCard?.tracks?.[0] ?? null}
         dominantColor={stageDominantColor}
         rawLrc={activeRawLrc}
         isPlaying={isPlaying}
@@ -2539,6 +2539,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         onTogglePlay={handleDockTogglePlay}
         onPrev={handlePrev}
         onNext={handleNext}
+        onSeek={handleSeek}
       />
 
       {statusMessage && (
