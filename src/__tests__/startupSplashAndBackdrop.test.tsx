@@ -21,6 +21,11 @@ import { DEMO_ALBUMS } from '../data/demoLibrary';
 import * as httpBridge from '../plugins/httpBridge';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import {
+  getCanvasCalls,
+  getCanvasPixels,
+  getCanvasSurface,
+} from '../test/canvas2dStub';
 import type { AlbumCard } from '../types/music';
 
 function buildDeck(count: number): AlbumCard[] {
@@ -50,7 +55,6 @@ function buildDeck(count: number): AlbumCard[] {
 describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direct Login UI', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     vi.spyOn(audioEngine, 'loadAndPlay').mockResolvedValue(undefined);
     vi.spyOn(audioEngine, 'play').mockResolvedValue(undefined);
@@ -112,6 +116,31 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(enterBtn.className).toContain('pointer-events-auto');
     expect(rotorCanvas).toHaveClass('startup-vinyl-spin');
     expect(rotorCanvas).toHaveStyle({ animationPlayState: 'running' });
+    // Rotor painting is real drawing code on the recording Canvas 2D surface.
+    const rotorCanvasEl = rotorCanvas as HTMLCanvasElement;
+    expect(rotorCanvasEl.width).toBe(720);
+    expect(rotorCanvasEl.height).toBe(720);
+    expect(getCanvasSurface(rotorCanvasEl)).toBeDefined();
+    const rotorCalls = getCanvasCalls(rotorCanvasEl);
+    expect(rotorCalls[0]).toMatchObject({ name: 'clearRect', args: [0, 0, 720, 720] });
+    expect(getCanvasCalls(rotorCanvasEl, 'createRadialGradient')).toHaveLength(1);
+    expect(getCanvasCalls(rotorCanvasEl, 'createRadialGradient')[0].args).toEqual([
+      360,
+      360,
+      720 * 0.14,
+      360,
+      360,
+      360,
+    ]);
+    expect(getCanvasCalls(rotorCanvasEl, 'moveTo')).toEqual([
+      expect.objectContaining({ args: [360, 360] }),
+    ]);
+    expect(getCanvasCalls(rotorCanvasEl, 'lineTo')).toHaveLength(23);
+    expect(
+      getCanvasCalls(rotorCanvasEl, 'arc').some(
+        (call) => JSON.stringify(call.args) === JSON.stringify([360, 360, 720 * 0.145, 0, Math.PI * 2]),
+      ),
+    ).toBe(true);
 
     // Double clicking triggers cancelStartupHaptics and invokes onEnter strictly once
     fireEvent.click(enterBtn);
@@ -130,9 +159,14 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     fireEvent.error(screen.getByTestId('startup-splash-video'));
     const enterBtn = screen.getByTestId('startup-enter-btn');
     expect(enterBtn).not.toBeDisabled();
-    expect(screen.getByTestId('startup-vinyl-rotor')).toHaveStyle({
+    const rotorCanvas = screen.getByTestId('startup-vinyl-rotor');
+    expect(rotorCanvas).toHaveStyle({
       animationPlayState: 'running',
     });
+    expect(getCanvasSurface(rotorCanvas as HTMLCanvasElement)).toBeDefined();
+    expect(getCanvasCalls(rotorCanvas as HTMLCanvasElement, 'fillRect')).toContainEqual(
+      expect.objectContaining({ args: [0, 0, 720, 720], fillStyle: '#000000' }),
+    );
 
     fireEvent.keyDown(window, { key: 'Enter' });
     act(() => {
@@ -188,6 +222,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
 
     const backdrop = screen.getByTestId('fluid-ripple-backdrop');
     expect(backdrop).toHaveAttribute('data-motion-state', 'running');
+    expect(container.querySelector('canvas')).toBeNull();
     expect(container.querySelector('.fluid-mesh-orbit-a')).toBeInTheDocument();
     expect(container.querySelector('.fluid-mesh-orbit-b')).toBeInTheDocument();
     expect(container.querySelector('.fluid-aurora-glide-a')).toBeInTheDocument();
@@ -220,6 +255,44 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(screen.getByTestId('water-ripple-layer')).toBeInTheDocument();
     expect(screen.getByTestId('water-ripple-canvas')).toBeInTheDocument();
     expect(container.querySelectorAll('.water-ripple-ring')).toHaveLength(0);
+
+    const causticCanvas = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
+    expect(causticCanvas.width).toBe(240);
+    expect(causticCanvas.height).toBe(135);
+    expect(getCanvasSurface(causticCanvas)).toBeDefined();
+    expect(getCanvasCalls(causticCanvas, 'createImageData')).toEqual([
+      expect.objectContaining({ args: [240, 135] }),
+    ]);
+    const initialFrames = getCanvasCalls(causticCanvas, 'putImageData');
+    expect(initialFrames).toHaveLength(1);
+    expect(initialFrames[0].args.slice(1)).toEqual([0, 0]);
+    expect(initialFrames[0].args[0]).toMatchObject({ width: 240, height: 135 });
+
+    const pixels = getCanvasPixels(causticCanvas);
+    expect(pixels).toHaveLength(240 * 135 * 4);
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    const colors = new Set<number>();
+    for (let i = 0; i < pixels.length; i += 4) {
+      expect(pixels[i + 3]).toBe(255);
+      sumR += pixels[i];
+      sumG += pixels[i + 1];
+      sumB += pixels[i + 2];
+      colors.add((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
+    }
+    const pixelCount = pixels.length / 4;
+    expect(colors.size).toBeGreaterThan(32);
+    // Album teal #2c7a8c must dominate the rendered fluid plumes.
+    expect(sumG / pixelCount).toBeGreaterThan(sumR / pixelCount);
+    expect(sumB / pixelCount).toBeGreaterThan(sumR / pixelCount);
+
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    const animatedFrames = getCanvasCalls(causticCanvas, 'putImageData');
+    expect(animatedFrames.length).toBeGreaterThan(initialFrames.length);
+    expect(getCanvasPixels(causticCanvas)).not.toEqual(pixels);
   });
 
   it('CoverFlowStage keeps slot stability across steps and restores valid img.src after empty deck transition', () => {
@@ -457,7 +530,22 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
       getContext: vi.fn(() => fallbackMock.ctx),
     } as unknown as HTMLCanvasElement;
     expect(paintHalfVinylRotor(canvasFallback, null)).toBe(false);
+    expect(canvasFallback.width).toBe(720);
+    expect(canvasFallback.height).toBe(720);
+    expect(fallbackMock.ctx.clearRect).toHaveBeenCalledWith(0, 0, 720, 720);
+    expect(fallbackMock.ctx.createRadialGradient).toHaveBeenCalledWith(
+      360,
+      360,
+      720 * 0.14,
+      360,
+      360,
+      360,
+    );
     expect(fallbackMock.fillRect).toHaveBeenCalledWith(0, 0, 720, 720);
+    expect(fallbackMock.ctx.moveTo).toHaveBeenCalledWith(360, 360);
+    expect(fallbackMock.ctx.lineTo).toHaveBeenCalledTimes(23);
+    expect(fallbackMock.ctx.arc).toHaveBeenCalledWith(360, 360, 720 * 0.145, 0, Math.PI * 2);
+    expect(fallbackMock.ctx.putImageData).not.toHaveBeenCalled();
 
     const errMock = makeMockCtx(true);
     const canvasWithVideo = {
@@ -473,7 +561,21 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     } as unknown as HTMLVideoElement;
     expect(paintHalfVinylRotor(canvasWithVideo, settledVideo)).toBe(false);
     expect(errMock.drawImage).toHaveBeenCalledTimes(1);
+    expect(errMock.drawImage).toHaveBeenCalledWith(
+      settledVideo,
+      3840 * (52.583 / 100),
+      2160 * (36.921 / 100) - 2160 * (27.894 / 100),
+      3840 * (17.344 / 100),
+      2160 * (27.894 / 100) * 2,
+      360,
+      0,
+      360,
+      720,
+    );
+    expect(errMock.ctx.getImageData).toHaveBeenCalledWith(0, 0, 720, 720);
     expect(errMock.fillRect).toHaveBeenCalledTimes(2);
+    expect(errMock.fillRect).toHaveBeenNthCalledWith(1, 0, 0, 720, 720);
+    expect(errMock.fillRect).toHaveBeenNthCalledWith(2, 0, 0, 720, 720);
 
     const { container } = render(<StartupSplashOverlay open={true} onEnter={vi.fn()} />);
     const ringA = container.querySelector('.startup-stardust-orbit-a') as HTMLElement | null;
