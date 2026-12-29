@@ -1,10 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StandbyClockOverlay } from '../components/stage/StandbyClockOverlay';
+import { PaletteRadioView } from '../components/stage/PaletteRadioView';
+import { DEMO_ALBUMS } from '../data/demoLibrary';
 import {
   DEFAULT_ATMOSPHERE,
   deriveAtmosphereFromHex,
   extractAtmosphereFromPixels,
+  hexToRgbTuple,
   hexWithAlpha,
 } from '../lib/albumAtmosphere';
 import { buildVinylSheenGradient } from '../lib/vinylSurfaceRenderer';
@@ -194,5 +197,51 @@ describe('Vinyl Ambient Lock Screen, NetEase Sync & Balanced Atmosphere', () => 
     expect(card.title).toBe('春风精选');
     expect(card.tracks).toHaveLength(1);
     expect(card.tracks[0].title).toBe('流年似水');
+  });
+
+  it('extractAtmosphereFromPixels picks central lavender portrait over dark muddy olive shadows', () => {
+    // 16x16 grid: outer dark muddy olive-brown background (46, 48, 30) + central lavender portrait (186, 174, 214)
+    const side = 16;
+    const pixels = new Uint8ClampedArray(side * side * 4);
+    for (let y = 0; y < side; y += 1) {
+      for (let x = 0; x < side; x += 1) {
+        const idx = (y * side + x) * 4;
+        const inCenter = x >= 4 && x <= 11 && y >= 4 && y <= 11;
+        pixels[idx] = inCenter ? 186 : 46;
+        pixels[idx + 1] = inCenter ? 174 : 48;
+        pixels[idx + 2] = inCenter ? 214 : 30;
+        pixels[idx + 3] = 255;
+      }
+    }
+    const atm = extractAtmosphereFromPixels(pixels);
+    expect(atm.isMonochrome).toBe(false);
+    const [sr, sg, sb] = hexToRgbTuple(atm.sheen);
+    // Must be lavender/violet (blue & red dominate green), NEVER olive-green (sg > sb)
+    expect(sb).toBeGreaterThan(sg);
+    expect(sr).toBeGreaterThan(sg - 6);
+  });
+
+  it('PaletteRadioView renders symmetric 2-column hue-tinted action buttons without harsh white bg', () => {
+    const onPlayAll = vi.fn();
+    render(
+      <PaletteRadioView
+        cards={DEMO_ALBUMS}
+        allCards={DEMO_ALBUMS}
+        activeColor="ocean"
+        currentCardId={null}
+        isPlaying={false}
+        onSelectColor={vi.fn()}
+        onPlayCard={vi.fn()}
+        onPlayAllColorCards={onPlayAll}
+      />,
+    );
+
+    const actionGrid = screen.getByTestId('palette-action-grid');
+    expect(actionGrid.className).toContain('grid-cols-2');
+    const buttons = actionGrid.querySelectorAll('button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].className).not.toContain('bg-white');
+    fireEvent.click(buttons[0]);
+    expect(onPlayAll).toHaveBeenCalledTimes(1);
   });
 });

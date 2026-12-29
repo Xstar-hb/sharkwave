@@ -21,6 +21,7 @@ import {
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime, getQualityBadge } from '../../lib/platformMeta';
+import { useDecodedArtwork } from '../../lib/useDecodedArtwork';
 import { usePlayerStore, type SleepTimerMode } from '../../store/usePlayerStore';
 import type {
   AudioQuality,
@@ -199,6 +200,7 @@ export function FullScreenStage({
   const activeLyricLine =
     activeLyricIdx >= 0 ? lyricLines[activeLyricIdx] : lyricLines[0] ?? null;
 
+  const decodedCoverSrc = useDecodedArtwork(track?.artwork, false);
   if (!open) {
     return null;
   }
@@ -207,7 +209,7 @@ export function FullScreenStage({
     albumTracks.length > 0 ? albumTracks : track ? [track] : [];
   const progressPct =
     safeDuration > 0 ? Math.min(100, Math.max(0, (clampedTime / safeDuration) * 100)) : 0;
-  const coverSrc = getOptimizedArtworkUrl(track?.artwork, 480);
+  const coverSrc = decodedCoverSrc || getOptimizedArtworkUrl(track?.artwork, 300);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     const target = e.target as HTMLElement | null;

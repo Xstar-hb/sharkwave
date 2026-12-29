@@ -25,8 +25,9 @@ export function getCachedArtworkDominantColor(artworkUrl: string | undefined): s
 }
 
 /**
- * Extracts a vivid representative color from an artwork URL/dataURI.
- * Uses `sampleArtworkPixels` so external NetEase/QQ/KuGou CDNs bypass WebView CORS cleanly.
+ * Extracts a true perceptual representative color from an artwork URL/dataURI.
+ * Uses true RGB chroma + center-focal weighting so dark muddy shadow corners
+ * never distort pastel/portrait covers.
  */
 export async function extractArtworkDominantColor(
   artworkUrl: string | undefined,
@@ -40,17 +41,21 @@ export async function extractArtworkDominantColor(
     return cached;
   }
 
-  const data = await sampleArtworkPixels(artworkUrl, 24);
+  const size = 28;
+  const data = await sampleArtworkPixels(artworkUrl, size);
   if (!data) {
     return fallbackColor;
   }
 
-  let rSum = 0;
-  let gSum = 0;
-  let bSum = 0;
-  let weightSum = 0;
+  const sectors = Array.from({ length: 12 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+  let neutralR = 0;
+  let neutralG = 0;
+  let neutralB = 0;
+  let neutralW = 0;
 
-  for (let i = 0; i < data.length; i += 4) {
+  const pixelCount = Math.floor(data.length / 4);
+  for (let p = 0; p < pixelCount; p += 1) {
+    const i = p * 4;
     const a = data[i + 3];
     if (a < 180) continue;
     const r = data[i];
@@ -58,22 +63,73 @@ export async function extractArtworkDominantColor(
     const b = data[i + 2];
     const max = Math.max(r, g, b);
     const min = Math.min(r, g, b);
-    const sat = max === 0 ? 0 : (max - min) / max;
-    const luma = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-    if (luma < 0.07 || luma > 0.94) continue;
+    const chroma = (max - min) / 255;
+    const l = (max + min) / 510;
+    if (l < 0.06 || l > 0.95) continue;
 
-    const weight = 0.25 + sat * sat * 3.5;
-    rSum += r * weight;
-    gSum += g * weight;
-    bSum += b * weight;
-    weightSum += weight;
+    const px = (p % size) / size;
+    const py = Math.floor(p / size) / size;
+    const spatial = 1.3 - 0.5 * Math.min(1, Math.hypot(px - 0.5, py - 0.5) * 1.45);
+
+    neutralW += spatial;
+    neutralR += r * spatial;
+    neutralG += g * spatial;
+    neutralB += b * spatial;
+
+    if (chroma < 0.055 || (l < 0.2 && chroma < 0.145) || (l > 0.91 && chroma < 0.12)) {
+      continue;
+    }
+
+    let h = 0;
+    const d = max - min;
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+
+    const vis = Math.sin(Math.PI * Math.max(0.1, Math.min(0.9, l)));
+    const vote = spatial * vis * (0.15 + Math.pow(chroma, 1.3) * 4.2);
+    const idx = Math.floor(((h % 360) + 360) % 360 / 30) % 12;
+    sectors[idx].w += vote;
+    sectors[idx].r += r * vote;
+    sectors[idx].g += g * vote;
+    sectors[idx].b += b * vote;
   }
 
-  if (weightSum <= 0) {
-    return fallbackColor;
+  let bestIdx = 0;
+  let bestScore = 0;
+  for (let i = 0; i < 12; i += 1) {
+    const score =
+      sectors[i].w +
+      (sectors[(i + 11) % 12].w + sectors[(i + 1) % 12].w) * 0.25;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
   }
 
-  const hex = `#${toHex(rSum / weightSum)}${toHex(gSum / weightSum)}${toHex(bSum / weightSum)}`;
-  setCachedColor(artworkUrl, hex);
-  return hex;
+  if (bestScore > 0) {
+    let w = 0;
+    let rS = 0;
+    let gS = 0;
+    let bS = 0;
+    for (const off of [-1, 0, 1]) {
+      const s = sectors[(bestIdx + off + 12) % 12];
+      const f = off === 0 ? 1 : 0.45;
+      w += s.w * f;
+      rS += s.r * f;
+      gS += s.g * f;
+      bS += s.b * f;
+    }
+    const hex = `#${toHex(rS / w)}${toHex(gS / w)}${toHex(bS / w)}`;
+    setCachedColor(artworkUrl, hex);
+    return hex;
+  }
+
+  if (neutralW > 0) {
+    const hex = `#${toHex(neutralR / neutralW)}${toHex(neutralG / neutralW)}${toHex(neutralB / neutralW)}`;
+    setCachedColor(artworkUrl, hex);
+    return hex;
+  }
+
+  return fallbackColor;
 }

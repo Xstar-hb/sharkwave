@@ -1,6 +1,6 @@
 import { Disc3, Loader2, Play, Star } from 'lucide-react';
-import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { formatTime } from '../../lib/platformMeta';
+import { useDecodedArtwork } from '../../lib/useDecodedArtwork';
 import type { StagePlayerTheme, Track } from '../../types/music';
 
 interface VinylTurntableCenterProps {
@@ -60,7 +60,7 @@ export function VinylTurntableCenter({
   const brightR = Math.min(255, Math.round(r * 1.25 + 48));
   const brightG = Math.min(255, Math.round(g * 1.25 + 48));
   const brightB = Math.min(255, Math.round(b * 1.25 + 48));
-  const coverSrc = getOptimizedArtworkUrl(track?.artwork || albumTracks[0]?.artwork, 500);
+  const coverSrc = useDecodedArtwork(track?.artwork || albumTracks[0]?.artwork, true);
   const totalSec = albumTracks.reduce((sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0), 0);
 
   return (

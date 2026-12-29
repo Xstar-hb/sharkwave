@@ -1,5 +1,5 @@
 import type { AlbumCard } from '../types/music';
-import { buildFallbackCoverSvgDataUri } from './artworkDeckCache';
+import { buildFallbackCoverSvgDataUri, getVerifiedArtworkSrc } from './artworkDeckCache';
 import { getOptimizedArtworkUrl } from './artworkUrl';
 
 export const MAX_VISIBLE_OFFSET = 8;
@@ -181,11 +181,17 @@ export function syncSingleLeafPool({
     const el = slotEls[freeSlot];
     const card = cards[cardIdx];
     if (el && card) {
-      const nextSrc =
-        getOptimizedArtworkUrl(card.artwork, 300) ||
-        buildFallbackCoverSvgDataUri(card.dominantColor, card.title);
+      const fallbackSvg = buildFallbackCoverSvgDataUri(card.dominantColor, card.title);
+      const optThumb = getOptimizedArtworkUrl(card.artwork, 300);
+      const nextSrc = (optThumb ? getVerifiedArtworkSrc(optThumb) ?? optThumb : '') || fallbackSvg;
       if (!el.getAttribute('src') || slotSrcCache[freeSlot] !== nextSrc) {
         slotSrcCache[freeSlot] = nextSrc;
+        el.onerror = () => {
+          if (slotSrcCache[freeSlot] !== fallbackSvg) {
+            slotSrcCache[freeSlot] = fallbackSvg;
+            el.src = fallbackSvg;
+          }
+        };
         el.src = nextSrc;
       }
       if (!isReflection) {

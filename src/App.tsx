@@ -23,6 +23,8 @@ import { PaletteRadioView } from './components/stage/PaletteRadioView';
 import { StandbyClockOverlay } from './components/stage/StandbyClockOverlay';
 import { StartupSplashOverlay } from './components/stage/StartupSplashOverlay';
 import { APP_VERSION } from './lib/appMeta';
+import { extractAlbumAtmosphere } from './lib/albumAtmosphere';
+import { warmDeckArtworks } from './lib/artworkDeckCache';
 import {
   extractArtworkDominantColor,
   getCachedArtworkDominantColor,
@@ -339,28 +341,33 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [activeCard?.artwork, activeCard?.dominantColor]);
 
-  // Sample true dominant color for Fig 3/Fig 4 Vinyl turntable & fluid ripple backdrop
+  // Pre-warm active track's 300px cover, perceptual dominant color, and Lock Screen atmosphere immediately
   useEffect(() => {
     let cancelled = false;
     const art = currentTrack?.artwork;
     const fallback = currentTrack?.dominantColor ?? currentCard?.dominantColor ?? '#2f5f66';
-    if (!lyricsOpen || !art) {
+    if (!art) {
       setStageCoverColor(null);
       return;
     }
+    const stopWarm = warmDeckArtworks([art], 0);
+    void extractAlbumAtmosphere(art);
     const cached = getCachedArtworkDominantColor(art);
     if (cached) {
       setStageCoverColor(cached);
-      return;
+      return () => {
+        cancelled = true;
+        stopWarm();
+      };
     }
-    setStageCoverColor(fallback);
     void extractArtworkDominantColor(art, fallback).then((hex) => {
       if (!cancelled) setStageCoverColor(hex);
     });
     return () => {
       cancelled = true;
+      stopWarm();
     };
-  }, [currentCard?.dominantColor, currentTrack?.artwork, currentTrack?.dominantColor, lyricsOpen]);
+  }, [currentCard?.dominantColor, currentTrack?.artwork, currentTrack?.dominantColor]);
 
   // Sample true dominant color for Fig 2 Album Detail fluid ripple backdrop
   useEffect(() => {

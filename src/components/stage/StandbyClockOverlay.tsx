@@ -8,9 +8,11 @@ import {
   hexWithAlpha,
   type AlbumAtmosphere,
 } from '../../lib/albumAtmosphere';
+import { getCachedArtworkDominantColor } from '../../lib/artworkColor';
 import { fetchCorsFreeArtworkDataUrl } from '../../lib/artworkPixels';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { formatTime } from '../../lib/platformMeta';
+import { useDecodedArtwork } from '../../lib/useDecodedArtwork';
 import { paintAlbumCloudAttachment } from '../../lib/vinylCloudAttachment';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import type { Track } from '../../types/music';
@@ -165,7 +167,8 @@ const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
       });
 
     void (async () => {
-      const sampleUrl = getOptimizedArtworkUrl(artworkUrl, 360);
+      // Reuse warm 300px cache tier so cloud overlay renders immediately without opening a cold 360px stream
+      const sampleUrl = getOptimizedArtworkUrl(artworkUrl, 300);
       if (sampleUrl.startsWith('data:') || sampleUrl.startsWith('blob:')) {
         const img = await loadImg(sampleUrl, false);
         paintWithImg(img);
@@ -173,7 +176,7 @@ const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
       }
       let img = await loadImg(sampleUrl, true);
       if (!img && !cancelled) {
-        const dataUrl = await fetchCorsFreeArtworkDataUrl(artworkUrl, 360);
+        const dataUrl = await fetchCorsFreeArtworkDataUrl(artworkUrl, 300);
         if (dataUrl && !cancelled) {
           img = await loadImg(dataUrl, false);
         }
@@ -213,51 +216,75 @@ export function StandbyClockOverlay({
   const [drift, setDrift] = useState({ x: 0, y: 0 });
   const hideTimerRef = useRef<number | null>(null);
 
-  const artworkLarge = getOptimizedArtworkUrl(track?.artwork, 800);
-  const artworkThumb = getOptimizedArtworkUrl(track?.artwork, 160);
+  const rawArtwork = track?.artwork?.trim() || '';
+  const artworkHero = useDecodedArtwork(rawArtwork, true);
+  const artworkThumb = useDecodedArtwork(rawArtwork, false);
 
-  // Dual-layer artwork crossfade for smooth 950ms album transitions
-  const [coverLayers, setCoverLayers] = useState<[string, string]>([artworkLarge, artworkLarge]);
+  // Dual-layer artwork crossfade using 100% decoded sources (never shows half-black streaming JPEGs)
+  const [coverLayers, setCoverLayers] = useState<[string, string]>([artworkHero, artworkHero]);
   const [activeCoverIdx, setActiveCoverIdx] = useState<0 | 1>(0);
-  const lastCoverRef = useRef<string>(artworkLarge);
+  const lastCoverRef = useRef<string>(artworkHero);
 
   useEffect(() => {
-    if (artworkLarge === lastCoverRef.current) return;
-    lastCoverRef.current = artworkLarge;
+    if (!artworkHero || artworkHero === lastCoverRef.current) return;
+    const prevWasEmpty = !lastCoverRef.current;
+    lastCoverRef.current = artworkHero;
+    if (prevWasEmpty) {
+      setCoverLayers([artworkHero, artworkHero]);
+      setActiveCoverIdx(0);
+      return;
+    }
     setActiveCoverIdx((prev) => {
       const next: 0 | 1 = prev === 0 ? 1 : 0;
       setCoverLayers((layers) => {
         const copy: [string, string] = [layers[0], layers[1]];
-        copy[next] = artworkLarge;
+        copy[next] = artworkHero;
         return copy;
       });
       return next;
     });
-  }, [artworkLarge]);
+  }, [artworkHero]);
 
-  // Balanced Dynamic Album Atmosphere (CORS-proof true cover extraction + cache)
-  const [atmosphere, setAtmosphere] = useState<AlbumAtmosphere>(() => {
+  // Balanced Dynamic Album Atmosphere: only trusts real extracted colors, never fake title-hash swatches
+  const resolveInitialAtmosphere = (): AlbumAtmosphere => {
     if (!open) return DEFAULT_ATMOSPHERE;
-    return getCachedAlbumAtmosphere(artworkLarge) ?? deriveAtmosphereFromHex(dominantColor);
-  });
+    if (!rawArtwork) return deriveAtmosphereFromHex(dominantColor);
+    const cachedAtm = getCachedAlbumAtmosphere(rawArtwork);
+    if (cachedAtm) return cachedAtm;
+    const cachedRealHex = getCachedArtworkDominantColor(rawArtwork);
+    if (cachedRealHex) return deriveAtmosphereFromHex(cachedRealHex);
+    if (rawArtwork.startsWith('data:')) return deriveAtmosphereFromHex(dominantColor);
+    return DEFAULT_ATMOSPHERE;
+  };
+
+  const [atmosphere, setAtmosphere] = useState<AlbumAtmosphere>(resolveInitialAtmosphere);
 
   useEffect(() => {
     if (!open) return;
+    if (!rawArtwork) {
+      setAtmosphere(deriveAtmosphereFromHex(dominantColor));
+      return;
+    }
     let cancelled = false;
-    const cached = getCachedAlbumAtmosphere(artworkLarge);
+    const cached = getCachedAlbumAtmosphere(rawArtwork);
     if (cached) {
       setAtmosphere(cached);
       return;
     }
-    setAtmosphere(deriveAtmosphereFromHex(dominantColor));
+    const verifiedHex = getCachedArtworkDominantColor(rawArtwork);
+    if (verifiedHex) {
+      setAtmosphere(deriveAtmosphereFromHex(verifiedHex));
+    } else if (rawArtwork.startsWith('data:')) {
+      setAtmosphere(deriveAtmosphereFromHex(dominantColor));
+    }
 
-    void extractAlbumAtmosphere(artworkLarge, dominantColor).then((resolved) => {
+    void extractAlbumAtmosphere(rawArtwork, verifiedHex ?? undefined).then((resolved) => {
       if (!cancelled) setAtmosphere(resolved);
     });
     return () => {
       cancelled = true;
     };
-  }, [artworkLarge, dominantColor, open]);
+  }, [dominantColor, open, rawArtwork]);
 
   // Minute-granularity clock check (only triggers state change when minute actually changes!)
   useEffect(() => {
@@ -372,7 +399,7 @@ export function StandbyClockOverlay({
       </div>
 
       {/* Layer 2.5: Cloud-shaped album & vapour wisps clinging OVER the vinyl's overlapping grooves */}
-      <LockscreenAlbumCloudBridge artworkUrl={artworkLarge} atmosphere={atmosphere} />
+      <LockscreenAlbumCloudBridge artworkUrl={rawArtwork} atmosphere={atmosphere} />
 
       {/* Layer 3: Single GPU-isolated Editorial Foreground (zero duplicate player blocks, zero flicker) */}
       <div

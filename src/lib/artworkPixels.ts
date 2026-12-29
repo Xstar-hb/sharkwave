@@ -124,12 +124,13 @@ export async function sampleArtworkPixels(
     return decodeImageSourceToPixels(trimmed, size, false);
   }
 
-  const sampleSrc = getOptimizedArtworkUrl(trimmed, 96);
+  // Reuse canonical 300px tier so pixel sampling hits the warm CoverFlow HTTP cache in 0ms
+  const sampleSrc = getOptimizedArtworkUrl(trimmed, 300);
   const directPixels = await decodeImageSourceToPixels(sampleSrc, size, true);
   if (directPixels) return directPixels;
 
   // Fallback for NetEase / QQ / KuGou CDNs lacking Access-Control-Allow-Origin in WebView
-  const dataUrl = await fetchCorsFreeArtworkDataUrl(trimmed, 96);
+  const dataUrl = await fetchCorsFreeArtworkDataUrl(trimmed, 300);
   if (!dataUrl) return null;
   return decodeImageSourceToPixels(dataUrl, size, false);
 }

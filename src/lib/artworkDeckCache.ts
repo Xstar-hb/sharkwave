@@ -5,22 +5,23 @@ const MAX_FALLBACK_CACHE = 80;
 
 const WARM_IMAGE_LRU = new Map<string, HTMLImageElement>();
 const MAX_WARM_CACHE = 160;
-const ARTWORK_CACHE_NAME = 'sharkwave-artwork-v1';
 
-function prefetchToCacheStorage(url: string): void {
-  if (typeof caches === 'undefined' || typeof fetch !== 'function') return;
-  if (!/^https?:\/\//i.test(url)) return;
-  void caches
-    .open(ARTWORK_CACHE_NAME)
-    .then(async (cache) => {
-      const existing = await cache.match(url);
-      if (existing) return;
-      const resp = await fetch(url, { mode: 'no-cors' });
-      await cache.put(url, resp);
-    })
-    .catch(() => {
-      // Ignore quota or offline prefetch errors
-    });
+/** URLs verified 100% loaded & decoded (maps requested URL -> safe displayable URL or dataURI) */
+const VERIFIED_ARTWORK_SRC = new Map<string, string>();
+const MAX_VERIFIED_CACHE = 240;
+
+export function getVerifiedArtworkSrc(url: string | undefined): string | null {
+  if (!url) return null;
+  return VERIFIED_ARTWORK_SRC.get(url) ?? null;
+}
+
+export function markVerifiedArtworkSrc(keyUrl: string, resolvedSrc: string): void {
+  if (!keyUrl || !resolvedSrc) return;
+  if (VERIFIED_ARTWORK_SRC.size >= MAX_VERIFIED_CACHE) {
+    const oldest = VERIFIED_ARTWORK_SRC.keys().next().value;
+    if (oldest !== undefined) VERIFIED_ARTWORK_SRC.delete(oldest);
+  }
+  VERIFIED_ARTWORK_SRC.set(keyUrl, resolvedSrc);
 }
 
 /**
@@ -63,24 +64,45 @@ export function buildFallbackCoverSvgDataUri(dominantColor: string, title: strin
 }
 
 /**
- * Gently preloads and decodes optimized deck thumbnails in staggered small batches
- * so rapid scrolling along an 80-card shelf never flashes unloaded frames or spikes decode CPU.
+ * Gently pre-warms nearby 300px thumbnails expanding outward from `centerIndex`
+ * with strictly bounded concurrency (max 2 inflight sockets, max 24 nearby cards).
+ *
+ * Prevents flooding Android WebView's 6-socket-per-host pool on 90+ album libraries,
+ * eliminating half-black progressive JPEG scanline stalls during active playback.
  */
-export function warmDeckArtworks(rawUrls: Array<string | undefined>): () => void {
+export function warmDeckArtworks(
+  rawUrls: Array<string | undefined>,
+  centerIndex = 0,
+): () => void {
   if (typeof Image === 'undefined' || rawUrls.length === 0) {
     return () => {};
   }
 
+  const orderedRaw: Array<string | undefined> = [];
+  const total = rawUrls.length;
+  const safeCenter = Math.max(0, Math.min(total - 1, Math.floor(centerIndex) || 0));
+  orderedRaw.push(rawUrls[safeCenter]);
+  for (let offset = 1; offset < total && orderedRaw.length < 28; offset += 1) {
+    const right = (safeCenter + offset) % total;
+    const left = (safeCenter - offset + total) % total;
+    orderedRaw.push(rawUrls[right]);
+    if (left !== right && orderedRaw.length < 28) {
+      orderedRaw.push(rawUrls[left]);
+    }
+  }
+
   const queue: string[] = [];
   const seen = new Set<string>();
-  for (const raw of rawUrls) {
+  for (const raw of orderedRaw) {
     const opt = getOptimizedArtworkUrl(raw, 300);
     if (!opt || opt.startsWith('data:') || seen.has(opt)) continue;
     seen.add(opt);
-    const existing = WARM_IMAGE_LRU.get(opt);
-    if (existing) {
-      WARM_IMAGE_LRU.delete(opt);
-      WARM_IMAGE_LRU.set(opt, existing);
+    if (VERIFIED_ARTWORK_SRC.has(opt) || WARM_IMAGE_LRU.has(opt)) {
+      const existing = WARM_IMAGE_LRU.get(opt);
+      if (existing) {
+        WARM_IMAGE_LRU.delete(opt);
+        WARM_IMAGE_LRU.set(opt, existing);
+      }
       continue;
     }
     queue.push(opt);
@@ -91,38 +113,51 @@ export function warmDeckArtworks(rawUrls: Array<string | undefined>): () => void
   }
 
   let cancelled = false;
-  let timerId: number | null = null;
   let cursor = 0;
+  let inflight = 0;
+  const MAX_CONCURRENCY = 2;
 
-  const pumpBatch = () => {
-    timerId = null;
-    if (cancelled || cursor >= queue.length) return;
-    const end = Math.min(queue.length, cursor + 5);
-    while (cursor < end) {
+  const pump = () => {
+    if (cancelled) return;
+    while (inflight < MAX_CONCURRENCY && cursor < queue.length) {
       const url = queue[cursor++];
+      inflight += 1;
       const img = new Image();
       img.decoding = 'async';
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeoutId);
+        inflight -= 1;
+        if (ok && img.naturalWidth > 0) {
+          markVerifiedArtworkSrc(url, url);
+          if (WARM_IMAGE_LRU.size >= MAX_WARM_CACHE) {
+            const oldest = WARM_IMAGE_LRU.keys().next().value;
+            if (oldest !== undefined) WARM_IMAGE_LRU.delete(oldest);
+          }
+          WARM_IMAGE_LRU.set(url, img);
+        }
+        if (!cancelled) {
+          pump();
+        }
+      };
+      const timeoutId = window.setTimeout(() => finish(false), 3200);
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          img.decode().then(() => finish(true)).catch(() => finish(img.naturalWidth > 0));
+        } else {
+          finish(true);
+        }
+      };
+      img.onerror = () => finish(false);
       img.src = url;
-      if (typeof img.decode === 'function') {
-        void img.decode().catch(() => {});
-      }
-      prefetchToCacheStorage(url);
-      if (WARM_IMAGE_LRU.size >= MAX_WARM_CACHE) {
-        const oldest = WARM_IMAGE_LRU.keys().next().value;
-        if (oldest !== undefined) WARM_IMAGE_LRU.delete(oldest);
-      }
-      WARM_IMAGE_LRU.set(url, img);
-    }
-    if (cursor < queue.length && !cancelled) {
-      timerId = window.setTimeout(pumpBatch, 28);
     }
   };
 
-  timerId = window.setTimeout(pumpBatch, 16);
+  const startTimer = window.setTimeout(pump, 32);
   return () => {
     cancelled = true;
-    if (timerId !== null) {
-      window.clearTimeout(timerId);
-    }
+    window.clearTimeout(startTimer);
   };
 }

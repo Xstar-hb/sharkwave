@@ -395,24 +395,29 @@ export function PaletteRadioView({
             })}
           </div>
 
-          {/* Compact actions */}
-          <div className="flex items-center gap-1.5">
+          {/* Symmetric 2-column actions harmonized with active palette hue (no harsh white block) */}
+          <div data-testid="palette-action-grid" className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               disabled={cards.length === 0}
               onClick={() => onPlayAllColorCards(cards)}
-              className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-full bg-white px-3 text-[10.5px] font-semibold text-[#111115] shadow-sm transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
+              style={{
+                background: `linear-gradient(180deg, ${meta.tintHex}5c 0%, ${meta.tintHex}2a 100%)`,
+                borderColor: `${meta.tintHex}85`,
+                boxShadow: `inset 0 1px 0 rgba(255,255,255,0.32), 0 8px 18px -8px ${meta.tintHex}70`,
+              }}
+              className="inline-flex h-7.5 w-full items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-semibold whitespace-nowrap text-white/95 transition-all duration-200 hover:brightness-110 active:scale-95 disabled:opacity-45"
             >
-              <Play className="h-3 w-3 fill-current" />
-              播放同色系
+              <Play className="h-2.5 w-2.5 shrink-0 fill-current" />
+              <span>播放同色系</span>
             </button>
             <button
               type="button"
               onClick={handleRandomColor}
-              className="apple-glass-pill inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-medium text-white/84 hover:text-white"
+              className="apple-glass-chip inline-flex h-7.5 w-full items-center justify-center gap-1 rounded-full px-2 text-[10px] font-medium whitespace-nowrap text-white/86 hover:text-white"
             >
-              <Shuffle className="h-3 w-3" />
-              随机
+              <Shuffle className="h-2.5 w-2.5 shrink-0" />
+              <span>随机色系</span>
             </button>
           </div>
         </aside>

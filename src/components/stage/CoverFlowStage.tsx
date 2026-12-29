@@ -283,7 +283,10 @@ export function CoverFlowStage({
   const deckKey = `${cards.length}:${cards[0]?.id ?? ''}:${cards[cards.length - 1]?.id ?? ''}`;
   useEffect(() => {
     if (cards.length === 0) return;
-    return warmDeckArtworks(cards.map((c) => c.artwork));
+    return warmDeckArtworks(
+      cards.map((c) => c.artwork),
+      safeIndexRef.current,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deckKey]);
 

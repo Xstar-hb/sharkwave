@@ -44,8 +44,10 @@ export function paintVinylLightingCanvas(
   const R = size * 0.492;
   const lacquer = hexToRgbTuple(atmosphere.vinylLacquer);
   const sheen = hexToRgbTuple(atmosphere.sheen);
+  const secSheen = hexToRgbTuple(atmosphere.secondarySheen || atmosphere.sheen);
   const accent = hexToRgbTuple(atmosphere.accent);
   const crest = atmosphere.isMonochrome ? ([236, 239, 244] as [number, number, number]) : brighten(accent, 34);
+  const secCrest = atmosphere.isMonochrome ? crest : brighten(secSheen, 42);
 
   ctx.clearRect(0, 0, size, size);
 
@@ -87,10 +89,10 @@ export function paintVinylLightingCanvas(
     fan.addColorStop(0.24, rgba(sheen, midAlpha * 0.55));
     fan.addColorStop(0.35, darkValley);
     fan.addColorStop(0.49, 'rgba(3, 4, 6, 0.48)');
-    fan.addColorStop(0.55, rgba(sheen, midAlpha * 0.85));
-    fan.addColorStop(0.59, rgba(sheen, highAlpha * 0.8));
-    fan.addColorStop(0.61, rgba(crest, crestAlpha * 0.64));
-    fan.addColorStop(0.66, rgba(sheen, midAlpha * 0.6));
+    fan.addColorStop(0.55, rgba(secSheen, midAlpha * 0.88));
+    fan.addColorStop(0.59, rgba(secSheen, highAlpha * 0.82));
+    fan.addColorStop(0.61, rgba(secCrest, crestAlpha * 0.66));
+    fan.addColorStop(0.66, rgba(secSheen, midAlpha * 0.62));
     fan.addColorStop(0.75, darkValley);
     fan.addColorStop(0.84, rgba(sheen, midAlpha * 0.92));
     fan.addColorStop(0.885, rgba(sheen, highAlpha * 0.88));
