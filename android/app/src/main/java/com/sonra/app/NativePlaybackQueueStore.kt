@@ -21,12 +21,15 @@ data class NativeQueueSnapshot(
     val currentIndex: Int,
     val playMode: String,
     val quality: String,
+    val sleepTimerMode: String = "off",
+    val sleepTimerEndAtMs: Long = 0L,
 )
 
 object NativePlaybackQueueStore {
     interface Listener {
         fun onTrackChanged(track: NativeQueueTrack, index: Int)
         fun onQueueStalled(message: String)
+        fun onSleepTimerEnded(mode: String, endAtMs: Long) {}
     }
 
     private val lock = Any()
@@ -35,6 +38,8 @@ object NativePlaybackQueueStore {
     private var playMode: String = "sequence"
     private var quality: String = "high"
     private var cookies: Map<String, String> = emptyMap()
+    private var sleepTimerMode: String = "off"
+    private var sleepTimerEndAtMs: Long = 0L
     private val listeners = LinkedHashSet<Listener>()
 
     fun addListener(listener: Listener) {
@@ -131,6 +136,10 @@ object NativePlaybackQueueStore {
 
     fun hasQueue(): Boolean = synchronized(lock) { tracks.isNotEmpty() }
 
+    fun isAtQueueEnd(): Boolean = synchronized(lock) {
+        tracks.isNotEmpty() && currentIndex >= tracks.lastIndex
+    }
+
     fun hasNavigationButtons(): Boolean = synchronized(lock) {
         tracks.size > 1 || (tracks.size == 1 && playMode == "loop-one")
     }
@@ -149,14 +158,49 @@ object NativePlaybackQueueStore {
             currentIndex = currentIndex,
             playMode = playMode,
             quality = quality,
+            sleepTimerMode = sleepTimerMode,
+            sleepTimerEndAtMs = sleepTimerEndAtMs,
         )
     }
+
+    fun setSleepTimer(mode: String, endAtMs: Long) {
+        synchronized(lock) {
+            when (mode) {
+                "duration" -> {
+                    sleepTimerMode = "duration"
+                    sleepTimerEndAtMs = endAtMs.coerceAtLeast(0L)
+                }
+                "end-of-album" -> {
+                    sleepTimerMode = "end-of-album"
+                    sleepTimerEndAtMs = 0L
+                }
+                else -> {
+                    sleepTimerMode = "off"
+                    sleepTimerEndAtMs = 0L
+                }
+            }
+        }
+    }
+
+    fun clearSleepTimer() {
+        setSleepTimer("off", 0L)
+    }
+
+    fun getSleepTimerMode(): String = synchronized(lock) { sleepTimerMode }
+
+    fun getSleepTimerEndAtMs(): Long = synchronized(lock) { sleepTimerEndAtMs }
 
     fun computeTargetIndices(direction: Int, autoEnded: Boolean, maxCandidates: Int = 3): List<Int> {
         synchronized(lock) {
             val size = tracks.size
             if (size == 0) return emptyList()
             val cur = if (currentIndex in 0 until size) currentIndex else 0
+            val stopAtAlbumEnd =
+                autoEnded && direction >= 0 && sleepTimerMode == "end-of-album"
+
+            if (stopAtAlbumEnd && cur >= size - 1) {
+                return emptyList()
+            }
 
             if (autoEnded && playMode == "loop-one") {
                 return listOf(cur)
@@ -165,14 +209,26 @@ object NativePlaybackQueueStore {
                 return listOf(0)
             }
 
+            val limit = maxCandidates.coerceAtLeast(1)
             if (playMode == "shuffle" && direction >= 0) {
                 val pool = (0 until size).filter { it != cur }.shuffled(Random.Default)
-                return pool.take(maxCandidates.coerceAtLeast(1))
+                return pool.take(limit)
             }
 
             val step = if (direction >= 0) 1 else -1
-            val out = ArrayList<Int>(minOf(size, maxCandidates.coerceAtLeast(1)))
-            for (offset in 1..minOf(size, maxCandidates.coerceAtLeast(1))) {
+            if (stopAtAlbumEnd) {
+                // Only the end-of-album sleep timer restricts natural auto-ended progression to no wrap.
+                val out = ArrayList<Int>(minOf(size - 1, limit))
+                for (offset in 1..minOf(size - 1, limit)) {
+                    val idx = cur + offset
+                    if (idx >= size) break
+                    out.add(idx)
+                }
+                return out
+            }
+
+            val out = ArrayList<Int>(minOf(size, limit))
+            for (offset in 1..minOf(size, limit)) {
                 val idx = ((cur + step * offset) % size + size) % size
                 out.add(idx)
             }
@@ -213,6 +269,13 @@ object NativePlaybackQueueStore {
         val snapshotListeners = synchronized(lock) { listeners.toList() }
         for (listener in snapshotListeners) {
             listener.onQueueStalled(message)
+        }
+    }
+
+    fun notifySleepTimerEnded(mode: String, endAtMs: Long) {
+        val snapshotListeners = synchronized(lock) { listeners.toList() }
+        for (listener in snapshotListeners) {
+            listener.onSleepTimerEnded(mode, endAtMs)
         }
     }
 }

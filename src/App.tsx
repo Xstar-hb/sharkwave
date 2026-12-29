@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import {
   isNativeAndroid,
+  subscribeNativeSleepTimerEnded,
+  syncNativeSleepTimer,
   type NativeQueueTrackPayload,
   type UpdateDownloadProgressEvent,
   type VinylAudioNativeState,
@@ -165,6 +167,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const [downloadState, setDownloadState] = useState<UpdateDownloadProgressEvent | null>(null);
   const [autoCheckUpdate, setAutoCheckUpdate] = useState<boolean>(() => getAutoCheckUpdateEnabled());
   const [sleepTimerRemainLabel, setSleepTimerRemainLabel] = useState<string | null>(null);
+  const [nativeSleepTimerReady, setNativeSleepTimerReady] = useState(() => !isNativeAndroid());
   const [cacheUsedMb, setCacheUsedMb] = useState(0);
   const [cacheLimitMb, setCacheLimitMb] = useState<number>(() =>
     loadJson<number>('sharkwave:audioCacheLimitMb', 1024),
@@ -2043,21 +2046,93 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return () => window.clearTimeout(timer);
   }, [setStatusMessage, splashOpen]);
 
-  // Sleep timer 1s tick with smooth 15s final fade-out
+  // Keep Android native sleep timer in sync so timed pause still fires in background.
+  useEffect(() => {
+    if (!isNativeAndroid()) {
+      setNativeSleepTimerReady(true);
+      return;
+    }
+    let cancelled = false;
+    const unsubscribe = subscribeNativeSleepTimerEnded((event) => {
+      const store = usePlayerStore.getState();
+      if (event.mode === 'end-of-album') {
+        if (store.sleepTimerMode !== 'end-of-album') return;
+        playRequestIdRef.current += 1;
+        store.clearSleepTimer();
+        store.setIsPlaying(false);
+        void audioEngine.setPlaybackVolume(1);
+        store.setStatusMessage('本张专辑已播完，已自动暂停');
+        return;
+      }
+      if (store.sleepTimerMode !== 'duration') return;
+      if (
+        typeof event.endAt === 'number' &&
+        event.endAt > 0 &&
+        typeof store.sleepTimerEndAt === 'number' &&
+        Math.abs(store.sleepTimerEndAt - event.endAt) > 1000
+      ) {
+        return;
+      }
+      playRequestIdRef.current += 1;
+      store.clearSleepTimer();
+      store.setIsPlaying(false);
+      void audioEngine.setPlaybackVolume(1);
+      store.setStatusMessage('睡眠定时已到，已暂停播放');
+    });
+    void audioEngine
+      .getNativeState()
+      .then((st) => {
+        if (cancelled || !st) return;
+        const store = usePlayerStore.getState();
+        if (store.sleepTimerMode !== 'off') return;
+        if (st.sleepTimerMode === 'duration') {
+          const nativeEndAt =
+            typeof st.sleepTimerEndAt === 'number' && st.sleepTimerEndAt > 0
+              ? st.sleepTimerEndAt
+              : null;
+          if (nativeEndAt) {
+            usePlayerStore.setState({
+              sleepTimerMode: 'duration',
+              sleepTimerEndAt: nativeEndAt,
+            });
+          }
+        } else if (st.sleepTimerMode === 'end-of-album') {
+          usePlayerStore.setState({ sleepTimerMode: 'end-of-album', sleepTimerEndAt: null });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setNativeSleepTimerReady(true);
+      });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!nativeSleepTimerReady) return;
+    syncNativeSleepTimer({ mode: sleepTimerMode, endAt: sleepTimerEndAt });
+  }, [nativeSleepTimerReady, sleepTimerEndAt, sleepTimerMode]);
+
+  // Sleep timer 1s tick with smooth 15s final fade-out; restore volume when canceled/reset.
   useEffect(() => {
     if (sleepTimerMode !== 'duration' || !sleepTimerEndAt) {
       setSleepTimerRemainLabel(null);
       return;
     }
+    let fadeApplied = false;
     const updateTick = () => {
       const remainMs = sleepTimerEndAt - Date.now();
       if (remainMs <= 0) {
+        playRequestIdRef.current += 1;
         clearSleepTimer();
         setSleepTimerRemainLabel(null);
         usePlayerStore.getState().setIsPlaying(false);
         void audioEngine.pause();
         void audioEngine.setPlaybackVolume(1);
         setStatusMessage('睡眠定时已到，已暂停播放');
+        fadeApplied = false;
         return;
       }
       const totalSec = Math.ceil(remainMs / 1000);
@@ -2065,13 +2140,19 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const ss = totalSec % 60;
       setSleepTimerRemainLabel(`${mm}:${String(ss).padStart(2, '0')}`);
       if (remainMs <= 15_000) {
+        fadeApplied = true;
         const vol = Math.max(0.05, remainMs / 15_000);
         void audioEngine.setPlaybackVolume(vol);
       }
     };
     updateTick();
     const id = window.setInterval(updateTick, 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (fadeApplied) {
+        void audioEngine.setPlaybackVolume(1);
+      }
+    };
   }, [clearSleepTimer, setStatusMessage, sleepTimerEndAt, sleepTimerMode]);
 
   // Auto-dismiss transient status toast after 2.4s.
@@ -2502,9 +2583,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         onSelectEqPreset={setEqPreset}
         onSetEqBand={setEqBand}
         onSetSleepTimer={(mode, mins) => {
+          void audioEngine.setPlaybackVolume(1);
           setSleepTimer(mode, mins);
           if (mode === 'off') {
-            void audioEngine.setPlaybackVolume(1);
             setStatusMessage('已关闭睡眠定时');
           } else if (mode === 'end-of-album') {
             setStatusMessage('将在播完当前专辑后自动暂停');

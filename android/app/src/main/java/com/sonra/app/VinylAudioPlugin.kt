@@ -79,6 +79,16 @@ class VinylAudioPlugin : Plugin() {
                 notifyListeners("error", JSObject().put("message", message))
             }
         }
+
+        override fun onSleepTimerEnded(mode: String, endAtMs: Long) {
+            mainHandler.post {
+                if (destroyed) return@post
+                val payload = JSObject()
+                    .put("mode", mode)
+                    .put("endAt", endAtMs)
+                notifyListeners("sleepTimerEnded", payload)
+            }
+        }
     }
 
     override fun load() {
@@ -763,6 +773,8 @@ class VinylAudioPlugin : Plugin() {
             result.put("trackId", currentTrack?.id ?: "")
             result.put("queueIndex", snapshot.currentIndex)
             result.put("playMode", snapshot.playMode)
+            result.put("sleepTimerMode", snapshot.sleepTimerMode)
+            result.put("sleepTimerEndAt", snapshot.sleepTimerEndAtMs)
             if (currentTrack != null) {
                 result.put("activeTrack", trackToJsObject(currentTrack))
             }
@@ -772,6 +784,49 @@ class VinylAudioPlugin : Plugin() {
             }
             result.put("queue", queueArr)
             call.resolve(result)
+        }
+    }
+
+    @PluginMethod
+    fun setSleepTimer(call: PluginCall) {
+        val rawMode = call.getString("mode")?.trim()?.lowercase().orEmpty()
+        val rawEndAt = when (val value = call.getData().opt("endAt")) {
+            is Number -> value.toDouble()
+            is String -> value.toDoubleOrNull() ?: 0.0
+            else -> 0.0
+        }
+        val endAtMs = if (rawEndAt.isFinite() && rawEndAt > 0.0) rawEndAt.toLong() else 0L
+        val mode = when (rawMode) {
+            "duration" -> if (endAtMs > 0L) "duration" else "off"
+            "end-of-album" -> "end-of-album"
+            else -> "off"
+        }
+        val args = Bundle().apply {
+            putString(VinylMediaService.EXTRA_SLEEP_TIMER_MODE, mode)
+            putLong(
+                VinylMediaService.EXTRA_SLEEP_TIMER_END_AT,
+                if (mode == "duration") endAtMs else 0L,
+            )
+        }
+        withController(call) { ctrl ->
+            val command = SessionCommand(VinylMediaService.ACTION_SET_SLEEP_TIMER, Bundle.EMPTY)
+            val resultFuture = ctrl.sendCustomCommand(command, args)
+            resultFuture.addListener(
+                {
+                    try {
+                        val result = resultFuture.get()
+                        if (result.resultCode == SessionResult.RESULT_SUCCESS) {
+                            call.resolve()
+                        } else {
+                            call.reject("Failed to update sleep timer (code=${result.resultCode})")
+                        }
+                    } catch (err: Exception) {
+                        val message = (err as? ExecutionException)?.cause?.message ?: err.message
+                        call.reject(message ?: "Failed to dispatch sleep timer command")
+                    }
+                },
+                ContextCompat.getMainExecutor(context),
+            )
         }
     }
 
