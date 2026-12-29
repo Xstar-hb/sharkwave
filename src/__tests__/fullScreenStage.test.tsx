@@ -10,6 +10,11 @@ import * as playlistSync from '../plugins/playlistSync';
 import { PluginManager } from '../plugins/pluginManager';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import {
+  getCanvasCalls,
+  getCanvasPixel,
+  getCanvasSurface,
+} from '../test/canvas2dStub';
 import type { AlbumCard, PluginMeta, Track } from '../types/music';
 
 function resetStores() {
@@ -755,6 +760,11 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     );
     expect(screen.getByTestId('water-ripple-canvas')).toBeInTheDocument();
     expect(screen.queryAllByTestId('water-ripple-ring')).toHaveLength(0);
+    const rippleCanvas = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
+    expect(getCanvasSurface(rippleCanvas)).toBeDefined();
+    expect(getCanvasCalls(rippleCanvas, 'createImageData')).toHaveLength(1);
+    expect(getCanvasCalls(rippleCanvas, 'putImageData').length).toBeGreaterThanOrEqual(1);
+    expect(getCanvasPixel(rippleCanvas, 120, 67)[3]).toBe(255);
 
     fireEvent.click(screen.getByRole('button', { name: '胡桃木唱机' }));
     expect(usePlayerStore.getState().stagePlayerTheme).toBe('walnut');

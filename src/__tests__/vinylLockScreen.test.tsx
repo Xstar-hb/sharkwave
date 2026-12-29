@@ -16,6 +16,11 @@ import { PluginManager } from '../plugins/pluginManager';
 import { syncExternalPlaylist } from '../plugins/playlistSync';
 import { toggleNeteaseTrackLike } from '../services/platforms/neteaseService';
 import { usePlayerStore } from '../store/usePlayerStore';
+import {
+  getCanvasCalls,
+  getCanvasPixels,
+  getCanvasSurface,
+} from '../test/canvas2dStub';
 import type { Track } from '../types/music';
 
 const SAMPLE_TRACK: Track = {
@@ -96,6 +101,57 @@ describe('Vinyl Ambient Lock Screen, NetEase Sync & Balanced Atmosphere', () => 
     const vinyl = screen.getByTestId('ambient-vinyl-disc');
     expect(vinyl).toHaveAttribute('data-spinning', 'true');
     expect(vinyl.getAttribute('data-sheen-color')).not.toBe(DEFAULT_ATMOSPHERE.sheen);
+
+    // All three vinyl canvases (two lighting layers + one groove layer) must actually paint.
+    const vinylCanvases = Array.from(vinyl.querySelectorAll('canvas')) as HTMLCanvasElement[];
+    expect(vinylCanvases).toHaveLength(3);
+    for (const canvas of vinylCanvases) {
+      expect(getCanvasSurface(canvas)).toBeDefined();
+      expect(getCanvasCalls(canvas, 'clearRect')).toEqual([
+        expect.objectContaining({ args: [0, 0, 896, 896] }),
+      ]);
+    }
+    for (const lightingCanvas of vinylCanvases.slice(0, 2)) {
+      expect(getCanvasCalls(lightingCanvas, 'createConicGradient')).toHaveLength(1);
+      expect(getCanvasCalls(lightingCanvas, 'createConicGradient')[0].args).toEqual([
+        -0.18,
+        448,
+        448,
+      ]);
+      expect(getCanvasCalls(lightingCanvas, 'createConicGradient')[0].result).toMatchObject({
+        kind: 'conic',
+        stops: expect.arrayContaining([
+          expect.objectContaining({ offset: 0, color: 'rgba(2, 3, 5, 0.62)' }),
+        ]),
+      });
+      expect(getCanvasCalls(lightingCanvas, 'fillRect')).toHaveLength(2);
+      expect(getCanvasCalls(lightingCanvas, 'stroke')).toHaveLength(1);
+    }
+    const grooveCanvas = vinylCanvases[2];
+    expect(getCanvasCalls(grooveCanvas, 'stroke').length).toBeGreaterThan(100);
+    expect(getCanvasCalls(grooveCanvas, 'fillRect')).toHaveLength(520);
+    expect(getCanvasCalls(grooveCanvas, 'arc').length).toBeGreaterThan(150);
+
+    // Cloud attachment canvas is also painted (fallback mist when no artwork URL).
+    const cloudCanvas = screen
+      .getByTestId('lockscreen-cloud-bridge')
+      .querySelector('canvas') as HTMLCanvasElement;
+    expect(cloudCanvas.width).toBe(480);
+    expect(cloudCanvas.height).toBe(300);
+    expect(getCanvasCalls(cloudCanvas, 'createLinearGradient').length).toBeGreaterThanOrEqual(1);
+    const cloudPuts = getCanvasCalls(cloudCanvas, 'putImageData');
+    expect(cloudPuts.length).toBeGreaterThanOrEqual(1);
+    expect(cloudPuts[cloudPuts.length - 1].args.slice(1)).toEqual([0, 0]);
+    expect(cloudPuts[cloudPuts.length - 1].args[0]).toMatchObject({ width: 480, height: 300 });
+    const cloudPixels = getCanvasPixels(cloudCanvas);
+    expect(cloudPixels).toHaveLength(480 * 300 * 4);
+    expect(cloudPixels[3]).toBe(0); // Feathered transparent album-side edge
+    let opaquePixels = 0;
+    for (let i = 3; i < cloudPixels.length; i += 4) {
+      if (cloudPixels[i] > 0) opaquePixels += 1;
+    }
+    expect(opaquePixels).toBeGreaterThan(0);
+    expect(opaquePixels).toBeLessThan(480 * 300);
 
     expect(screen.getByText('流年似水')).toBeInTheDocument();
     expect(screen.getByText('00:31 / 03:35')).toBeInTheDocument();
