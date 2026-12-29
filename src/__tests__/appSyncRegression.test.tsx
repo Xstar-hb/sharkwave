@@ -558,6 +558,141 @@ describe('app sync regression integration', () => {
     expect(backupSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes cached settings immediately on backup-applied window event and cleans up listener', async () => {
+    vi.spyOn(audioEngine, 'getAudioCacheStats').mockResolvedValue({
+      usedBytes: 0,
+      limitBytes: 0,
+      fileCount: 0,
+    });
+    const cacheLimitSpy = vi
+      .spyOn(audioEngine, 'setAudioCacheLimit')
+      .mockResolvedValue(2048 * 1024 * 1024);
+
+    const { unmount } = render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    cacheLimitSpy.mockClear();
+
+    window.localStorage.setItem('sharkwave:autoCheckUpdate', JSON.stringify(false));
+    window.localStorage.setItem('sharkwave:audioCacheLimitMb', JSON.stringify(2048));
+    window.localStorage.setItem(
+      'sharkwave:lyricPrefs',
+      JSON.stringify({ showLyricTranslation: false, lyricOffsetSec: 2 }),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event('sharkwave:backup-applied'));
+      await flushMicrotasks();
+    });
+
+    expect(cacheLimitSpy).toHaveBeenCalledTimes(1);
+    expect(cacheLimitSpy).toHaveBeenCalledWith(2048);
+    expect(usePlayerStore.getState().showLyricTranslation).toBe(false);
+    expect(usePlayerStore.getState().lyricOffsetSec).toBe(2);
+
+    fireEvent.click(screen.getByTestId('brand-menu-trigger'));
+    expect(
+      await screen.findByRole('switch', { name: '启动时自动检查更新' }),
+    ).toHaveAttribute('aria-checked', 'false');
+
+    unmount();
+    cacheLimitSpy.mockClear();
+    window.localStorage.setItem('sharkwave:audioCacheLimitMb', JSON.stringify(512));
+    await act(async () => {
+      window.dispatchEvent(new Event('sharkwave:backup-applied'));
+      await flushMicrotasks();
+    });
+    expect(cacheLimitSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not let a stale cache stats response overwrite settings refreshed by backup-applied event', async () => {
+    const track = DEMO_ALBUMS[0].tracks[0];
+    let resolveStats!: (stats: {
+      usedBytes: number;
+      limitBytes: number;
+      fileCount: number;
+    }) => void;
+    const statsSpy = vi
+      .spyOn(audioEngine, 'getAudioCacheStats')
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveStats = resolve;
+          }),
+      );
+    const cacheLimitSpy = vi
+      .spyOn(audioEngine, 'setAudioCacheLimit')
+      .mockResolvedValue(2048 * 1024 * 1024);
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: track,
+        currentCardId: DEMO_ALBUMS[0].id,
+        queue: DEMO_ALBUMS[0].tracks,
+        queueIndex: 0,
+        isPlaying: true,
+        lyricsOpen: true,
+      });
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByTestId('stage-audio-settings-btn'));
+    expect(await screen.findByTestId('audio-cache-section')).toHaveTextContent('/ 1024 MB');
+    expect(statsSpy).toHaveBeenCalledTimes(1);
+
+    window.localStorage.setItem('sharkwave:autoCheckUpdate', JSON.stringify(false));
+    window.localStorage.setItem('sharkwave:audioCacheLimitMb', JSON.stringify(2048));
+    await act(async () => {
+      window.dispatchEvent(new Event('sharkwave:backup-applied'));
+      await flushMicrotasks();
+    });
+    expect(cacheLimitSpy).toHaveBeenCalledWith(2048);
+    expect(screen.getByTestId('audio-cache-section')).toHaveTextContent('/ 2048 MB');
+
+    await act(async () => {
+      resolveStats({
+        usedBytes: 100 * 1024 * 1024,
+        limitBytes: 1024 * 1024 * 1024,
+        fileCount: 3,
+      });
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('audio-cache-section')).toHaveTextContent('0.0 / 2048 MB');
+    expect(screen.getByTestId('audio-cache-section')).not.toHaveTextContent('100.0 MB');
+  });
+
+  it('does not double-apply cached settings when backup-applied fires during startup restore', async () => {
+    let restoreCalls = 0;
+    window.localStorage.setItem('sharkwave:autoCheckUpdate', JSON.stringify(false));
+    window.localStorage.setItem('sharkwave:audioCacheLimitMb', JSON.stringify(2048));
+    vi.spyOn(dataBackup, 'restoreFromNativeMirrorIfEmpty').mockImplementation(() => {
+      restoreCalls += 1;
+      window.dispatchEvent(new Event('sharkwave:backup-applied'));
+      return Promise.resolve(true);
+    });
+    vi.spyOn(dataBackup, 'syncBackupToNativeMirror').mockResolvedValue(true);
+    const cacheLimitSpy = vi
+      .spyOn(audioEngine, 'setAudioCacheLimit')
+      .mockResolvedValue(2048 * 1024 * 1024);
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(restoreCalls).toBe(1);
+    expect(cacheLimitSpy).toHaveBeenCalledTimes(1);
+    expect(cacheLimitSpy).toHaveBeenCalledWith(2048);
+    expect(usePlayerStore.getState().statusMessage).toBe('已自动恢复本地账号与同步曲库');
+  });
+
   it('auto-sync retries failed accounts without cooldown and records success per account (StrictMode safe)', async () => {
     vi.useFakeTimers();
     vi.stubEnv('MODE', 'development');
