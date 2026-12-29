@@ -82,7 +82,7 @@ export function BrandMenuModal({
     setVaultError(null);
     try {
       downloadBackupFile();
-      onStatusMessage('已导出数据备份快照（含账号、歌单与设置）');
+      onStatusMessage('已导出数据备份快照（不含账号登录凭据与私密会话）');
     } catch (err) {
       setVaultError(err instanceof Error ? err.message : '导出备份失败');
     }
@@ -97,7 +97,7 @@ export function BrandMenuModal({
       const text = await file.text();
       const summary = applyBackupSnapshot(text);
       onStatusMessage(
-        `已恢复 ${summary.accountCount} 个账号、${summary.playlistCount} 个歌单、${summary.albumCount} 张专辑`,
+        `已恢复 ${summary.accountCount} 个账号、${summary.playlistCount} 个歌单、${summary.albumCount} 张专辑（本地登录状态已保留）`,
       );
     } catch (err) {
       setVaultError(err instanceof Error ? err.message : '导入备份失败');
@@ -319,7 +319,7 @@ export function BrandMenuModal({
               )}
             </div>
             <p className="mt-0.5 text-[9.5px] leading-snug text-white/52">
-              一键导出或恢复三平台登录态、同步歌单、专辑与音效偏好。
+              一键导出或恢复三平台账号资料、同步歌单、专辑与音效偏好；导出默认不包含登录凭据与私密会话，安全导入不会清除本地登录状态。
             </p>
             {vaultError && (
               <p role="alert" className="mt-1 rounded-lg border border-rose-400/25 bg-rose-500/12 px-2 py-0.5 text-[9.5px] text-rose-100">
