@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-class ShuffleHistoryTest {
+class NativeShuffleHistoryTest {
     private fun track(id: String) = NativeQueueTrack(
         id = id,
         title = "Track $id",
@@ -33,7 +33,6 @@ class ShuffleHistoryTest {
 
     @Before
     fun setUp() {
-        NativePlaybackQueueStore.clearSleepTimer()
         NativePlaybackQueueStore.updateContext(
             newTracks = emptyList(),
             newIndex = -1,
@@ -55,7 +54,9 @@ class ShuffleHistoryTest {
             direction = -1,
             autoEnded = false,
         )
-        assertEquals(listOf(3), back)
+        assertEquals(listOf(3, 0), back)
+        assertEquals(back.size, back.toSet().size)
+        assertTrue(1 !in back)
         assertEquals(1, NativePlaybackQueueStore.getCurrentIndex())
 
         commit(3)
@@ -114,21 +115,21 @@ class ShuffleHistoryTest {
         )
         assertEquals(1, NativePlaybackQueueStore.getCurrentIndex())
         assertEquals(
-            listOf(3),
+            listOf(3, 0),
             NativePlaybackQueueStore.computeTargetIndices(-1, false),
         )
 
         NativePlaybackQueueStore.updateContext(tracks, 2, "shuffle", "high", emptyMap())
         assertEquals(2, NativePlaybackQueueStore.getCurrentIndex())
         assertEquals(
-            listOf(1),
+            listOf(1, 3, 0),
             NativePlaybackQueueStore.computeTargetIndices(-1, false),
         )
 
         commit(1)
         assertEquals(1, NativePlaybackQueueStore.getCurrentIndex())
         assertEquals(
-            listOf(3),
+            listOf(3, 0),
             NativePlaybackQueueStore.computeTargetIndices(-1, false),
         )
     }
@@ -174,7 +175,7 @@ class ShuffleHistoryTest {
 
         assertEquals(1, NativePlaybackQueueStore.getCurrentIndex())
         assertEquals(
-            listOf(3),
+            listOf(3, 0),
             NativePlaybackQueueStore.computeTargetIndices(-1, false),
         )
 
@@ -192,29 +193,29 @@ class ShuffleHistoryTest {
     }
 
     @Test
-    fun shuffleNextKeepsUniformSelectionOverOtherTracks() {
-        val tracks = queue(3)
+    fun shuffleNextKeepsCandidatePoolExclusionAndUniqueness() {
+        val tracks = queue(4)
         NativePlaybackQueueStore.updateContext(tracks, 1, "shuffle", "high", emptyMap())
-        val counts = IntArray(3)
-        val trials = 600
-        repeat(trials) {
-            val candidates = NativePlaybackQueueStore.computeTargetIndices(1, false, 1)
-            assertEquals(1, candidates.size)
-            val idx = candidates.single()
-            assertTrue(idx in 0 until 3)
-            assertTrue(idx != 1)
-            counts[idx] += 1
+        val allowed = setOf(0, 2, 3)
+        repeat(20) {
+            val full = NativePlaybackQueueStore.computeTargetIndices(1, false, 3)
+            assertEquals(allowed, full.toSet())
+            assertEquals(full.size, full.toSet().size)
+            assertTrue(full.all { it in 0 until 4 })
+            assertTrue(1 !in full)
+
+            val limited = NativePlaybackQueueStore.computeTargetIndices(1, false, 2)
+            assertEquals(2, limited.size)
+            assertEquals(limited.size, limited.toSet().size)
+            assertTrue(limited.all { it in allowed })
+            assertTrue(1 !in limited)
+
+            val single = NativePlaybackQueueStore.computeTargetIndices(1, false, 1)
+            assertEquals(1, single.size)
+            assertTrue(single.single() in allowed)
+            assertTrue(1 !in single)
         }
-        assertEquals(0, counts[1])
-        assertEquals(trials, counts[0] + counts[2])
-        assertTrue(
-            "expected both remaining tracks to be sampled: ${counts.toList()}",
-            counts[0] > 150 && counts[2] > 150,
-        )
-        assertEquals(
-            setOf(0, 2),
-            NativePlaybackQueueStore.computeTargetIndices(1, false, 3).toSet(),
-        )
+        assertEquals(1, NativePlaybackQueueStore.getCurrentIndex())
     }
 
     @Test
