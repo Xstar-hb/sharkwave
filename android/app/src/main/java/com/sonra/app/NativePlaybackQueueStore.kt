@@ -26,6 +26,8 @@ data class NativeQueueSnapshot(
 )
 
 object NativePlaybackQueueStore {
+    const val MAX_PLAY_HISTORY = 50
+
     interface Listener {
         fun onTrackChanged(track: NativeQueueTrack, index: Int)
         fun onQueueStalled(message: String)
@@ -40,6 +42,9 @@ object NativePlaybackQueueStore {
     private var cookies: Map<String, String> = emptyMap()
     private var sleepTimerMode: String = "off"
     private var sleepTimerEndAtMs: Long = 0L
+    private var playHistory: MutableList<Int> = mutableListOf()
+    private var historyCursor: Int = -1
+    private var pendingBackTargets: List<Pair<Int, Int>> = emptyList()
     private val listeners = LinkedHashSet<Listener>()
 
     fun addListener(listener: Listener) {
@@ -54,6 +59,45 @@ object NativePlaybackQueueStore {
         }
     }
 
+    private fun resetHistoryLocked() {
+        playHistory.clear()
+        historyCursor = -1
+        pendingBackTargets = emptyList()
+    }
+
+    private fun trimHistoryLocked() {
+        while (playHistory.size > MAX_PLAY_HISTORY) {
+            playHistory.removeAt(0)
+            if (historyCursor >= 0) {
+                historyCursor -= 1
+            }
+        }
+    }
+
+    private fun recordPlayLocked(index: Int, previousIndex: Int) {
+        if (index !in tracks.indices) return
+        if (historyCursor !in playHistory.indices || playHistory[historyCursor] != previousIndex) {
+            playHistory.clear()
+            historyCursor = -1
+            if (previousIndex in tracks.indices && previousIndex != index) {
+                playHistory.add(previousIndex)
+                historyCursor = 0
+            }
+        } else {
+            while (playHistory.size > historyCursor + 1) {
+                playHistory.removeAt(playHistory.lastIndex)
+            }
+        }
+        if (playHistory.isEmpty()) {
+            playHistory.add(index)
+            historyCursor = 0
+        } else if (playHistory[historyCursor] != index) {
+            playHistory.add(index)
+            historyCursor = playHistory.lastIndex
+        }
+        trimHistoryLocked()
+    }
+
     fun updateContext(
         newTracks: List<NativeQueueTrack>,
         newIndex: Int,
@@ -62,6 +106,18 @@ object NativePlaybackQueueStore {
         newCookies: Map<String, String>,
     ) {
         synchronized(lock) {
+            val normalizedPlayMode = when (newPlayMode) {
+                "loop-one", "shuffle", "sequence" -> newPlayMode
+                else -> "sequence"
+            }
+            val normalizedQuality = when (newQuality) {
+                "super", "high", "standard", "low" -> newQuality
+                else -> "high"
+            }
+            val queueChanged = tracks.size != newTracks.size ||
+                tracks.indices.any { tracks[it].id != newTracks[it].id }
+            val modeChanged = playMode != normalizedPlayMode
+            val previousIndex = currentIndex
             val cachedStreams = HashMap<String, Pair<String, Map<String, String>>>()
             for (prev in tracks) {
                 if (prev.directUrl.isNotBlank()) {
@@ -88,15 +144,15 @@ object NativePlaybackQueueStore {
             } else {
                 newIndex.coerceIn(0, tracks.lastIndex)
             }
-            playMode = when (newPlayMode) {
-                "loop-one", "shuffle", "sequence" -> newPlayMode
-                else -> "sequence"
-            }
-            quality = when (newQuality) {
-                "super", "high", "standard", "low" -> newQuality
-                else -> "high"
-            }
+            playMode = normalizedPlayMode
+            quality = normalizedQuality
             cookies = newCookies
+            if (queueChanged || modeChanged) {
+                resetHistoryLocked()
+            } else if (currentIndex != previousIndex && currentIndex in tracks.indices) {
+                pendingBackTargets = emptyList()
+                recordPlayLocked(currentIndex, previousIndex)
+            }
         }
     }
 
@@ -106,19 +162,20 @@ object NativePlaybackQueueStore {
             if (!trackId.isNullOrBlank() && tracks.getOrNull(currentIndex)?.id == trackId) {
                 return
             }
-            val idMatch = if (!trackId.isNullOrBlank()) {
+            val previousIndex = currentIndex
+            var targetIndex = if (!trackId.isNullOrBlank()) {
                 tracks.indexOfFirst { it.id == trackId }
             } else {
                 -1
             }
-            if (idMatch >= 0) {
-                currentIndex = idMatch
-                return
+            if (targetIndex < 0 && !url.isNullOrBlank()) {
+                targetIndex = tracks.indexOfFirst { it.directUrl == url }
             }
-            if (!url.isNullOrBlank()) {
-                val urlMatch = tracks.indexOfFirst { it.directUrl == url }
-                if (urlMatch >= 0) {
-                    currentIndex = urlMatch
+            if (targetIndex >= 0) {
+                currentIndex = targetIndex
+                if (targetIndex != previousIndex) {
+                    pendingBackTargets = emptyList()
+                    recordPlayLocked(targetIndex, previousIndex)
                 }
             }
         }
@@ -192,6 +249,7 @@ object NativePlaybackQueueStore {
 
     fun computeTargetIndices(direction: Int, autoEnded: Boolean, maxCandidates: Int = 3): List<Int> {
         synchronized(lock) {
+            pendingBackTargets = emptyList()
             val size = tracks.size
             if (size == 0) return emptyList()
             val cur = if (currentIndex in 0 until size) currentIndex else 0
@@ -210,9 +268,27 @@ object NativePlaybackQueueStore {
             }
 
             val limit = maxCandidates.coerceAtLeast(1)
-            if (playMode == "shuffle" && direction >= 0) {
-                val pool = (0 until size).filter { it != cur }.shuffled(Random.Default)
-                return pool.take(limit)
+            if (playMode == "shuffle") {
+                if (direction >= 0) {
+                    val pool = (0 until size).filter { it != cur }.shuffled(Random.Default)
+                    return pool.take(limit)
+                }
+                val out = ArrayList<Int>(limit)
+                val targets = ArrayList<Pair<Int, Int>>()
+                var pos = historyCursor - 1
+                while (pos >= 0 && out.size < limit) {
+                    val idx = playHistory.getOrNull(pos)
+                    if (idx != null && idx in 0 until size && idx !in out) {
+                        out.add(idx)
+                        targets.add(idx to pos)
+                    }
+                    pos -= 1
+                }
+                if (out.isEmpty()) {
+                    return listOf(cur)
+                }
+                pendingBackTargets = targets
+                return out
             }
 
             val step = if (direction >= 0) 1 else -1
@@ -241,6 +317,7 @@ object NativePlaybackQueueStore {
         var snapshotListeners: List<Listener> = emptyList()
         synchronized(lock) {
             if (index !in tracks.indices) return
+            val previousIndex = currentIndex
             val existing = tracks[index]
             val updated = if (!resolvedUrl.isNullOrBlank()) {
                 existing.copy(
@@ -255,6 +332,22 @@ object NativePlaybackQueueStore {
                 mutable[index] = updated
                 tracks = mutable
             }
+            val backTarget = pendingBackTargets.firstOrNull { it.first == index }
+            if (
+                backTarget != null &&
+                backTarget.second in playHistory.indices &&
+                backTarget.second <= historyCursor &&
+                playHistory[backTarget.second] == index
+            ) {
+                historyCursor = backTarget.second
+                while (playHistory.size > historyCursor + 1) {
+                    playHistory.removeAt(playHistory.lastIndex)
+                }
+                historyCursor = playHistory.lastIndex
+            } else {
+                recordPlayLocked(index, previousIndex)
+            }
+            pendingBackTargets = emptyList()
             currentIndex = index
             committedTrack = updated
             snapshotListeners = listeners.toList()

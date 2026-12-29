@@ -20,6 +20,7 @@ import type {
 } from '../types/music';
 
 const PLAY_MODE_ORDER: PlayMode[] = ['sequence', 'loop-one', 'shuffle'];
+export const PLAY_HISTORY_LIMIT = 50;
 const QUALITY_STORAGE_KEY = 'sharkwave:audioQuality';
 const BACKDROP_STORAGE_KEY = 'sharkwave:stageBackdropStyle';
 const PLAYER_THEME_STORAGE_KEY = 'sharkwave_stage_player_theme_v1';
@@ -51,6 +52,93 @@ function clampTrackIndex(index: number, count: number): number {
     return 0;
   }
   return Math.min(Math.max(0, Math.floor(index)), count - 1);
+}
+
+type PlayerHistoryFields = Pick<
+  PlayerState,
+  'playHistory' | 'playHistoryIndex' | 'playHistoryContextKey'
+>;
+
+interface PlayHistorySnapshot {
+  ids: string[];
+  index: number;
+}
+
+function buildHistoryContextKey(queue: Track[], playMode: PlayMode): string {
+  return `${playMode}\u0001${queue.map((track) => track.id).join('\u0001')}`;
+}
+
+function readHistory(state: PlayerState, contextKey: string): PlayHistorySnapshot {
+  const storedIds = Array.isArray(state.playHistory) ? state.playHistory : [];
+  const storedIndex = state.playHistoryIndex;
+  if (state.playHistoryContextKey !== contextKey) {
+    return { ids: [], index: -1 };
+  }
+  if (
+    storedIds.length === 0 ||
+    !Number.isInteger(storedIndex) ||
+    storedIndex < 0 ||
+    storedIndex >= storedIds.length
+  ) {
+    return { ids: [], index: -1 };
+  }
+  const currentId = state.currentTrack?.id;
+  if (currentId && storedIds[storedIndex] !== currentId) {
+    const foundIndex = storedIds.lastIndexOf(currentId);
+    if (foundIndex >= 0) {
+      return { ids: storedIds.slice(0, foundIndex + 1), index: foundIndex };
+    }
+    return { ids: [], index: -1 };
+  }
+  return { ids: [...storedIds], index: storedIndex };
+}
+
+function recordHistoryPlay(
+  previous: PlayHistorySnapshot,
+  previousTrackId: string | null | undefined,
+  nextTrackId: string,
+  queue: Track[],
+  allowSeedPrevious = true,
+): PlayHistorySnapshot {
+  const queueIds = new Set(queue.map((track) => track.id));
+  let ids =
+    previous.index >= 0 && previous.index < previous.ids.length
+      ? previous.ids.slice(0, previous.index + 1)
+      : [];
+  if (ids.length > 0 && ids[ids.length - 1] !== previousTrackId) {
+    ids = [];
+  }
+  if (
+    ids.length === 0 &&
+    allowSeedPrevious &&
+    previousTrackId &&
+    previousTrackId !== nextTrackId &&
+    queueIds.has(previousTrackId)
+  ) {
+    ids.push(previousTrackId);
+  }
+  if (ids.length === 0 || ids[ids.length - 1] !== nextTrackId) {
+    ids.push(nextTrackId);
+  }
+  if (ids.length > PLAY_HISTORY_LIMIT) {
+    ids = ids.slice(ids.length - PLAY_HISTORY_LIMIT);
+  }
+  return { ids, index: ids.length - 1 };
+}
+
+function historyFields(
+  contextKey: string,
+  history: PlayHistorySnapshot,
+): PlayerHistoryFields {
+  return {
+    playHistory: history.ids,
+    playHistoryIndex: history.index,
+    playHistoryContextKey: contextKey,
+  };
+}
+
+function emptyHistoryFields(contextKey: string): PlayerHistoryFields {
+  return { playHistory: [], playHistoryIndex: -1, playHistoryContextKey: contextKey };
 }
 
 function loadInitialQuality(): AudioQuality {
@@ -90,6 +178,9 @@ export interface PlayerState {
   currentTime: number;
   duration: number;
   playMode: PlayMode;
+  playHistory: string[];
+  playHistoryIndex: number;
+  playHistoryContextKey: string;
   quality: AudioQuality;
   stageBackdropStyle: StageBackdropStyle;
   stagePlayerTheme: StagePlayerTheme;
@@ -148,6 +239,9 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   currentTime: 0,
   duration: 0,
   playMode: 'sequence',
+  playHistory: [],
+  playHistoryIndex: -1,
+  playHistoryContextKey: '',
   quality: loadInitialQuality(),
   stageBackdropStyle: loadInitialBackdropStyle(),
   stagePlayerTheme: loadInitialPlayerTheme(),
@@ -161,7 +255,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   statusMessage: null,
 
   playCardInPlace: (card, trackIndex = 0, opts) =>
-    set(() => {
+    set((state) => {
       if (!card.tracks || card.tracks.length === 0) {
         return {
           statusMessage: '当前卡片暂无可播放曲目',
@@ -173,6 +267,19 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       const track = card.tracks[safeIndex];
       const source: PlaybackSource =
         opts?.source ?? (card.kind === 'playlist' ? 'playlist' : 'album');
+      const previousContextKey = buildHistoryContextKey(state.queue, state.playMode);
+      const nextContextKey = buildHistoryContextKey(card.tracks, state.playMode);
+      const contextChanged = nextContextKey !== previousContextKey;
+      const baseHistory = contextChanged
+        ? { ids: [], index: -1 }
+        : readHistory(state, previousContextKey);
+      const nextHistory = recordHistoryPlay(
+        baseHistory,
+        state.currentTrack?.id,
+        track.id,
+        card.tracks,
+        !contextChanged,
+      );
       return {
         currentTrack: track,
         currentCardId: card.id,
@@ -184,6 +291,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
         lyricsOpen: Boolean(opts?.openStage),
         statusMessage: null,
+        ...historyFields(nextContextKey, nextHistory),
       };
     }),
 
@@ -193,6 +301,19 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       const existingIdx = provided.findIndex((item) => item.id === track.id);
       const nextQueue = existingIdx >= 0 ? provided : [track, ...provided];
       const queueIndex = existingIdx >= 0 ? existingIdx : 0;
+      const previousContextKey = buildHistoryContextKey(state.queue, state.playMode);
+      const nextContextKey = buildHistoryContextKey(nextQueue, state.playMode);
+      const contextChanged = nextContextKey !== previousContextKey;
+      const baseHistory = contextChanged
+        ? { ids: [], index: -1 }
+        : readHistory(state, previousContextKey);
+      const nextHistory = recordHistoryPlay(
+        baseHistory,
+        state.currentTrack?.id,
+        track.id,
+        nextQueue,
+        !contextChanged,
+      );
 
       return {
         currentTrack: track,
@@ -204,6 +325,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         currentTime: 0,
         duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
         statusMessage: null,
+        ...historyFields(nextContextKey, nextHistory),
       };
     }),
 
@@ -211,23 +333,31 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     set((state) => {
       if (!tracks || tracks.length === 0) return state;
       const cur = state.currentTrack;
+      const previousContextKey = buildHistoryContextKey(state.queue, state.playMode);
       if (!cur) {
-        return { queue: [...tracks], queueIndex: 0, playbackSource: source };
-      }
-      const matchIdx = tracks.findIndex((t) => t.id === cur.id);
-      if (matchIdx >= 0) {
+        const nextQueue = [...tracks];
+        const nextContextKey = buildHistoryContextKey(nextQueue, state.playMode);
         return {
-          queue: [...tracks],
-          queueIndex: matchIdx,
+          queue: nextQueue,
+          queueIndex: 0,
           playbackSource: source,
-          currentCardId: cardId !== undefined ? cardId : state.currentCardId,
+          ...emptyHistoryFields(nextContextKey),
         };
       }
+      const matchIdx = tracks.findIndex((t) => t.id === cur.id);
+      const nextQueue = matchIdx >= 0 ? [...tracks] : [cur, ...tracks];
+      const nextIndex = matchIdx >= 0 ? matchIdx : 0;
+      const nextContextKey = buildHistoryContextKey(nextQueue, state.playMode);
+      const contextChanged = nextContextKey !== previousContextKey;
+      const preservedHistory = contextChanged
+        ? emptyHistoryFields(nextContextKey)
+        : historyFields(nextContextKey, readHistory(state, previousContextKey));
       return {
-        queue: [cur, ...tracks],
-        queueIndex: 0,
+        queue: nextQueue,
+        queueIndex: nextIndex,
         playbackSource: source,
         currentCardId: cardId !== undefined ? cardId : state.currentCardId,
+        ...preservedHistory,
       };
     }),
 
@@ -267,6 +397,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         };
       }
 
+      const contextKey = buildHistoryContextKey(state.queue, state.playMode);
+      const history = readHistory(state, contextKey);
       let nextIndex: number;
       if (state.playMode === 'shuffle' && state.queue.length > 1) {
         const current = state.queueIndex;
@@ -286,6 +418,13 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       }
 
       const track = state.queue[nextIndex];
+      const previousTrackId = state.currentTrack?.id ?? state.queue[state.queueIndex]?.id;
+      const nextHistory = recordHistoryPlay(
+        history,
+        previousTrackId,
+        track.id,
+        state.queue,
+      );
       return {
         queueIndex: nextIndex,
         currentTrack: track,
@@ -293,6 +432,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
         isPlaying: true,
         statusMessage: null,
+        ...historyFields(contextKey, nextHistory),
       };
     }),
 
@@ -309,11 +449,55 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         };
       }
 
+      const contextKey = buildHistoryContextKey(state.queue, state.playMode);
+      const history = readHistory(state, contextKey);
+      if (state.playMode === 'shuffle') {
+        let targetIndex = -1;
+        let targetHistoryIndex = -1;
+        for (let i = history.index - 1; i >= 0; i -= 1) {
+          const candidateIndex = state.queue.findIndex((item) => item.id === history.ids[i]);
+          if (candidateIndex >= 0) {
+            targetIndex = candidateIndex;
+            targetHistoryIndex = i;
+            break;
+          }
+        }
+        if (targetIndex < 0) {
+          return {
+            ...historyFields(contextKey, history),
+            currentTime: 0,
+            isPlaying: true,
+            statusMessage: null,
+          };
+        }
+        const trimmedIds = history.ids.slice(0, targetHistoryIndex + 1);
+        const track = state.queue[targetIndex];
+        return {
+          queueIndex: targetIndex,
+          currentTrack: track,
+          currentTime: 0,
+          duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
+          isPlaying: true,
+          statusMessage: null,
+          ...historyFields(contextKey, {
+            ids: trimmedIds,
+            index: trimmedIds.length - 1,
+          }),
+        };
+      }
+
       const prevIndex =
         state.queueIndex >= 0
           ? (state.queueIndex - 1 + state.queue.length) % state.queue.length
           : 0;
       const track = state.queue[prevIndex];
+      const previousTrackId = state.currentTrack?.id ?? state.queue[state.queueIndex]?.id;
+      const nextHistory = recordHistoryPlay(
+        history,
+        previousTrackId,
+        track.id,
+        state.queue,
+      );
       return {
         queueIndex: prevIndex,
         currentTrack: track,
@@ -321,14 +505,17 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
         isPlaying: true,
         statusMessage: null,
+        ...historyFields(contextKey, nextHistory),
       };
     }),
 
   cyclePlayMode: () =>
     set((state) => {
       const idx = PLAY_MODE_ORDER.indexOf(state.playMode);
+      const playMode = PLAY_MODE_ORDER[(idx + 1) % PLAY_MODE_ORDER.length];
       return {
-        playMode: PLAY_MODE_ORDER[(idx + 1) % PLAY_MODE_ORDER.length],
+        playMode,
+        ...emptyHistoryFields(buildHistoryContextKey(state.queue, playMode)),
       };
     }),
 
