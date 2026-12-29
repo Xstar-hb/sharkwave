@@ -34,6 +34,18 @@ export interface SyncPlaybackContextOptions {
   cookies?: Record<string, string>;
 }
 
+export type NativeSleepTimerMode = 'off' | 'duration' | 'end-of-album';
+
+export interface SyncNativeSleepTimerOptions {
+  mode: NativeSleepTimerMode;
+  endAt?: number | null;
+}
+
+export interface NativeSleepTimerEndedEvent {
+  mode: Exclude<NativeSleepTimerMode, 'off'>;
+  endAt?: number;
+}
+
 export interface VinylAudioNativeState {
   isPlaying: boolean;
   currentTime: number;
@@ -43,6 +55,8 @@ export interface VinylAudioNativeState {
   playMode?: string;
   activeTrack?: NativeQueueTrackPayload;
   queue?: NativeQueueTrackPayload[];
+  sleepTimerMode?: NativeSleepTimerMode;
+  sleepTimerEndAt?: number;
 }
 
 export interface VinylAudioNativePlugin {
@@ -63,6 +77,7 @@ export interface VinylAudioNativePlugin {
   clearWebLoginSession?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<void>;
   setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   syncPlaybackContext?(opts: SyncPlaybackContextOptions): Promise<void>;
+  setSleepTimer?(opts: SyncNativeSleepTimerOptions): Promise<void>;
   updateAudioEffects?(opts: {
     eqBands: number[];
     spatialAudio: boolean;
@@ -96,6 +111,10 @@ export interface VinylAudioNativePlugin {
   addListener(
     eventName: 'ended',
     listenerFunc: (data?: { stalledMessage?: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'sleepTimerEnded',
+    listenerFunc: (data: NativeSleepTimerEndedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'error',
@@ -138,6 +157,57 @@ export const AppUpdater = registerPlugin<AppUpdaterNativePlugin>('AppUpdater');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export function syncNativeSleepTimer(opts: SyncNativeSleepTimerOptions): void {
+  if (!isNativeAndroid()) return;
+  if (typeof VinylAudio.setSleepTimer !== 'function') return;
+  const mode: NativeSleepTimerMode =
+    opts.mode === 'duration' || opts.mode === 'end-of-album' ? opts.mode : 'off';
+  const rawEndAt = opts.endAt;
+  const endAt =
+    mode === 'duration' &&
+    typeof rawEndAt === 'number' &&
+    Number.isFinite(rawEndAt) &&
+    rawEndAt > 0
+      ? Math.round(rawEndAt)
+      : null;
+  void VinylAudio.setSleepTimer({ mode, endAt }).catch(() => {});
+}
+
+export function subscribeNativeSleepTimerEnded(
+  listener: (event: NativeSleepTimerEndedEvent) => void,
+): () => void {
+  if (!isNativeAndroid()) return () => {};
+  let cancelled = false;
+  let handle: PluginListenerHandle | null = null;
+  void VinylAudio.addListener('sleepTimerEnded', (data) => {
+    if (cancelled) return;
+    const mode = data?.mode === 'duration' || data?.mode === 'end-of-album' ? data.mode : null;
+    if (!mode) return;
+    const rawEndAt = data?.endAt;
+    const endAt =
+      typeof rawEndAt === 'number' && Number.isFinite(rawEndAt) && rawEndAt > 0
+        ? rawEndAt
+        : undefined;
+    listener({ mode, endAt });
+  })
+    .then((registered) => {
+      if (cancelled) {
+        void registered.remove().catch(() => {});
+        return;
+      }
+      handle = registered;
+    })
+    .catch(() => {});
+  return () => {
+    cancelled = true;
+    if (handle) {
+      const current = handle;
+      handle = null;
+      void current.remove().catch(() => {});
+    }
+  };
 }
 
 function encodeBase64UrlUtf8(text: string): string {

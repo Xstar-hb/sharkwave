@@ -61,6 +61,20 @@ class VinylMediaService : MediaSessionService() {
     @Volatile
     private var userMasterVolume = 1f
 
+    private val sleepTimerRunnable = object : Runnable {
+        override fun run() {
+            if (serviceDestroyed) return
+            if (NativePlaybackQueueStore.getSleepTimerMode() != "duration") return
+            val endAtMs = NativePlaybackQueueStore.getSleepTimerEndAtMs()
+            val remainMs = endAtMs - System.currentTimeMillis()
+            if (remainMs > 0L) {
+                mainHandler.postDelayed(this, remainMs)
+                return
+            }
+            pauseForSleepTimer("duration", endAtMs)
+        }
+    }
+
     private val fadeTickRunnable = object : Runnable {
         override fun run() {
             val exo = player ?: return
@@ -171,6 +185,11 @@ class VinylMediaService : MediaSessionService() {
                 player?.volume = userMasterVolume
             }
             if (playbackState != Player.STATE_ENDED) return
+            val sleepTimerMode = NativePlaybackQueueStore.getSleepTimerMode()
+            if (sleepTimerMode == "end-of-album" && NativePlaybackQueueStore.isAtQueueEnd()) {
+                pauseForSleepTimer("end-of-album", 0L)
+                return
+            }
             val mode = NativePlaybackQueueStore.getPlayMode()
             if (mode == "loop-one") {
                 player?.let { exo ->
@@ -180,7 +199,9 @@ class VinylMediaService : MediaSessionService() {
                 return
             }
             if (NativePlaybackQueueStore.hasQueue()) {
-                advanceAndPlayNative(direction = 1, autoEnded = true)
+                if (!advanceAndPlayNative(direction = 1, autoEnded = true)) {
+                    player?.playWhenReady = false
+                }
             }
         }
 
@@ -406,6 +427,8 @@ class VinylMediaService : MediaSessionService() {
         serviceDestroyed = true
         transitionEpoch.incrementAndGet()
         mainHandler.removeCallbacks(fadeTickRunnable)
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        NativePlaybackQueueStore.clearSleepTimer()
         audioEffectsController.releaseAll()
         resolverExecutor.shutdownNow()
         player?.removeListener(internalPlayerListener)
@@ -435,6 +458,7 @@ class VinylMediaService : MediaSessionService() {
                 sessionCommandsBuilder.add(SessionCommand(ACTION_SYNC_CONTEXT, Bundle.EMPTY))
                 sessionCommandsBuilder.add(SessionCommand(ACTION_UPDATE_AUDIO_FX, Bundle.EMPTY))
                 sessionCommandsBuilder.add(SessionCommand(ACTION_SET_VOLUME, Bundle.EMPTY))
+                sessionCommandsBuilder.add(SessionCommand(ACTION_SET_SLEEP_TIMER, Bundle.EMPTY))
             }
 
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -490,9 +514,76 @@ class VinylMediaService : MediaSessionService() {
                     player?.volume = vol
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                ACTION_SET_SLEEP_TIMER -> {
+                    val rawMode = args.getString(EXTRA_SLEEP_TIMER_MODE) ?: "off"
+                    val endAtMs = args.getLong(EXTRA_SLEEP_TIMER_END_AT, 0L)
+                    applySleepTimerConfig(rawMode, endAtMs)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 else -> super.onCustomCommand(session, controller, customCommand, args)
             }
         }
+    }
+
+    private fun applySleepTimerConfig(rawMode: String, endAtMs: Long) {
+        val mode = when (rawMode) {
+            "duration" -> if (endAtMs > 0L) "duration" else "off"
+            "end-of-album" -> "end-of-album"
+            else -> "off"
+        }
+        val previousMode = NativePlaybackQueueStore.getSleepTimerMode()
+        val previousEndAtMs = NativePlaybackQueueStore.getSleepTimerEndAtMs()
+        val expiredDurationCleared = previousMode == "duration" &&
+            previousEndAtMs > 0L &&
+            previousEndAtMs <= System.currentTimeMillis() &&
+            mode != "duration"
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        // Any cancel/reset of a sleep timer must immediately undo the final-15s fade volume.
+        if (userMasterVolume != 1f) {
+            userMasterVolume = 1f
+            player?.volume = 1f
+        }
+        NativePlaybackQueueStore.setSleepTimer(mode, if (mode == "duration") endAtMs else 0L)
+        if (expiredDurationCleared) {
+            // Foreground JS timer may clear an expired timer before sleepTimerRunnable runs:
+            // still pause and invalidate any in-flight async advance so playback cannot resume.
+            transitionEpoch.incrementAndGet()
+            player?.pause()
+            return
+        }
+        if (mode != "duration") return
+        val remainMs = endAtMs - System.currentTimeMillis()
+        if (remainMs <= 0L) {
+            mainHandler.post(sleepTimerRunnable)
+        } else {
+            mainHandler.postDelayed(sleepTimerRunnable, remainMs)
+        }
+    }
+
+    private fun pauseForSleepTimer(mode: String, endAtMs: Long) {
+        if (serviceDestroyed) return
+        mainHandler.removeCallbacks(sleepTimerRunnable)
+        val currentMode = NativePlaybackQueueStore.getSleepTimerMode()
+        if (mode == "duration") {
+            if (currentMode != "duration") return
+            if (NativePlaybackQueueStore.getSleepTimerEndAtMs() != endAtMs) return
+        } else if (mode == "end-of-album") {
+            if (currentMode != "end-of-album") return
+        } else {
+            return
+        }
+        // Invalidate any in-flight async track resolution so a pending background advance
+        // cannot restart playback after the sleep timer has paused the player.
+        transitionEpoch.incrementAndGet()
+        userMasterVolume = 1f
+        pendingFadeInOnReady = false
+        fadeStartMs = 0L
+        fadeDurationMs = 0L
+        mainHandler.removeCallbacks(fadeTickRunnable)
+        player?.volume = 1f
+        player?.pause()
+        NativePlaybackQueueStore.clearSleepTimer()
+        NativePlaybackQueueStore.notifySleepTimerEnded(mode, if (mode == "duration") endAtMs else 0L)
     }
 
     private fun syncRepeatMode() {
@@ -627,14 +718,14 @@ class VinylMediaService : MediaSessionService() {
         }
     }
 
-    private fun advanceAndPlayNative(direction: Int, autoEnded: Boolean) {
+    private fun advanceAndPlayNative(direction: Int, autoEnded: Boolean): Boolean {
         val epoch = transitionEpoch.incrementAndGet()
         val candidates = NativePlaybackQueueStore.computeTargetIndices(
             direction = direction,
             autoEnded = autoEnded,
             maxCandidates = 3,
         )
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty()) return false
 
         val quality = NativePlaybackQueueStore.getQuality()
         val wakeLock = try {
@@ -687,6 +778,7 @@ class VinylMediaService : MediaSessionService() {
                 }
             }
         }
+        return true
     }
 
     private fun sanitizeRequestHeaders(bundle: Bundle?): Map<String, String> {
@@ -760,7 +852,10 @@ class VinylMediaService : MediaSessionService() {
         const val ACTION_SYNC_CONTEXT = "com.sonra.app.ACTION_SYNC_CONTEXT"
         const val ACTION_UPDATE_AUDIO_FX = "com.sonra.app.ACTION_UPDATE_AUDIO_FX"
         const val ACTION_SET_VOLUME = "com.sonra.app.ACTION_SET_VOLUME"
+        const val ACTION_SET_SLEEP_TIMER = "com.sonra.app.ACTION_SET_SLEEP_TIMER"
         const val EXTRA_VOLUME = "volume"
+        const val EXTRA_SLEEP_TIMER_MODE = "mode"
+        const val EXTRA_SLEEP_TIMER_END_AT = "endAt"
         const val EXTRA_FX_EQ_BANDS = "eqBands"
         const val EXTRA_FX_SPATIAL = "spatialAudio"
         const val EXTRA_FX_HALL = "concertHall"
