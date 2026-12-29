@@ -3,10 +3,17 @@ import type { AudioQuality, Track } from '../../types/music';
 import {
   createKuGouQr,
   fetchKuGouLyric,
+  fetchKuGouPlaylistCard,
   fetchKuGouSongUrl,
+  getKuGouLoginStatus,
+  getKuGouPlaylistTracks,
+  getKuGouUserPlaylists,
+  getKuGouUserProfile,
+  inspectKuGouCredentials,
   loginKuGouWithCookie,
   loginKuGouWithSmsCode,
   pollKuGouQr,
+  restoreKuGouSession,
   searchKuGouTracks,
   sendKuGouSmsCode,
   syncKuGouAccount,
@@ -29,13 +36,23 @@ import {
   fetchQQPlaylistCard,
   fetchQQLyric,
   fetchQQSongUrl,
+  getQQLoginStatus,
+  getQQPlaylistTracks,
+  getQQUserPlaylists,
+  getQQUserProfile,
+  inspectQQCookieCredentials,
   loginQQWithCookie,
   lookupQQByUin,
   pollQQQr,
+  restoreQQSession,
   searchQQTracks,
   syncQQAccount,
   toggleQQTrackLike,
 } from './qqService';
+import {
+  getPlatformProvider,
+  restoreAllPlatformSessions,
+} from './providerRegistry';
 import type {
   CloudPlatformId,
   FavoriteSyncResult,
@@ -46,8 +63,25 @@ import type {
 } from './types';
 
 export * from './types';
+export { getPlatformProvider, restoreAllPlatformSessions };
 export { fetchFullAlbumDetails, type HydratedAlbumInfo } from './albumDetailService';
-export { fetchNeteasePlaylistCard, fetchQQPlaylistCard };
+export {
+  fetchNeteasePlaylistCard,
+  fetchQQPlaylistCard,
+  fetchKuGouPlaylistCard,
+  inspectQQCookieCredentials,
+  inspectKuGouCredentials,
+  getQQLoginStatus,
+  getQQUserProfile,
+  getQQUserPlaylists,
+  getQQPlaylistTracks,
+  restoreQQSession,
+  getKuGouLoginStatus,
+  getKuGouUserProfile,
+  getKuGouUserPlaylists,
+  getKuGouPlaylistTracks,
+  restoreKuGouSession,
+};
 export { sendKuGouSmsCode, loginKuGouWithSmsCode };
 export { searchNeteaseTracks, searchQQTracks, searchKuGouTracks };
 export {
@@ -117,9 +151,18 @@ export async function loginPlatformWithCookie(
   cookie: string,
   requester?: HttpRequester,
 ): Promise<PlatformAccount> {
-  if (platform === 'netease') return loginNeteaseWithCookie(cookie, requester);
+  if (platform === 'netease') {
+    const acc = await loginNeteaseWithCookie(cookie, requester);
+    return {
+      ...acc,
+      authStatus: 'authenticated',
+      playbackKeyReady: true,
+      canReadPlaylists: true,
+      canPlayFormalTracks: true,
+    };
+  }
   if (platform === 'qq') return loginQQWithCookie(cookie, requester);
-  return loginKuGouWithCookie(cookie);
+  return loginKuGouWithCookie(cookie, requester);
 }
 
 export async function lookupPlatformByUid(
@@ -151,14 +194,22 @@ export async function resolveDirectPlatformTrack(
     return fetchNeteaseSongUrl(track.id, accounts.netease?.cookie, quality, requester);
   }
   if (track.platform === 'qq') {
-    const rawItem = track.rawPluginItem as { songmid?: string; mid?: string } | undefined;
+    const rawItem = track.rawPluginItem as { songmid?: string; mid?: string; mediaMid?: string } | undefined;
     const mid = rawItem?.songmid || rawItem?.mid || track.id;
-    return fetchQQSongUrl(mid, accounts.qq?.cookie, requester, quality);
+    return fetchQQSongUrl(mid, accounts.qq?.cookie, requester, quality, rawItem?.mediaMid);
   }
   if (track.platform === 'kugou') {
-    const rawItem = track.rawPluginItem as { hash?: string } | undefined;
+    const rawItem = track.rawPluginItem as {
+      hash?: string;
+      albumId?: string;
+      audioId?: string | number;
+      mixsongid?: string | number;
+    } | undefined;
     const hash = rawItem?.hash || track.id;
-    return fetchKuGouSongUrl(hash, accounts.kugou?.cookie, requester);
+    return fetchKuGouSongUrl(hash, accounts.kugou?.cookie, requester, {
+      albumId: rawItem?.albumId,
+      audioId: rawItem?.audioId ?? rawItem?.mixsongid,
+    });
   }
   return null;
 }

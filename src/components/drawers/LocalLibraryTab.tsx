@@ -2,23 +2,18 @@ import { useRef, useState } from 'react';
 import {
   Compass,
   FolderOpen,
+  HardDrive,
   Loader2,
   Smartphone,
-  SmartphoneCharging,
-  Volume2,
 } from 'lucide-react';
 import { audioEngine } from '../../audio/audioEngine';
 import type { Track } from '../../types/music';
 
 interface LocalLibraryTabProps {
   existingLocalTracks: Track[];
-  orientationLocked: boolean;
   gravitySwitchEnabled?: boolean;
-  wheelSoundEnabled?: boolean;
   onSetLocalTracks: (tracks: Track[]) => void;
-  onSetOrientationLocked: (locked: boolean) => void;
   onSetGravitySwitchEnabled?: (enabled: boolean) => void;
-  onSetWheelSoundEnabled?: (enabled: boolean) => void;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -35,13 +30,9 @@ function mergeTracks(existing: Track[], incoming: Track[]): Track[] {
 
 export function LocalLibraryTab({
   existingLocalTracks,
-  orientationLocked,
   gravitySwitchEnabled = false,
-  wheelSoundEnabled = true,
   onSetLocalTracks,
-  onSetOrientationLocked,
   onSetGravitySwitchEnabled,
-  onSetWheelSoundEnabled,
   onStatusMessage,
 }: LocalLibraryTabProps) {
   const [scanning, setScanning] = useState(false);
@@ -91,13 +82,6 @@ export function LocalLibraryTab({
     }
   };
 
-  const handleToggleOrientation = () => {
-    const next = !orientationLocked;
-    onSetOrientationLocked(next);
-    void audioEngine.setOrientationLock(next);
-    onStatusMessage(next ? '已锁定横屏方向 (sensorLandscape)' : '已解除横屏方向锁定');
-  };
-
   return (
     <div className="flex flex-col gap-3">
       <div className="grid gap-2 sm:grid-cols-2">
@@ -105,13 +89,13 @@ export function LocalLibraryTab({
           type="button"
           disabled={scanning}
           onClick={() => void handleScanMediaStore()}
-          className="flex flex-col items-start gap-1.5 rounded-2xl border border-white/12 bg-white/[0.05] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-white/[0.08] disabled:opacity-50"
+          className="flex flex-col items-start gap-1.5 rounded-2xl border border-white/12 bg-white/[0.05] p-3 text-left transition-colors hover:border-white/25 hover:bg-white/[0.08] disabled:opacity-50"
         >
-          <span className="flex items-center gap-2 text-[12.5px] font-medium text-white/92">
+          <span className="flex items-center gap-2 text-[12px] font-medium text-white/92">
             {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Smartphone className="h-4 w-4" strokeWidth={1.7} />}
             <span>扫描手机本地音乐</span>
           </span>
-          <span className="text-[11px] text-white/50">
+          <span className="text-[10.5px] text-white/50">
             通过 Android MediaStore 读取设备中的无损与 MP3 曲目
           </span>
         </button>
@@ -120,13 +104,13 @@ export function LocalLibraryTab({
           type="button"
           disabled={importing}
           onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-start gap-1.5 rounded-2xl border border-white/12 bg-white/[0.05] p-3.5 text-left transition-colors hover:border-white/25 hover:bg-white/[0.08] disabled:opacity-50"
+          className="flex flex-col items-start gap-1.5 rounded-2xl border border-white/12 bg-white/[0.05] p-3 text-left transition-colors hover:border-white/25 hover:bg-white/[0.08] disabled:opacity-50"
         >
-          <span className="flex items-center gap-2 text-[12.5px] font-medium text-white/92">
+          <span className="flex items-center gap-2 text-[12px] font-medium text-white/92">
             {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <FolderOpen className="h-4 w-4" strokeWidth={1.7} />}
             <span>选择本地音频 / LRC 文件</span>
           </span>
-          <span className="text-[11px] text-white/50">
+          <span className="text-[10.5px] text-white/50">
             支持多选音频与同名 .lrc 歌词文件配对导入
           </span>
         </button>
@@ -141,39 +125,16 @@ export function LocalLibraryTab({
         />
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3.5 py-2">
         <div className="flex items-center gap-2.5">
-          <SmartphoneCharging className="h-4 w-4 text-white/70" strokeWidth={1.7} />
-          <div className="flex flex-col">
-            <span className="text-[12.5px] font-medium text-white/90">
-              横屏方向锁定 (sensorLandscape)
-            </span>
-            <span className="text-[10.5px] text-white/48">
-              当前已缓存本地曲目 {existingLocalTracks.length} 首
-            </span>
-          </div>
+          <HardDrive className="h-4 w-4 text-amber-200/80" strokeWidth={1.7} />
+          <span className="text-[11.5px] text-white/75">
+            当前已缓存本地音频曲目
+          </span>
         </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={orientationLocked}
-          aria-label="横屏方向锁定"
-          onClick={handleToggleOrientation}
-          className={[
-            'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
-            orientationLocked
-              ? 'border-emerald-300/40 bg-emerald-500/45'
-              : 'border-white/16 bg-white/10',
-          ].join(' ')}
-        >
-          <span
-            className={[
-              'inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform',
-              orientationLocked ? 'translate-x-5' : 'translate-x-0.5',
-            ].join(' ')}
-          />
-        </button>
+        <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white/88 tabular-nums">
+          {existingLocalTracks.length} 首
+        </span>
       </div>
 
       {onSetGravitySwitchEnabled && (
@@ -181,11 +142,11 @@ export function LocalLibraryTab({
           <div className="flex items-center gap-2.5">
             <Compass className="h-4 w-4 text-white/70" strokeWidth={1.7} />
             <div className="flex flex-col">
-              <span className="text-[12.5px] font-medium text-white/90">
+              <span className="text-[12px] font-medium text-white/90">
                 重力倾斜切歌模式
               </span>
               <span className="text-[10.5px] text-white/48">
-                横屏左右倾斜手机即可流畅切换唱片，停稳后自动播放
+                左右倾斜手机即可连续切换唱片，停稳后自动选中并播放
               </span>
             </div>
           </div>
@@ -211,47 +172,6 @@ export function LocalLibraryTab({
               className={[
                 'inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform',
                 gravitySwitchEnabled ? 'translate-x-5' : 'translate-x-0.5',
-              ].join(' ')}
-            />
-          </button>
-        </div>
-      )}
-
-      {onSetWheelSoundEnabled && (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <Volume2 className="h-4 w-4 text-white/70" strokeWidth={1.7} />
-            <div className="flex flex-col">
-              <span className="text-[12.5px] font-medium text-white/90">
-                拨轮机械微响（类似苹果闹钟）
-              </span>
-              <span className="text-[10.5px] text-white/48">
-                滑动唱片每经过一个刻度配合马达震动发出轻脆咔哒声
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={wheelSoundEnabled}
-            aria-label="拨轮机械微响"
-            onClick={() => {
-              const next = !wheelSoundEnabled;
-              onSetWheelSoundEnabled(next);
-              onStatusMessage(next ? '已开启拨轮音效' : '已关闭拨轮音效');
-            }}
-            className={[
-              'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
-              wheelSoundEnabled
-                ? 'border-emerald-300/40 bg-emerald-500/45'
-                : 'border-white/16 bg-white/10',
-            ].join(' ')}
-          >
-            <span
-              className={[
-                'inline-block h-4.5 w-4.5 rounded-full bg-white shadow transition-transform',
-                wheelSoundEnabled ? 'translate-x-5' : 'translate-x-0.5',
               ].join(' ')}
             />
           </button>

@@ -113,9 +113,12 @@ object NativeTrackResolver {
         if (mid.isEmpty()) return null
 
         val cookie = NativePlaybackQueueStore.getCookie("qq")?.trim().orEmpty()
-        val uin = extractCookieUin(cookie)
+        val cookiePairs = parseCookieMap(cookie)
+        val uin = extractCookieUin(cookiePairs)
+        val musicKey = extractQqMusicKey(cookiePairs)
+        val asciiCookie = sanitizeAsciiCookie(cookiePairs)
         val filenames = when (quality) {
-            "super" -> listOf("F000$mid.flac", "M800$mid.mp3", "M500$mid.mp3", "C400$mid.m4a")
+            "super" -> listOf("F000$mid.flac", "RS01$mid.flac", "M800$mid.mp3", "M500$mid.mp3", "C400$mid.m4a")
             "high" -> listOf("M800$mid.mp3", "M500$mid.mp3", "C400$mid.m4a")
             "standard" -> listOf("M500$mid.mp3", "C400$mid.m4a")
             else -> listOf("C400$mid.m4a")
@@ -125,44 +128,64 @@ object NativeTrackResolver {
             put("Content-Type", "application/json")
             put("Referer", "https://y.qq.com/")
             put("User-Agent", QQ_UA)
-            if (cookie.isNotEmpty()) put("Cookie", cookie)
+            if (asciiCookie.isNotEmpty()) put("Cookie", asciiCookie)
         }
 
-        for (filename in filenames) {
-            try {
-                val body = JSONObject().apply {
-                    put("comm", JSONObject().apply {
-                        put("ct", 24)
-                        put("cv", 0)
+        try {
+            val guid = (10_000_000 + (Math.random() * 89_999_999).toInt()).toString()
+            val songMidsArr = JSONArray()
+            val songTypesArr = JSONArray()
+            val filenamesArr = JSONArray()
+            for (fn in filenames) {
+                songMidsArr.put(mid)
+                songTypesArr.put(0)
+                filenamesArr.put(fn)
+            }
+            val body = JSONObject().apply {
+                put("comm", JSONObject().apply {
+                    put("ct", if (musicKey.isNotEmpty()) 19 else 24)
+                    put("cv", 0)
+                    put("uin", uin)
+                    put("format", "json")
+                    if (musicKey.isNotEmpty()) put("authst", musicKey)
+                })
+                put("req_0", JSONObject().apply {
+                    put("module", "vkey.GetVkeyServer")
+                    put("method", "CgiGetVkey")
+                    put("param", JSONObject().apply {
+                        put("guid", guid)
+                        put("songmid", songMidsArr)
+                        put("songtype", songTypesArr)
+                        put("filename", filenamesArr)
                         put("uin", uin)
-                        put("format", "json")
+                        put("loginflag", 1)
+                        put("platform", "20")
                     })
-                    put("req_0", JSONObject().apply {
-                        put("module", "vkey.GetVkeyServer")
-                        put("method", "CgiGetVkey")
-                        put("param", JSONObject().apply {
-                            put("guid", "10000")
-                            put("songmid", JSONArray().put(mid))
-                            put("songtype", JSONArray().put(0))
-                            put("filename", JSONArray().put(filename))
-                            put("uin", uin)
-                            put("loginflag", 1)
-                            put("platform", "20")
-                        })
-                    })
-                }.toString()
+                })
+            }.toString()
 
-                val respText = httpRequest(
-                    urlStr = "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                    method = "POST",
-                    headers = reqHeaders,
-                    body = body,
-                ) ?: continue
-                val data = JSONObject(respText).optJSONObject("req_0")?.optJSONObject("data") ?: continue
-                val purl = data.optJSONArray("midurlinfo")?.optJSONObject(0)?.optString("purl", "")?.trim().orEmpty()
+            val respText = httpRequest(
+                urlStr = "https://u.y.qq.com/cgi-bin/musicu.fcg",
+                method = "POST",
+                headers = reqHeaders,
+                body = body,
+            )
+            if (respText != null) {
+                val data = JSONObject(respText).optJSONObject("req_0")?.optJSONObject("data")
+                val infos = data?.optJSONArray("midurlinfo")
+                var purl = ""
+                if (infos != null) {
+                    for (i in 0 until infos.length()) {
+                        val candidatePurl = infos.optJSONObject(i)?.optString("purl", "")?.trim().orEmpty()
+                        if (candidatePurl.isNotEmpty()) {
+                            purl = candidatePurl
+                            break
+                        }
+                    }
+                }
                 if (purl.isNotEmpty()) {
                     var host = "https://ws.stream.qqmusic.qq.com/"
-                    val sip = data.optJSONArray("sip")
+                    val sip = data?.optJSONArray("sip")
                     if (sip != null) {
                         for (i in 0 until sip.length()) {
                             val candidate = sip.optString(i, "").trim()
@@ -177,9 +200,9 @@ object NativeTrackResolver {
                         headers = mapOf("Referer" to "https://y.qq.com/", "User-Agent" to QQ_UA),
                     )
                 }
-            } catch (_: Exception) {
-                // Try next filename tier
             }
+        } catch (_: Exception) {
+            // Ignore
         }
         return null
     }
@@ -189,10 +212,12 @@ object NativeTrackResolver {
         if (hash.isEmpty()) return null
         val cookie = NativePlaybackQueueStore.getCookie("kugou")?.trim().orEmpty()
 
+        val pairs = parseCookieMap(cookie)
+        val asciiCookie = sanitizeAsciiCookie(pairs)
         try {
             val mobileHeaders = LinkedHashMap<String, String>().apply {
                 put("User-Agent", KUGOU_MOBILE_UA)
-                if (cookie.isNotEmpty()) put("Cookie", cookie)
+                if (asciiCookie.isNotEmpty()) put("Cookie", asciiCookie)
             }
             val respText = httpRequest(
                 urlStr = "https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${URLEncoder.encode(hash, "UTF-8")}",
@@ -205,20 +230,20 @@ object NativeTrackResolver {
                     json.optJSONArray("backup_url")?.optString(0, "").orEmpty()
                 }.trim()
                 if (rawUrl.startsWith("http")) {
-                    return ResolvedNativeStream(toHttps(rawUrl), mapOf("User-Agent" to QQ_UA))
+                    return ResolvedNativeStream(toHttps(rawUrl), mapOf("User-Agent" to QQ_UA, "Referer" to "https://www.kugou.com/"))
                 }
             }
         } catch (_: Exception) {
-            // Fall through to signed H5 fallback
+            // Fall through to signed H5 & Android tracker fallback
         }
 
-        val pairs = parseCookieMap(cookie)
-        val token = pairs["token"].orEmpty()
-        val userid = pairs["userid"].orEmpty()
+        val token = pairs["token"].orEmpty().ifBlank { pairs["KG_TOKEN"].orEmpty() }.ifBlank { pairs["Token"].orEmpty() }
+        val userid = pairs["userid"].orEmpty().ifBlank { pairs["UserID"].orEmpty() }.ifBlank { pairs["user_id"].orEmpty() }.replace(Regex("\\D"), "")
+        val mid = pairs["kg_mid"].orEmpty().ifBlank { pairs["KUGOU_API_MID"].orEmpty() }.ifBlank { "12345678901234567890123456789012" }
+        val dfid = pairs["kg_dfid"].orEmpty().ifBlank { pairs["dfid"].orEmpty().ifBlank { "-" } }
+
         if (token.isNotEmpty() && userid.isNotEmpty()) {
             try {
-                val mid = pairs["kg_mid"].orEmpty().ifBlank { "12345678901234567890123456789012" }
-                val dfid = pairs["kg_dfid"].orEmpty().ifBlank { pairs["dfid"].orEmpty().ifBlank { "-" } }
                 val params = sortedMapOf(
                     "clienttime" to System.currentTimeMillis().toString(),
                     "clientver" to "20000",
@@ -236,10 +261,15 @@ object NativeTrackResolver {
                 val query = params.entries.joinToString("&") {
                     "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}"
                 }
+                val h5Headers = LinkedHashMap<String, String>().apply {
+                    put("Referer", "https://www.kugou.com/")
+                    put("User-Agent", QQ_UA)
+                    if (asciiCookie.isNotEmpty()) put("Cookie", asciiCookie)
+                }
                 val h5Text = httpRequest(
                     urlStr = "https://wwwapi.kugou.com/play/songinfo?$query",
                     method = "GET",
-                    headers = mapOf("Referer" to "https://www.kugou.com/", "User-Agent" to QQ_UA, "Cookie" to cookie),
+                    headers = h5Headers,
                 )
                 if (h5Text != null) {
                     val data = JSONObject(h5Text).optJSONObject("data")
@@ -247,12 +277,66 @@ object NativeTrackResolver {
                         data?.optString("play_backup_url", "").orEmpty()
                     }.trim()
                     if (rawUrl.startsWith("http")) {
-                        return ResolvedNativeStream(toHttps(rawUrl), mapOf("User-Agent" to QQ_UA))
+                        return ResolvedNativeStream(toHttps(rawUrl), mapOf("User-Agent" to QQ_UA, "Referer" to "https://www.kugou.com/"))
                     }
                 }
             } catch (_: Exception) {
-                // ignore
+                // Fall through to tracker cmd=26
             }
+        }
+
+        // Mineradio-Kugou tracker.kugou.com cmd=26 fallback
+        try {
+            val appid = if (pairs["appid"] == "3116") "3116" else "1005"
+            val effectiveUid = userid.ifEmpty { "0" }
+            val key = md5Hex("${hash}57ae12eb6890223e355ccfcb74edf70d${appid}${mid}${effectiveUid}")
+            val trackerParams = LinkedHashMap<String, String>().apply {
+                if (dfid.isNotEmpty() && dfid != "-") put("dfid", dfid)
+                put("pid", "2")
+                put("mid", mid)
+                put("cmd", "26")
+                if (token.isNotEmpty()) put("token", token)
+                put("hash", hash)
+                put("area_code", "1")
+                put("behavior", "play")
+                put("appid", appid)
+                put("vipType", pairs["vip_type"].orEmpty().ifBlank { "0" })
+                put("ptype", "1")
+                put("userid", effectiveUid)
+                put("mtype", "1")
+                put("pidversion", "3001")
+                put("key", key)
+                put("version", "10209")
+                put("with_res_tag", "1")
+            }
+            val qs = trackerParams.entries.joinToString("&") {
+                "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}"
+            }
+            val rawTracker = httpRequest(
+                urlStr = "https://gateway.kugou.com/i/v2/?$qs",
+                method = "GET",
+                headers = mapOf(
+                    "x-router" to "tracker.kugou.com",
+                    "User-Agent" to "Android511-AndroidPhone-10209-14-0-NetMusic-wifi",
+                    "Referer" to "https://www.kugou.com/",
+                ),
+            )
+            if (rawTracker != null) {
+                val cleaned = rawTracker
+                    .removePrefix("<!--KG_TAG_RES_START-->")
+                    .removeSuffix("<!--KG_TAG_RES_END-->")
+                    .trim()
+                val json = JSONObject(cleaned)
+                val urlArr = json.optJSONArray("url")
+                val candidate = (if (urlArr != null && urlArr.length() > 0) urlArr.optString(0, "") else json.optString("url", ""))
+                    .ifBlank { json.optString("play_url", "") }
+                    .trim()
+                if (candidate.startsWith("http")) {
+                    return ResolvedNativeStream(toHttps(candidate), mapOf("User-Agent" to QQ_UA, "Referer" to "https://www.kugou.com/"))
+                }
+            }
+        } catch (_: Exception) {
+            // ignore
         }
         return null
     }
@@ -273,11 +357,34 @@ object NativeTrackResolver {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun extractCookieUin(cookie: String): String {
-        val pairs = parseCookieMap(cookie)
-        val raw = pairs["uin"].orEmpty().ifBlank { pairs["p_uin"].orEmpty() }.ifBlank { pairs["wxuin"].orEmpty() }
-        val clean = raw.replace(Regex("^o0*", RegexOption.IGNORE_CASE), "").trim()
+    private fun extractCookieUin(pairs: Map<String, String>): String {
+        val isWx = pairs["login_type"] == "2"
+        val raw = if (isWx) {
+            pairs["wxuin"].orEmpty().ifBlank { pairs["uin"].orEmpty() }.ifBlank { pairs["p_uin"].orEmpty() }
+        } else {
+            pairs["uin"].orEmpty().ifBlank { pairs["qqmusic_uin"].orEmpty() }.ifBlank { pairs["wxuin"].orEmpty() }.ifBlank { pairs["p_uin"].orEmpty() }
+        }
+        val clean = raw.replace(Regex("^o0*", RegexOption.IGNORE_CASE), "").replace(Regex("\\D"), "").trimStart('0')
         return clean.ifEmpty { "0" }
+    }
+
+    private fun extractQqMusicKey(pairs: Map<String, String>): String {
+        return pairs["qm_keyst"].orEmpty()
+            .ifBlank { pairs["qqmusic_key"].orEmpty() }
+            .ifBlank { pairs["music_key"].orEmpty() }
+            .ifBlank { pairs["wxskey"].orEmpty() }
+            .ifBlank { pairs["p_skey"].orEmpty() }
+            .ifBlank { pairs["skey"].orEmpty() }
+            .ifBlank { pairs["psrf_qqaccess_token"].orEmpty() }
+    }
+
+    private fun sanitizeAsciiCookie(pairs: Map<String, String>): String {
+        return pairs.entries
+            .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+            .joinToString("; ") { (k, v) ->
+                val safeV = if (v.all { ch -> ch.code in 0x20..0x7E }) v else URLEncoder.encode(v, "UTF-8")
+                "$k=$safeV"
+            }
     }
 
     private fun parseCookieMap(cookie: String): Map<String, String> {

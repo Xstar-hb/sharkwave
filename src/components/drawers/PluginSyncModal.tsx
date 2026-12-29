@@ -6,6 +6,7 @@ import { LocalLibraryTab } from './LocalLibraryTab';
 import { CLOUD_PLATFORMS, PlatformConnectPane } from './PlatformConnectPane';
 import { PlaylistSyncTab } from './PlaylistSyncTab';
 import { PluginsTab } from './PluginsTab';
+import { useSpatialTransition } from '../../lib/useSpatialTransition';
 
 type SourceSection = CloudPlatformId | 'local' | 'sync' | 'plugins';
 
@@ -16,9 +17,7 @@ interface PluginSyncModalProps {
   plugins: PluginMeta[];
   sourceScope: SourceScope;
   localTracks: Track[];
-  orientationLocked: boolean;
   gravitySwitchEnabled?: boolean;
-  wheelSoundEnabled?: boolean;
   onClose: () => void;
   onAccountConnected: (account: PlatformAccount, syncResult?: PlatformSyncResult) => void;
   onAccountSynced: (result: PlatformSyncResult) => void;
@@ -28,9 +27,7 @@ interface PluginSyncModalProps {
   onSetSourceScope: (scope: SourceScope) => void;
   onSetPlugins: (plugins: PluginMeta[]) => void;
   onSetLocalTracks: (tracks: Track[]) => void;
-  onSetOrientationLocked: (locked: boolean) => void;
   onSetGravitySwitchEnabled?: (enabled: boolean) => void;
-  onSetWheelSoundEnabled?: (enabled: boolean) => void;
   onStatusMessage: (msg: string) => void;
 }
 
@@ -43,9 +40,7 @@ export function PluginSyncModal({
   plugins,
   sourceScope,
   localTracks,
-  orientationLocked,
   gravitySwitchEnabled,
-  wheelSoundEnabled,
   onClose,
   onAccountConnected,
   onAccountSynced,
@@ -55,14 +50,13 @@ export function PluginSyncModal({
   onSetSourceScope,
   onSetPlugins,
   onSetLocalTracks,
-  onSetOrientationLocked,
   onSetGravitySwitchEnabled,
-  onSetWheelSoundEnabled,
   onStatusMessage,
 }: PluginSyncModalProps) {
   const [section, setSection] = useState<SourceSection>('netease');
+  const spatial = useSpatialTransition(open, '[data-testid="bottom-source-trigger"]', 'bl');
 
-  if (!open) {
+  if (!spatial.shouldRender) {
     return null;
   }
 
@@ -76,18 +70,21 @@ export function PluginSyncModal({
 
   return (
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/62 p-2.5 backdrop-blur-md"
+      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/55 p-2.5"
+      style={spatial.backdropStyle}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="音源与歌单同步"
+        ref={spatial.panelRef as React.RefObject<HTMLDivElement>}
+        style={spatial.panelStyle}
         onClick={(e) => e.stopPropagation()}
-        className="apple-glass-panel modal-pop-in flex max-h-[calc(100dvh-1.25rem)] w-[min(95vw,760px)] overflow-hidden rounded-[26px] text-[#f5f5f7]"
+        className="apple-glass-panel flex max-h-[calc(100dvh-1.25rem)] w-[min(92vw,648px)] overflow-hidden rounded-[22px] text-[#f5f5f7]"
       >
         {/* Left VinylAUDIO-style AUDIO SOURCES rail */}
-        <aside className="flex w-[168px] shrink-0 flex-col justify-between border-r border-white/10 bg-black/28 p-2.5 sm:w-[210px] sm:p-3">
+        <aside className="flex w-[150px] shrink-0 flex-col justify-between border-r border-white/10 bg-black/28 p-2 sm:w-[180px] sm:p-2.5">
           <div className="space-y-1.5">
             <p className="px-2 pt-0.5 pb-1 text-[10px] font-semibold tracking-[0.2em] text-white/38 uppercase">
               AUDIO SOURCES
@@ -231,7 +228,7 @@ export function PluginSyncModal({
                   {activeCloudMeta
                     ? `连接至 ${activeCloudMeta.name}`
                     : section === 'local'
-                      ? '本地曲库与横屏偏好'
+                      ? '本地曲库与重力切歌'
                       : section === 'sync'
                         ? '歌单链接快速同步'
                         : 'MusicFree 扩展音源插件'}
@@ -265,13 +262,9 @@ export function PluginSyncModal({
             {section === 'local' && (
               <LocalLibraryTab
                 existingLocalTracks={localTracks}
-                orientationLocked={orientationLocked}
                 gravitySwitchEnabled={gravitySwitchEnabled}
-                wheelSoundEnabled={wheelSoundEnabled}
                 onSetLocalTracks={onSetLocalTracks}
-                onSetOrientationLocked={onSetOrientationLocked}
                 onSetGravitySwitchEnabled={onSetGravitySwitchEnabled}
-                onSetWheelSoundEnabled={onSetWheelSoundEnabled}
                 onStatusMessage={onStatusMessage}
               />
             )}

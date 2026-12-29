@@ -25,7 +25,7 @@ interface CoverFlowStageProps {
   onIndexChange: (index: number) => void;
   onPlayCard: (card: AlbumCard) => void;
   onAutoPlayCard?: (card: AlbumCard) => void;
-  onHapticTick?: () => void;
+  onHapticTick?: (speedCardsPerSec?: number) => void;
   onUserTouchInterrupt?: () => void;
   onOpenSources?: () => void;
 }
@@ -243,7 +243,7 @@ export function CoverFlowStage({
         const crossed = wrapIndex(Math.round(visualPosRef.current));
         if (crossed !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossed;
-          onHapticTick?.();
+          onHapticTick?.(Math.abs(velocityRef.current));
         }
 
         const settled =
@@ -462,7 +462,7 @@ export function CoverFlowStage({
           const crossed = wrapIndex(Math.round(nextPos));
           if (crossed !== lastHapticSlotRef.current) {
             lastHapticSlotRef.current = crossed;
-            onHapticTick?.();
+            onHapticTick?.(Math.abs(velocityRef.current));
             if (now - lastGravitySyncAtRef.current >= 240) {
               lastGravitySyncAtRef.current = now;
               prevSettledIndexRef.current = crossed;
@@ -634,7 +634,10 @@ export function CoverFlowStage({
         const crossedSlot = wrapIndex(Math.round(nextPos));
         if (crossedSlot !== lastHapticSlotRef.current) {
           lastHapticSlotRef.current = crossedSlot;
-          onHapticTick?.();
+          const dragSpeed = Math.abs(
+            computeReleaseVelocity(samplesRef.current, now, pxPerCard),
+          );
+          onHapticTick?.(dragSpeed);
         }
       }
     },

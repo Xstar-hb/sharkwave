@@ -9,9 +9,9 @@ import {
 } from '../lib/proxyUtils';
 
 describe('App smoke test', () => {
-  it('renders the initial SHARKWAVE brand mark', () => {
+  it('renders the initial SharkWave brand mark', () => {
     render(<App />);
-    expect(screen.getByText('SHARKWAVE')).toBeInTheDocument();
+    expect(screen.getByText('SharkWave')).toBeInTheDocument();
   });
 });
 

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Disc3, RefreshCw, X } from 'lucide-react';
 import { formatTime, getPlatformMeta } from '../../lib/platformMeta';
+import { useSpatialTransition } from '../../lib/useSpatialTransition';
 import { resyncPlaylist } from '../../plugins/playlistSync';
 import { sharedPluginManager } from '../../plugins/runtime';
 import type { AlbumCard, Track } from '../../types/music';
@@ -29,8 +30,13 @@ export function QueueDrawer({
   onStatusMessage,
 }: QueueDrawerProps) {
   const [resyncing, setResyncing] = useState(false);
+  const spatial = useSpatialTransition(
+    open,
+    '[data-testid="stage-queue-trigger"], [data-testid="dock-queue-trigger"]',
+    'br',
+  );
 
-  if (!open) {
+  if (!spatial.shouldRender) {
     return null;
   }
 
@@ -56,17 +62,20 @@ export function QueueDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex justify-end bg-black/42 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] flex items-end justify-end bg-black/42 p-2.5 pb-[max(3.2rem,calc(var(--safe-bottom)+2.6rem))] pr-[max(1rem,var(--safe-right))]"
+      style={spatial.backdropStyle}
       onClick={onClose}
     >
       <aside
+        ref={spatial.panelRef as React.RefObject<HTMLElement>}
+        style={spatial.panelStyle}
         role="dialog"
         aria-modal="true"
         aria-label="播放队列"
         onClick={(e) => e.stopPropagation()}
-        className="apple-glass-panel drawer-slide-in flex h-full w-[min(88vw,340px)] flex-col overflow-hidden rounded-l-[24px] border-y-0 border-r-0 text-[#f5f5f7]"
+        className="apple-glass-panel flex max-h-[min(78dvh,380px)] w-[min(82vw,304px)] flex-col overflow-hidden rounded-[22px] text-[#f5f5f7]"
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 pt-[max(0.85rem,var(--safe-top))] pb-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-[14px] font-semibold text-white/94">播放队列</h2>
@@ -109,7 +118,7 @@ export function QueueDrawer({
           </div>
         </div>
 
-        <div className="glass-scroll min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-[max(0.85rem,var(--safe-bottom))]">
+        <div className="glass-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
           {displayTracks.length === 0 ? (
             <p className="py-10 text-center text-[12px] text-white/44">
               当前队列为空，点击封面开始播放

@@ -366,6 +366,10 @@ export async function loginKuGouWithSmsCode(
     cookie,
     vip: vipType > 0,
     loginMethod: 'sms',
+    authStatus: 'authenticated',
+    playbackKeyReady: true,
+    canReadPlaylists: true,
+    canPlayFormalTracks: true,
     connectedAt: Date.now(),
     visible: true,
   };

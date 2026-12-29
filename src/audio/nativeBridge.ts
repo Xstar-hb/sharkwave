@@ -52,7 +52,7 @@ export interface VinylAudioNativePlugin {
   seek(opts: { positionSec: number }): Promise<void>;
   setOrientationLock(opts: { locked: boolean }): Promise<void>;
   setKeepScreenOn?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
-  hapticTick?(): Promise<void>;
+  hapticTick?(opts?: { intensity?: number }): Promise<void>;
   playStartupHaptics?(): Promise<void>;
   cancelStartupHaptics?(): Promise<void>;
   saveImageToGallery?(opts: {
@@ -60,6 +60,7 @@ export interface VinylAudioNativePlugin {
     fileName?: string;
   }): Promise<{ uri: string; fileName: string }>;
   openWebLogin?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<{ cookie: string }>;
+  clearWebLoginSession?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<void>;
   setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   syncPlaybackContext?(opts: SyncPlaybackContextOptions): Promise<void>;
   updateAudioEffects?(opts: {
@@ -78,7 +79,7 @@ export interface VinylAudioNativePlugin {
   getState?(): Promise<VinylAudioNativeState>;
   addListener(
     eventName: 'gravityTilt',
-    listenerFunc: (data: { tiltDeg: number }) => void,
+    listenerFunc: (data: { tiltDeg: number; resetBaseline?: boolean }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'trackChanged',

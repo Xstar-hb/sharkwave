@@ -318,7 +318,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     );
 
     expect(screen.getByRole('button', { name: '直接登录网易云' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '扫码备用' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '扫码登录' })).toBeInTheDocument();
     expect(screen.getByTestId('direct-login-card')).not.toHaveTextContent('无需截图扫码');
 
     rerender(
@@ -373,7 +373,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
 
     expect(screen.getByTestId('kugou-sms-login-card')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '手机号登录' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '扫码备用' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '扫码登录' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('酷狗手机号'), { target: { value: '13900139000' } });
     fireEvent.click(screen.getByRole('button', { name: '获取验证码' }));

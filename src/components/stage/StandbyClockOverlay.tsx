@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Disc3, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
 import {
   DEFAULT_ATMOSPHERE,
@@ -11,6 +11,7 @@ import {
 import { getCachedArtworkDominantColor } from '../../lib/artworkColor';
 import { fetchCorsFreeArtworkDataUrl } from '../../lib/artworkPixels';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
+import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime } from '../../lib/platformMeta';
 import { useDecodedArtwork } from '../../lib/useDecodedArtwork';
 import { paintAlbumCloudAttachment } from '../../lib/vinylCloudAttachment';
@@ -34,6 +35,7 @@ interface StandbyClockOverlayProps {
 }
 
 const WEEKDAYS_FULL = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'] as const;
+const EXIT_AUTO_HIDE_MS = 5000;
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -41,17 +43,94 @@ function pad2(n: number): string {
 
 function SharkWaveWordmark() {
   return (
-    <div aria-label="SharkWave" className="flex items-center gap-2.5 text-white/66 select-none">
-      <svg width="18" height="16" viewBox="0 0 18 16" fill="none" aria-hidden="true" className="shrink-0 opacity-85">
-        <rect x="1" y="6" width="1.8" height="4" rx="0.9" fill="currentColor" />
-        <rect x="5" y="2.5" width="1.8" height="11" rx="0.9" fill="currentColor" />
-        <rect x="9" y="1" width="1.8" height="14" rx="0.9" fill="currentColor" />
-        <rect x="13" y="4.5" width="1.8" height="7" rx="0.9" fill="currentColor" />
-      </svg>
-      <span className="text-[10px] font-medium tracking-[0.34em] uppercase">SharkWave</span>
+    <div aria-label="SharkWave" className="flex h-7 items-center select-none">
+      <span className="text-[12px] font-semibold tracking-[0.22em] text-white/84">
+        SharkWave
+      </span>
     </div>
   );
 }
+
+/**
+ * Isolated leaf live lyrics slot inside the StandBy player block.
+ * Subscribes strictly to the integer `activeLyricIndex` so it ONLY re-renders
+ * when the lyric line advances (every ~3-6s), preserving zero-flicker GPU stability.
+ */
+const LockscreenLiveLyrics = memo(function LockscreenLiveLyrics({
+  track,
+  rawLrc,
+  showTranslation = true,
+  lyricOffsetSec = 0,
+}: {
+  track: Track | null;
+  rawLrc?: string;
+  showTranslation?: boolean;
+  lyricOffsetSec?: number;
+}) {
+  const lyricLines = useMemo(() => (rawLrc ? parseLrc(rawLrc) : []), [rawLrc]);
+
+  const activeIndex = usePlayerStore((s) =>
+    lyricLines.length > 0
+      ? findActiveLyricIndex(lyricLines, Math.max(0, s.currentTime + lyricOffsetSec))
+      : -1,
+  );
+
+  if (lyricLines.length === 0) {
+    const fallbackLabel = track
+      ? `${track.title}${track.artist ? ` · ${track.artist}` : ''}`
+      : 'SharkWave';
+    return (
+      <div
+        data-testid="standby-live-lyrics"
+        className="flex min-h-[34px] flex-col justify-center py-0.5 text-left"
+      >
+        <p
+          data-testid="standby-lyric-fallback"
+          className="truncate text-[11.5px] tracking-[0.03em] text-white/48"
+        >
+          {fallbackLabel}
+        </p>
+      </div>
+    );
+  }
+
+  const effectiveIdx = activeIndex >= 0 ? activeIndex : 0;
+  const prevLine = effectiveIdx > 0 ? lyricLines[effectiveIdx - 1] : null;
+  const activeLine = lyricLines[effectiveIdx] ?? null;
+  const nextLine =
+    effectiveIdx + 1 < lyricLines.length ? lyricLines[effectiveIdx + 1] : null;
+  const secondaryText =
+    showTranslation && activeLine?.translation
+      ? activeLine.translation
+      : nextLine?.text || '';
+
+  return (
+    <div
+      data-testid="standby-live-lyrics"
+      className="flex min-h-[40px] flex-col justify-center gap-0.5 py-0.5 text-left"
+    >
+      {prevLine && (
+        <p className="truncate text-[10px] leading-snug tracking-[0.02em] text-white/32">
+          {prevLine.text}
+        </p>
+      )}
+      {activeLine && (
+        <p
+          key={activeLine.time}
+          data-testid="standby-active-lyric"
+          className="truncate text-[12.5px] leading-snug font-medium tracking-[0.02em] text-white/92 transition-opacity duration-300"
+        >
+          {activeLine.text}
+        </p>
+      )}
+      {secondaryText && (
+        <p className="truncate text-[10.5px] leading-snug tracking-[0.02em] text-white/46">
+          {secondaryText}
+        </p>
+      )}
+    </div>
+  );
+});
 
 /**
  * Isolated leaf progress row: subscribes to `currentTime` on its own so the parent
@@ -167,7 +246,6 @@ const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
       });
 
     void (async () => {
-      // Reuse warm 300px cache tier so cloud overlay renders immediately without opening a cold 360px stream
       const sampleUrl = getOptimizedArtworkUrl(artworkUrl, 300);
       if (sampleUrl.startsWith('data:') || sampleUrl.startsWith('blob:')) {
         const img = await loadImg(sampleUrl, false);
@@ -204,7 +282,10 @@ export function StandbyClockOverlay({
   open,
   track,
   dominantColor,
+  rawLrc,
   isPlaying,
+  showTranslation = true,
+  lyricOffsetSec = 0,
   onExit,
   onTogglePlay,
   onPrev,
@@ -220,7 +301,6 @@ export function StandbyClockOverlay({
   const artworkHero = useDecodedArtwork(rawArtwork, true);
   const artworkThumb = useDecodedArtwork(rawArtwork, false);
 
-  // Dual-layer artwork crossfade using 100% decoded sources (never shows half-black streaming JPEGs)
   const [coverLayers, setCoverLayers] = useState<[string, string]>([artworkHero, artworkHero]);
   const [activeCoverIdx, setActiveCoverIdx] = useState<0 | 1>(0);
   const lastCoverRef = useRef<string>(artworkHero);
@@ -245,7 +325,6 @@ export function StandbyClockOverlay({
     });
   }, [artworkHero]);
 
-  // Balanced Dynamic Album Atmosphere: only trusts real extracted colors, never fake title-hash swatches
   const resolveInitialAtmosphere = (): AlbumAtmosphere => {
     if (!open) return DEFAULT_ATMOSPHERE;
     if (!rawArtwork) return deriveAtmosphereFromHex(dominantColor);
@@ -286,7 +365,22 @@ export function StandbyClockOverlay({
     };
   }, [dominantColor, open, rawArtwork]);
 
-  // Minute-granularity clock check (only triggers state change when minute actually changes!)
+  const scheduleExitAutoHide = useCallback(() => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+    }
+    hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = null;
+      setExitVisible(false);
+    }, EXIT_AUTO_HIDE_MS);
+  }, []);
+
+  const wakeExitButton = useCallback(() => {
+    setExitVisible(true);
+    scheduleExitAutoHide();
+  }, [scheduleExitAutoHide]);
+
+  // Minute-granularity clock check + 5s exit capsule auto-hide lifecycle
   useEffect(() => {
     if (!open) return;
     const initial = new Date();
@@ -308,7 +402,7 @@ export function StandbyClockOverlay({
       }
     }, 1000);
 
-    hideTimerRef.current = window.setTimeout(() => setExitVisible(false), 4500);
+    scheduleExitAutoHide();
     return () => {
       window.clearInterval(tick);
       if (hideTimerRef.current !== null) {
@@ -316,7 +410,7 @@ export function StandbyClockOverlay({
         hideTimerRef.current = null;
       }
     };
-  }, [open]);
+  }, [open, scheduleExitAutoHide]);
 
   if (!open) return null;
 
@@ -325,12 +419,6 @@ export function StandbyClockOverlay({
   const dateLabel = `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${WEEKDAYS_FULL[now.getDay()]}`;
   const fallbackDuration =
     Number.isFinite(track?.duration) && (track?.duration ?? 0) > 0 ? (track?.duration ?? 0) : 0;
-
-  const wakeExitButton = () => {
-    if (!exitVisible) setExitVisible(true);
-    if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = window.setTimeout(() => setExitVisible(false), 4500);
-  };
 
   const lockVars = {
     '--lock-accent': atmosphere.accent,
@@ -344,6 +432,7 @@ export function StandbyClockOverlay({
       aria-label="桌面摆件模式"
       data-testid="standby-clock-overlay"
       data-atmosphere-mono={atmosphere.isMonochrome ? 'true' : 'false'}
+      onPointerDownCapture={wakeExitButton}
       onClick={wakeExitButton}
       style={lockVars}
       className="fixed inset-0 z-[92] overflow-hidden bg-[#040406] text-[#f5f5f7] select-none"
@@ -361,7 +450,7 @@ export function StandbyClockOverlay({
         }}
       />
 
-      {/* Left (Landscape) / Upper-Middle (Portrait): Album Artwork overlapping deep under the vinyl */}
+      {/* Left Album Artwork overlapping deep under the vinyl */}
       <div aria-hidden="true" className="lockscreen-art-wrap pointer-events-none z-[2] overflow-hidden">
         {[0, 1].map((idx) => {
           const src = coverLayers[idx];
@@ -385,7 +474,6 @@ export function StandbyClockOverlay({
             </div>
           );
         })}
-        {/* Pure gradient dissolve (zero -webkit-mask-image FBO!) into the overlapping vinyl zone */}
         <div className="lockscreen-art-fade absolute inset-0" />
       </div>
 
@@ -411,22 +499,28 @@ export function StandbyClockOverlay({
           <button
             type="button"
             data-testid="exit-standby-btn"
+            data-visible={exitVisible ? 'true' : 'false'}
             aria-label="退出摆件模式"
+            aria-hidden={!exitVisible}
+            tabIndex={exitVisible ? 0 : -1}
             onClick={(e) => {
               e.stopPropagation();
+              if (!exitVisible) return;
               onExit();
             }}
             className={[
-              'inline-flex h-7 items-center gap-1 rounded-full border border-white/16 bg-[#0a0c10]/85 px-2.5 text-[10.5px] font-medium text-white/82 transition-opacity duration-300 hover:border-white/30 hover:text-white',
-              exitVisible ? 'opacity-100' : 'opacity-28 hover:opacity-100',
+              'standby-exit-capsule inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10.5px] font-medium text-white/88',
+              exitVisible
+                ? 'pointer-events-auto translate-y-0 scale-100 opacity-100'
+                : 'pointer-events-none -translate-y-0.5 scale-[0.86] opacity-0',
             ].join(' ')}
           >
-            <X className="h-3 w-3" />
+            <X className="h-3 w-3 opacity-85" strokeWidth={2} />
             <span>退出</span>
           </button>
         </div>
 
-        {/* Unified responsive editorial stage: single Clock + single Player block */}
+        {/* Unified responsive editorial stage: single Clock + single Player block (with live lyrics) */}
         <div
           className="lockscreen-stage-body"
           style={{ transform: `translate3d(${drift.x}px, ${drift.y}px, 0)` }}
@@ -455,7 +549,7 @@ export function StandbyClockOverlay({
           >
             {/* Thumbnail | Hairline | Editorial Serif Title & Muted Artist */}
             <div className="flex items-center gap-3">
-              <div className="h-[42px] w-[42px] shrink-0 overflow-hidden rounded-[4px] border border-white/16 bg-[#0d0e12] shadow-[0_6px_18px_rgba(0,0,0,0.55)]">
+              <div className="h-[40px] w-[40px] shrink-0 overflow-hidden rounded-[5px] border border-white/16 bg-[#0d0e12] shadow-[0_6px_18px_rgba(0,0,0,0.55)]">
                 {artworkThumb ? (
                   <img
                     src={artworkThumb}
@@ -469,16 +563,23 @@ export function StandbyClockOverlay({
                   </div>
                 )}
               </div>
-              <span aria-hidden="true" className="h-8 w-px shrink-0 bg-white/20" />
+              <span aria-hidden="true" className="h-7.5 w-px shrink-0 bg-white/20" />
               <div className="min-w-0 flex-1 text-left">
-                <p className="lockscreen-editorial-serif truncate text-[17.5px] leading-tight font-normal tracking-[0.02em] text-white/95">
+                <p className="lockscreen-editorial-serif truncate text-[16.5px] leading-tight font-normal tracking-[0.02em] text-white/95">
                   {track?.title || 'SharkWave'}
                 </p>
-                <p className="mt-0.5 truncate text-[11px] font-normal tracking-[0.04em] text-white/54">
+                <p className="mt-0.5 truncate text-[10.5px] font-normal tracking-[0.04em] text-white/54">
                   {track?.artist || '未在播放'}
                 </p>
               </div>
             </div>
+
+            <LockscreenLiveLyrics
+              track={track}
+              rawLrc={rawLrc}
+              showTranslation={showTranslation}
+              lyricOffsetSec={lyricOffsetSec}
+            />
 
             <LockscreenProgressRow
               fallbackTrackDuration={fallbackDuration}
@@ -509,7 +610,7 @@ export function StandbyClockOverlay({
                     ? `0 0 18px ${hexWithAlpha(atmosphere.accent, 0.28)}`
                     : 'none',
                 }}
-                className="flex h-[36px] w-[36px] items-center justify-center rounded-full border bg-black/35 text-white/95 transition-transform duration-200 hover:scale-105 active:scale-92"
+                className="flex h-[34px] w-[34px] items-center justify-center rounded-full border bg-black/35 text-white/95 transition-transform duration-200 hover:scale-105 active:scale-92"
               >
                 {isPlaying ? (
                   <Pause className="h-3.5 w-3.5 fill-current" strokeWidth={1.6} />
@@ -528,14 +629,6 @@ export function StandbyClockOverlay({
               </button>
             </div>
           </div>
-        </div>
-
-        {/* Bottom-left editorial tagline */}
-        <div className="relative z-20 flex shrink-0 items-center gap-3.5">
-          <span className="text-[8.5px] font-medium tracking-[0.3em] text-white/46 uppercase">
-            Music · Makes Life Better
-          </span>
-          <span aria-hidden="true" className="h-px w-20 bg-gradient-to-r from-white/28 to-transparent" />
         </div>
       </div>
     </div>

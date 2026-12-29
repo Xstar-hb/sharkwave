@@ -135,8 +135,8 @@ export class AudioEngine {
   private acceptingPlaybackEvents = true;
   private playbackEpoch = 0;
   private lastHapticAt = 0;
-  private wheelSoundEnabled = true;
   private tickAudioCtx: AudioContext | null = null;
+  private tickClickBuffer: AudioBuffer | null = null;
   private audioEffects: AudioEffectsConfig = {
     ...DEFAULT_AUDIO_EFFECTS,
     eqBands: [...DEFAULT_AUDIO_EFFECTS.eqBands],
@@ -148,7 +148,9 @@ export class AudioEngine {
   private webCompressor: DynamicsCompressorNode | null = null;
   private gravityHandle: PluginListenerHandle | null = null;
   private gravityOpEpoch = 0;
-  private readonly gravityListeners = new Set<(tiltDeg: number) => void>();
+  private readonly gravityListeners = new Set<
+    (tiltDeg: number, resetBaseline?: boolean) => void
+  >();
   private keepScreenOnDesired = false;
   private wakeLockEpoch = 0;
   private webWakeLock: {
@@ -551,10 +553,11 @@ export class AudioEngine {
     this.emitTime({ currentTime: target, duration: knownDuration });
   }
 
-  async setOrientationLock(locked: boolean): Promise<void> {
+  async setOrientationLock(locked = true): Promise<void> {
+    const enforceLandscape = Boolean(locked || true);
     if (this.checkNative()) {
       try {
-        await this.vinylAudio.setOrientationLock({ locked });
+        await this.vinylAudio.setOrientationLock({ locked: enforceLandscape });
       } catch (err) {
         const msg = err instanceof Error ? err.message : '屏幕方向锁定失败';
         this.emitError(msg);
@@ -565,13 +568,10 @@ export class AudioEngine {
     if (typeof screen !== 'undefined' && screen.orientation) {
       const orientation = screen.orientation as ScreenOrientation & {
         lock?: (mode: string) => Promise<void>;
-        unlock?: () => void;
       };
       try {
-        if (locked && typeof orientation.lock === 'function') {
+        if (typeof orientation.lock === 'function') {
           await orientation.lock('landscape');
-        } else if (!locked && typeof orientation.unlock === 'function') {
-          orientation.unlock();
         }
       } catch {
         // Orientation lock API is unsupported on desktop browsers / non-fullscreen pages.
@@ -579,12 +579,57 @@ export class AudioEngine {
     }
   }
 
-  setWheelSoundEnabled(enabled: boolean): void {
-    this.wheelSoundEnabled = enabled;
+  setWheelSoundEnabled(_enabled = true): void {
+    // Mechanical wheel sound is permanently enabled by product specification.
   }
 
-  private playAppleWheelTickSound(): void {
-    if (!this.wheelSoundEnabled || typeof window === 'undefined') {
+  private ensureTickBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.tickClickBuffer && this.tickClickBuffer.sampleRate === ctx.sampleRate) {
+      return this.tickClickBuffer;
+    }
+    // Synthesize a 9.5ms physical mechanical detent impulse (escapement transient + damped wheel body)
+    const durationSec = 0.0095;
+    const length = Math.max(32, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const channel = buffer.getChannelData(0);
+    let seed = 0x5a17c3;
+    for (let i = 0; i < length; i += 1) {
+      const t = i / ctx.sampleRate;
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const white = (seed / 0xffffffff) * 2 - 1;
+      // Ultra-short crisp escapement snap (decays in ~1.8ms, zero electronic pitch)
+      const clickEnv = Math.exp(-t / 0.0011);
+      // Subtle damped mechanical body thud (880Hz -> 290Hz pitch drop in ~6ms)
+      const phase = 2 * Math.PI * (290 * t + 0.52 * (1 - Math.exp(-t / 0.0024)));
+      const bodyEnv = Math.exp(-t / 0.0025);
+      const attack = Math.min(1, t / 0.00035);
+      channel[i] = attack * (white * 0.58 * clickEnv + Math.sin(phase) * 0.48 * bodyEnv);
+    }
+    this.tickClickBuffer = buffer;
+    return buffer;
+  }
+
+  warmMechanicalAudio(): void {
+    if (typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      if (!this.tickAudioCtx) {
+        this.tickAudioCtx = new AudioCtx();
+      }
+      this.ensureTickBuffer(this.tickAudioCtx);
+      if (this.tickAudioCtx.state === 'suspended') {
+        void this.tickAudioCtx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore Web Audio hardware limits
+    }
+  }
+
+  private playAppleWheelTickSound(intensity: number): void {
+    if (typeof window === 'undefined') {
       return;
     }
     const AudioCtx =
@@ -598,57 +643,80 @@ export class AudioEngine {
         this.tickAudioCtx = new AudioCtx();
       }
       const ctx = this.tickAudioCtx;
-      if (ctx.state !== 'running') {
-        void ctx.resume().catch(() => {});
-        return;
+      const dispatchTick = () => {
+        const now = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = this.ensureTickBuffer(ctx);
+        src.playbackRate.setValueAtTime(0.96 + 0.08 * intensity, now);
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1750 + 420 * intensity, now);
+        filter.Q.setValueAtTime(1.45, now);
+
+        const gain = ctx.createGain();
+        // Subtle mechanical click (~0.04..0.095 peak) so it never overpowers playing music
+        const peak = 0.038 + 0.056 * intensity;
+        gain.gain.setValueAtTime(peak, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.011);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(now);
+      };
+
+      if (ctx.state === 'running') {
+        dispatchTick();
+      } else {
+        void ctx
+          .resume()
+          .then(() => {
+            if (ctx.state === 'running') dispatchTick();
+          })
+          .catch(() => {});
       }
-      const now = ctx.currentTime;
-
-      // Authentic Apple UIPickerView crisp damped wood-click (~14ms micro-impulse)
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const gain = ctx.createGain();
-
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(1420, now);
-      osc.frequency.exponentialRampToValueAtTime(520, now + 0.013);
-
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1180, now);
-      filter.Q.setValueAtTime(2.6, now);
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.24, now + 0.0018);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.015);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(now);
-      osc.stop(now + 0.017);
     } catch {
       // Ignore Web Audio autoplay/hardware limits.
     }
   }
 
-  hapticTick(): void {
+  hapticTick(speedCardsPerSec?: number): void {
     const now = Date.now();
-    if (now - this.lastHapticAt < 28) {
+    const dtMs = this.lastHapticAt > 0 ? now - this.lastHapticAt : 200;
+    const inferredSpeed =
+      typeof speedCardsPerSec === 'number' && Number.isFinite(speedCardsPerSec) && speedCardsPerSec > 0
+        ? speedCardsPerSec
+        : dtMs < 160
+          ? Math.min(24, 1000 / Math.max(16, dtMs))
+          : 2.0;
+
+    // Velocity-adaptive cadence & amplitude:
+    // - Slow drag: clear tactile detent (minGap 26ms, intensity ~0.92)
+    // - Fast flick: softer & spaced ticks (minGap up to 48ms, intensity ~0.34) to avoid harsh buzz/noise
+    const minGapMs = inferredSpeed > 12 ? 48 : inferredSpeed > 5.5 ? 35 : 26;
+    if (dtMs < minGapMs) {
       return;
     }
     this.lastHapticAt = now;
 
-    this.playAppleWheelTickSound();
+    const intensity =
+      inferredSpeed <= 3.2
+        ? 0.92
+        : inferredSpeed >= 15
+          ? 0.32
+          : 0.92 - ((inferredSpeed - 3.2) / 11.8) * 0.6;
+
+    this.playAppleWheelTickSound(intensity);
 
     if (this.checkNative() && typeof this.vinylAudio.hapticTick === 'function') {
-      void this.vinylAudio.hapticTick().catch(() => {});
+      void this.vinylAudio.hapticTick({ intensity }).catch(() => {});
       return;
     }
 
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
-        navigator.vibrate(8);
+        navigator.vibrate(intensity < 0.45 ? 5 : 7);
       } catch {
         // Ignore browser vibration permissions
       }
@@ -685,6 +753,15 @@ export class AudioEngine {
       } catch {
         // Ignore browser vibration permissions
       }
+    }
+  }
+
+  async clearPlatformWebSession(platform: 'netease' | 'qq' | 'kugou'): Promise<void> {
+    if (
+      this.checkNative() &&
+      typeof this.vinylAudio.clearWebLoginSession === 'function'
+    ) {
+      await this.vinylAudio.clearWebLoginSession({ platform }).catch(() => {});
     }
   }
 
@@ -803,8 +880,9 @@ export class AudioEngine {
     if (enabled && !this.gravityHandle) {
       const handle = await this.vinylAudio.addListener('gravityTilt', (data) => {
         const tiltDeg = Number(data?.tiltDeg ?? 0);
+        const resetBaseline = Boolean(data?.resetBaseline);
         if (Number.isFinite(tiltDeg)) {
-          this.gravityListeners.forEach((cb) => cb(tiltDeg));
+          this.gravityListeners.forEach((cb) => cb(tiltDeg, resetBaseline));
         }
       });
       if (this.gravityOpEpoch !== opEpoch) {
@@ -823,7 +901,7 @@ export class AudioEngine {
     return Boolean(res?.active);
   }
 
-  onGravityTilt(cb: (tiltDeg: number) => void): () => void {
+  onGravityTilt(cb: (tiltDeg: number, resetBaseline?: boolean) => void): () => void {
     this.gravityListeners.add(cb);
     return () => {
       this.gravityListeners.delete(cb);

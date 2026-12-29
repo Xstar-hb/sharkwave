@@ -7,6 +7,7 @@ const STORAGE_KEY = 'sonra:platform-accounts';
 interface AccountState {
   accounts: Partial<Record<CloudPlatformId, PlatformAccount>>;
   setAccount: (account: PlatformAccount) => void;
+  patchAccount: (platform: CloudPlatformId, patch: Partial<PlatformAccount>) => void;
   removeAccount: (platform: CloudPlatformId) => void;
   toggleVisible: (platform: CloudPlatformId) => void;
   updateSyncMeta: (
@@ -34,6 +35,19 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   setAccount: (account) => {
     set((state) => {
       const next = { ...state.accounts, [account.platform]: account };
+      saveJson(STORAGE_KEY, next);
+      return { accounts: next };
+    });
+  },
+
+  patchAccount: (platform, patch) => {
+    set((state) => {
+      const existing = state.accounts[platform];
+      if (!existing) return state;
+      const next = {
+        ...state.accounts,
+        [platform]: { ...existing, ...patch, platform },
+      };
       saveJson(STORAGE_KEY, next);
       return { accounts: next };
     });

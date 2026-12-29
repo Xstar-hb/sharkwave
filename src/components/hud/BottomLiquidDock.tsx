@@ -154,6 +154,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
         >
           <button
             type="button"
+            data-testid="bottom-source-trigger"
             aria-label="切换音源平台"
             onClick={onOpenSources}
             className="apple-glass-pill flex h-11 min-w-0 max-w-full items-center gap-2.5 rounded-full px-3 pr-3.5 text-left"
@@ -363,6 +364,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
 
                   <button
                     type="button"
+                    data-testid="dock-queue-trigger"
                     aria-label="打开播放队列"
                     onClick={(e) => {
                       e.stopPropagation();

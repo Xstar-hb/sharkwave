@@ -23,6 +23,7 @@ import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.WindowManager
+import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import kotlin.math.atan2
 import androidx.media3.common.C
@@ -219,45 +220,55 @@ class VinylAudioPlugin : Plugin() {
 
     @PluginMethod
     fun setOrientationLock(call: PluginCall) {
-        val locked = call.getBoolean("locked", false) ?: false
         val hostActivity = activity
         if (hostActivity == null) {
             call.resolve()
             return
         }
         hostActivity.runOnUiThread {
-            hostActivity.requestedOrientation = if (locked) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            }
+            // SharkWave is permanently locked to sensorLandscape (auto-rotates between left & right landscape only)
+            hostActivity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             call.resolve()
         }
     }
 
     @PluginMethod
     fun hapticTick(call: PluginCall) {
+        val rawIntensity = call.getDouble("intensity", 0.72) ?: 0.72
+        val intensity = rawIntensity.coerceIn(0.18, 1.0)
         val hostActivity = activity
         val runTick = {
             var performed = false
             try {
-                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                    manager?.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                }
+                val vibrator = resolveDefaultVibrator()
                 if (vibrator != null && vibrator.hasVibrator()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                        vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
+                    ) {
+                        val scale = (0.24f + 0.56f * intensity.toFloat()).coerceIn(0.2f, 0.85f)
+                        val composed = VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, scale)
+                            .compose()
+                        vibrator.vibrate(composed)
+                        performed = true
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && intensity >= 0.45) {
                         vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+                        performed = true
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator.vibrate(VibrationEffect.createOneShot(8L, 120))
+                        val durationMs = if (intensity < 0.45) 5L else 7L
+                        val amp = if (vibrator.hasAmplitudeControl()) {
+                            (38 + (108 * intensity).toInt()).coerceIn(32, 165)
+                        } else {
+                            VibrationEffect.DEFAULT_AMPLITUDE
+                        }
+                        vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+                        performed = true
                     } else {
                         @Suppress("DEPRECATION")
-                        vibrator.vibrate(8L)
+                        vibrator.vibrate(6L)
+                        performed = true
                     }
-                    performed = true
                 }
             } catch (_: Exception) {
                 performed = false
@@ -465,6 +476,29 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun clearWebLoginSession(call: PluginCall) {
+        val platform = call.getString("platform")?.trim()?.lowercase().orEmpty()
+        if (platform !in setOf("netease", "qq", "kugou")) {
+            call.resolve()
+            return
+        }
+        val runClear = {
+            try {
+                PlatformWebLoginDialog.clearCookiesForPlatform(CookieManager.getInstance(), platform)
+            } catch (_: Exception) {
+                // Ignore if WebView CookieManager unavailable
+            }
+            call.resolve()
+        }
+        val hostActivity = activity
+        if (hostActivity != null) {
+            hostActivity.runOnUiThread(runClear)
+        } else {
+            runClear()
+        }
+    }
+
+    @PluginMethod
     fun setKeepScreenOn(call: PluginCall) {
         val enabled = call.getBoolean("enabled", false) ?: false
         keepScreenOnRequested = enabled
@@ -535,11 +569,19 @@ class VinylAudioPlugin : Plugin() {
 
         var smoothedTiltDeg = 0.0
         var hasSmoothed = false
+        var lastRotation = -1
+        var lastSampleMs = 0L
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 if (destroyed || gravityListener !== this || event.values.size < 3) return
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastGravityEmitMs < 8L) return
+                if (now - lastGravityEmitMs < 18L) return
+                val dtSec = if (lastSampleMs > 0L) {
+                    ((now - lastSampleMs) / 1000.0).coerceIn(0.008, 0.25)
+                } else {
+                    0.02
+                }
+                lastSampleMs = now
                 lastGravityEmitMs = now
 
                 val gx = event.values[0]
@@ -554,6 +596,13 @@ class VinylAudioPlugin : Plugin() {
                         ?.defaultDisplay?.rotation ?: Surface.ROTATION_90
                 }
 
+                var resetBaseline = false
+                if (lastRotation != -1 && lastRotation != rotation) {
+                    hasSmoothed = false
+                    resetBaseline = true
+                }
+                lastRotation = rotation
+
                 // TYPE_GRAVITY points upward (+9.8 toward sky):
                 // In ROTATION_90 (standard landscape), +Y points left, so tilting right-edge down gives +gy.
                 val (lateral, perp) = when (rotation) {
@@ -563,19 +612,23 @@ class VinylAudioPlugin : Plugin() {
                     else -> -gx.toDouble() to kotlin.math.hypot(gy.toDouble(), gz.toDouble())
                 }
                 val rawTiltDeg = Math.toDegrees(atan2(lateral, perp.coerceAtLeast(1.0)))
+                val tau = 0.085
+                val alpha = dtSec / (tau + dtSec)
                 smoothedTiltDeg = if (hasSmoothed) {
-                    smoothedTiltDeg + 0.22 * (rawTiltDeg - smoothedTiltDeg)
+                    smoothedTiltDeg + alpha * (rawTiltDeg - smoothedTiltDeg)
                 } else {
                     hasSmoothed = true
                     rawTiltDeg
                 }
-                val payload = JSObject().put("tiltDeg", smoothedTiltDeg)
+                val payload = JSObject()
+                    .put("tiltDeg", smoothedTiltDeg)
+                    .put("resetBaseline", resetBaseline)
                 notifyListeners("gravityTilt", payload)
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
-        val registered = mgr.registerListener(listener, sensor, 8_000)
+        val registered = mgr.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
         if (!registered) {
             return false
         }

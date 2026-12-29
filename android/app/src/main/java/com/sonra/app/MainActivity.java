@@ -1,6 +1,7 @@
 package com.sonra.app;
 
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -22,6 +23,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalAudioPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         configureWebViewForMedia();
         applyImmersiveFullscreen();
         applyHighRefreshRate();
@@ -59,6 +61,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         applyHighRefreshRate();
     }
 

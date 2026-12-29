@@ -1,5 +1,6 @@
 import { classifyColorBucket } from '../lib/colorPalette';
 import {
+  fetchKuGouPlaylistCard,
   fetchNeteasePlaylistCard,
   fetchQQPlaylistCard,
 } from '../services/platforms';
@@ -314,9 +315,10 @@ async function fetchQQFallback(
   sourceUrl: string,
   requester: HttpRequester,
 ): Promise<AlbumCard | null> {
+  const qqCookie = useAccountStore.getState().accounts.qq?.cookie;
   if (/^\d+$/.test(ref.id)) {
     try {
-      const musicuCard = await fetchQQPlaylistCard(ref.id, undefined, requester);
+      const musicuCard = await fetchQQPlaylistCard(ref.id, qqCookie, requester);
       if (musicuCard.tracks.length > 0) {
         return { ...musicuCard, sourceUrl };
       }
@@ -383,6 +385,20 @@ async function fetchKuGouFallback(
   sourceUrl: string,
   requester: HttpRequester,
 ): Promise<AlbumCard | null> {
+  const kugouAcc = useAccountStore.getState().accounts.kugou;
+  try {
+    const gatewayCard = await fetchKuGouPlaylistCard(ref.id, kugouAcc, requester);
+    if (gatewayCard.tracks.length > 0) {
+      return {
+        ...gatewayCard,
+        title: extractShareTitle(sourceUrl) || gatewayCard.title,
+        sourceUrl,
+      };
+    }
+  } catch {
+    // Fall through to public specialid endpoint
+  }
+
   const res = await requester<{
     data?: {
       info?: Array<{
@@ -393,7 +409,7 @@ async function fetchKuGouFallback(
       }>;
     };
   }>({
-    url: `http://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(ref.id)}&page=1&pagesize=100`,
+    url: `https://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(ref.id)}&page=1&pagesize=100`,
     method: 'GET',
     headers: { Referer: 'https://www.kugou.com/' },
   });

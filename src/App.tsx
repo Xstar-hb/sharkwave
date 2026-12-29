@@ -53,6 +53,7 @@ import {
   fetchFullAlbumDetails,
   rescueTrackAcrossPlatforms,
   resolveDirectPlatformTrack,
+  restoreAllPlatformSessions,
   syncPlatformAccount,
   syncPlatformTrackFavorite,
   type CloudPlatformId,
@@ -79,9 +80,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const sourceScope = useLibraryStore((s) => s.sourceScope);
   const colorFilter = useLibraryStore((s) => s.colorFilter);
   const activeIndex = useLibraryStore((s) => s.activeIndex);
-  const orientationLocked = useLibraryStore((s) => s.orientationLocked);
   const gravitySwitchEnabled = useLibraryStore((s) => s.gravitySwitchEnabled);
-  const wheelSoundEnabled = useLibraryStore((s) => s.wheelSoundEnabled);
   const searchOpen = useLibraryStore((s) => s.searchOpen);
   const pluginModalOpen = useLibraryStore((s) => s.pluginModalOpen);
   const queueOpen = useLibraryStore((s) => s.queueOpen);
@@ -102,9 +101,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const setLocalTracks = useLibraryStore((s) => s.setLocalTracks);
   const setExploreCards = useLibraryStore((s) => s.setExploreCards);
   const setPlugins = useLibraryStore((s) => s.setPlugins);
-  const setOrientationLocked = useLibraryStore((s) => s.setOrientationLocked);
   const setGravitySwitchEnabled = useLibraryStore((s) => s.setGravitySwitchEnabled);
-  const setWheelSoundEnabled = useLibraryStore((s) => s.setWheelSoundEnabled);
   const setSearchOpen = useLibraryStore((s) => s.setSearchOpen);
   const setPluginModalOpen = useLibraryStore((s) => s.setPluginModalOpen);
   const setQueueOpen = useLibraryStore((s) => s.setQueueOpen);
@@ -478,14 +475,11 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     sharedPluginManager.loadAll(plugins);
   }, [plugins]);
 
-  // Sync persisted landscape lock & wheel sound preferences to audioEngine.
+  // Permanently enforce sensorLandscape orientation & default mechanical wheel feedback.
   useEffect(() => {
-    void audioEngine.setOrientationLock(orientationLocked);
-  }, [orientationLocked]);
-
-  useEffect(() => {
-    audioEngine.setWheelSoundEnabled(wheelSoundEnabled);
-  }, [wheelSoundEnabled]);
+    void audioEngine.setOrientationLock(true);
+    audioEngine.setWheelSoundEnabled(true);
+  }, []);
 
   useEffect(() => {
     void audioEngine.applyAudioEffects(audioEffects);
@@ -1290,11 +1284,12 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     [addOrUpdatePlaylist],
   );
 
-  const handleHapticTick = useCallback(() => {
-    audioEngine.hapticTick();
+  const handleHapticTick = useCallback((speedCardsPerSec?: number) => {
+    audioEngine.hapticTick(speedCardsPerSec);
   }, []);
 
   const handleUserTouchInterrupt = useCallback(() => {
+    audioEngine.warmMechanicalAudio();
     gravityVelocityRef.current = 0;
     gravityCalibratorRef.current.reset();
   }, []);
@@ -1374,6 +1369,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handleAccountLogout = useCallback(
     (platform: CloudPlatformId) => {
+      void audioEngine.clearPlatformWebSession(platform);
       removeAccount(platform);
       removePlatformLibrary(platform);
       setDetailAlbum((prev) => (prev?.platform === platform ? null : prev));
@@ -1427,9 +1423,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [activeTab, enabledPluginKey, exploreFetchKey, setExploreCards, sourceScope]);
 
-  // Hydrate remote track lyrics when full-screen lyrics or Album Wall opens on a track lacking rawLrc.
+  // Hydrate remote track lyrics when full-screen lyrics, Album Wall, or StandBy mode opens on a track lacking rawLrc.
   useEffect(() => {
-    if ((!lyricsOpen && !wallView) || !currentTrack || currentTrack.rawLrc) {
+    if ((!lyricsOpen && !wallView && !standbyOpen) || !currentTrack || currentTrack.rawLrc) {
       return;
     }
     if (hydratedLyrics[currentTrack.id]) {
@@ -1461,7 +1457,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, hydratedLyrics, lyricsOpen, wallView]);
+  }, [currentTrack, hydratedLyrics, lyricsOpen, standbyOpen, wallView]);
 
   // Keep native ExoPlayer MediaSession queue, playMode, quality & cookies synced for background playback
   useEffect(() => {
@@ -1807,7 +1803,12 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       return;
     }
 
-    const handleTiltDegrees = (tiltDeg: number) => {
+    const handleTiltDegrees = (tiltDeg: number, resetBaseline?: boolean) => {
+      if (resetBaseline) {
+        gravityVelocityRef.current = 0;
+        gravityCalibratorRef.current.reset();
+        return;
+      }
       if (!Number.isFinite(tiltDeg)) {
         gravityVelocityRef.current = 0;
         return;
@@ -1988,37 +1989,59 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return () => window.clearTimeout(timer);
   }, [autoCheckUpdate, handleCheckUpdate, splashOpen]);
 
-  // Startup silent incremental sync of connected platforms (15-min cooldown, never interrupts playback)
+  // Startup session restoration & silent incremental sync of connected platforms
   useEffect(() => {
     if (import.meta.env.MODE === 'test' || splashOpen || autoSyncStartedRef.current) return;
-    const lastSyncAt = loadJson<number>('sharkwave:lastAutoSyncAt', 0);
-    if (Date.now() - lastSyncAt < 15 * 60_000) return;
     autoSyncStartedRef.current = true;
     const timer = window.setTimeout(() => {
       const currentAccounts = useAccountStore.getState().accounts;
-      const targets = (Object.values(currentAccounts) as PlatformAccount[]).filter(
-        (acc) => acc && (acc.cookie || acc.token || acc.uid),
-      );
-      if (targets.length === 0) return;
-      saveJson('sharkwave:lastAutoSyncAt', Date.now());
-      void Promise.allSettled(
-        targets.map(async (acc) => {
-          const result = await syncPlatformAccount(acc);
-          if (result.playlists.length > 0 || result.albums.length > 0) {
-            useLibraryStore
-              .getState()
-              .syncPlatformLibrary(acc.platform, result.playlists, result.albums);
-            useAccountStore.getState().updateSyncMeta(acc.platform, {
-              syncedPlaylistCount: result.playlists.length,
-              syncedTrackCount: result.trackCount,
-              lastSyncedAt: Date.now(),
-            });
+      void restoreAllPlatformSessions(currentAccounts).then((restoredMap) => {
+        const expiredNames: string[] = [];
+        const nameMap: Record<CloudPlatformId, string> = {
+          netease: '网易云',
+          qq: 'QQ音乐',
+          kugou: '酷狗',
+        };
+        for (const [pid, updated] of Object.entries(restoredMap) as Array<
+          [CloudPlatformId, PlatformAccount | undefined]
+        >) {
+          if (!updated) continue;
+          useAccountStore.getState().setAccount(updated);
+          if (updated.authStatus === 'expired') {
+            expiredNames.push(nameMap[pid]);
           }
-        }),
-      );
-    }, 4500);
+        }
+        if (expiredNames.length > 0) {
+          setStatusMessage(`${expiredNames.join(' / ')} 授权已过期，请在音源设置中重新登录`);
+        }
+
+        const lastSyncAt = loadJson<number>('sharkwave:lastAutoSyncAt', 0);
+        if (Date.now() - lastSyncAt < 15 * 60_000) return;
+
+        const latestAccounts = useAccountStore.getState().accounts;
+        const targets = (Object.values(latestAccounts) as PlatformAccount[]).filter(
+          (acc) =>
+            acc &&
+            acc.authStatus !== 'expired' &&
+            (acc.cookie || acc.token || acc.uid),
+        );
+        if (targets.length === 0) return;
+        saveJson('sharkwave:lastAutoSyncAt', Date.now());
+        void Promise.allSettled(
+          targets.map(async (acc) => {
+            const result = await syncPlatformAccount(acc);
+            if (result.playlists.length > 0 || result.albums.length > 0) {
+              useLibraryStore
+                .getState()
+                .syncPlatformLibrary(acc.platform, result.playlists, result.albums);
+              useAccountStore.getState().setAccount(result.account);
+            }
+          }),
+        );
+      });
+    }, 3200);
     return () => window.clearTimeout(timer);
-  }, [splashOpen]);
+  }, [setStatusMessage, splashOpen]);
 
   // Sleep timer 1s tick with smooth 15s final fade-out
   useEffect(() => {
@@ -2449,9 +2472,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         plugins={plugins}
         sourceScope={sourceScope}
         localTracks={localTracks}
-        orientationLocked={orientationLocked}
         gravitySwitchEnabled={gravitySwitchEnabled}
-        wheelSoundEnabled={wheelSoundEnabled}
         onClose={() => setPluginModalOpen(false)}
         onAccountConnected={handleAccountConnected}
         onAccountSynced={handleAccountSynced}
@@ -2461,9 +2482,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         onSetSourceScope={setSourceScope}
         onSetPlugins={setPlugins}
         onSetLocalTracks={setLocalTracks}
-        onSetOrientationLocked={setOrientationLocked}
         onSetGravitySwitchEnabled={setGravitySwitchEnabled}
-        onSetWheelSoundEnabled={setWheelSoundEnabled}
         onStatusMessage={setStatusMessage}
       />
 

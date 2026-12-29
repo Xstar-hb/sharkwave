@@ -148,9 +148,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   sourceScope: 'all',
   colorFilter: 'all',
   activeIndex: 0,
-  orientationLocked: loadJson<boolean>(STORAGE_KEYS.orientationLocked, true),
+  orientationLocked: true,
   gravitySwitchEnabled: loadJson<boolean>(STORAGE_KEYS.gravitySwitchEnabled, false),
-  wheelSoundEnabled: loadJson<boolean>(STORAGE_KEYS.wheelSoundEnabled, true),
+  wheelSoundEnabled: true,
   searchOpen: false,
   pluginModalOpen: false,
   queueOpen: false,
@@ -223,20 +223,38 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   syncPlatformLibrary: (platform, newPlaylists, newAlbums) =>
     set((state) => {
-      const retainedPlaylists = state.playlists.filter(
-        (item) => !(item.platform === platform && item.id.startsWith(`synced:${platform}:`)),
-      );
-      const playlists = [...newPlaylists, ...retainedPlaylists];
+      // Never wipe previously synced valid playlists/albums when a sync returns empty
+      if (newPlaylists.length === 0 && newAlbums.length === 0) {
+        return state;
+      }
+
+      const retainedPlaylists =
+        newPlaylists.length > 0
+          ? state.playlists.filter(
+              (item) => !(item.platform === platform && item.id.startsWith(`synced:${platform}:`)),
+            )
+          : state.playlists;
+      const playlists =
+        newPlaylists.length > 0 ? [...newPlaylists, ...retainedPlaylists] : retainedPlaylists;
       saveJson(STORAGE_KEYS.playlists, playlists);
 
-      const retainedSyncedAlbums = state.albums.filter(
+      const existingPlatformAlbums = state.albums.filter(
+        (item) =>
+          item.platform !== 'demo' &&
+          item.id !== LOCAL_LIBRARY_ID &&
+          item.platform === platform,
+      );
+      const retainedOtherAlbums = state.albums.filter(
         (item) =>
           item.platform !== 'demo' &&
           item.id !== LOCAL_LIBRARY_ID &&
           item.platform !== platform,
       );
       const localCard = state.albums.find((item) => item.id === LOCAL_LIBRARY_ID);
-      const mergedSynced = [...newAlbums, ...retainedSyncedAlbums];
+      const mergedSynced = [
+        ...(newAlbums.length > 0 ? newAlbums : existingPlatformAlbums),
+        ...retainedOtherAlbums,
+      ];
       saveJson(STORAGE_KEYS.syncedAlbums, mergedSynced);
 
       const albums = [
@@ -447,9 +465,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       };
     }),
 
-  setOrientationLocked: (orientationLocked) => {
-    saveJson(STORAGE_KEYS.orientationLocked, orientationLocked);
-    set({ orientationLocked });
+  setOrientationLocked: () => {
+    // SharkWave is permanently locked to sensorLandscape by product design
+    saveJson(STORAGE_KEYS.orientationLocked, true);
+    set({ orientationLocked: true });
   },
 
   setGravitySwitchEnabled: (gravitySwitchEnabled) => {
@@ -457,9 +476,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ gravitySwitchEnabled });
   },
 
-  setWheelSoundEnabled: (wheelSoundEnabled) => {
-    saveJson(STORAGE_KEYS.wheelSoundEnabled, wheelSoundEnabled);
-    set({ wheelSoundEnabled });
+  setWheelSoundEnabled: () => {
+    // Mechanical wheel feedback is permanently enabled by product design
+    saveJson(STORAGE_KEYS.wheelSoundEnabled, true);
+    set({ wheelSoundEnabled: true });
   },
 
   setSearchOpen: (searchOpen) => set({ searchOpen }),

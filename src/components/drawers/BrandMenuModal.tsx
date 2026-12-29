@@ -17,6 +17,7 @@ import {
   downloadBackupFile,
 } from '../../lib/dataBackup';
 import type { ReleaseCheckResult } from '../../services/appUpdater';
+import { useSpatialTransition } from '../../lib/useSpatialTransition';
 
 interface BrandMenuModalProps {
   open: boolean;
@@ -68,8 +69,9 @@ export function BrandMenuModal({
 }: BrandMenuModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [vaultError, setVaultError] = useState<string | null>(null);
+  const spatial = useSpatialTransition(open, '[data-testid="brand-menu-trigger"]', 'tl');
 
-  if (!open) return null;
+  if (!spatial.shouldRender) return null;
 
   const isDownloading =
     downloadState?.stage === 'downloading' || downloadState?.stage === 'verifying';
@@ -104,7 +106,8 @@ export function BrandMenuModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-start justify-start bg-black/50 p-2.5 pt-[max(2.75rem,var(--safe-top))] backdrop-blur-sm sm:p-4 sm:pt-12"
+      className="fixed inset-0 z-[90] flex items-start justify-start bg-black/45 p-2.5 pt-[max(2.75rem,var(--safe-top))] sm:p-4 sm:pt-12"
+      style={spatial.backdropStyle}
       onClick={onClose}
     >
       <div
@@ -112,8 +115,10 @@ export function BrandMenuModal({
         aria-modal="true"
         aria-label="SharkWave 应用菜单与更新"
         data-testid="brand-menu-modal"
+        ref={spatial.panelRef as React.RefObject<HTMLDivElement>}
+        style={spatial.panelStyle}
         onClick={(e) => e.stopPropagation()}
-        className="modal-pop-in apple-glass-panel apple-popover-origin-tl flex max-h-[calc(100dvh-3.4rem)] w-[min(92vw,460px)] flex-col overflow-hidden rounded-[20px] text-[#f5f5f7]"
+        className="apple-glass-panel flex max-h-[calc(100dvh-3.4rem)] w-[min(86vw,372px)] flex-col overflow-hidden rounded-[18px] text-[#f5f5f7]"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2">

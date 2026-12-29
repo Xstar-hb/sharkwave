@@ -711,7 +711,7 @@ export function FullScreenStage({
             data-testid="stage-appearance-menu"
             data-state={appearanceMenuOpen ? 'open' : 'closed'}
             onClick={(e) => e.stopPropagation()}
-            className="apple-glass-panel apple-popover-origin-br absolute right-0 bottom-full z-40 mb-2.5 flex w-[216px] flex-col gap-2 rounded-[16px] p-2.5 text-left"
+            className="apple-glass-panel apple-popover-origin-br absolute right-0 bottom-full z-40 mb-2.5 flex w-[196px] flex-col gap-1.5 rounded-[15px] p-2 text-left"
           >
             {/* 播放背景 */}
             <div className="flex flex-col gap-1.5">
@@ -863,6 +863,7 @@ export function FullScreenStage({
 
           <button
             type="button"
+            data-testid="stage-queue-trigger"
             aria-label="打开播放队列"
             onClick={() => {
               setAppearanceMenuOpen(false);

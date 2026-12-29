@@ -152,7 +152,7 @@ class PlatformWebLoginDialog(
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.userAgentString = when (platform) {
                 "kugou" -> DESKTOP_UA
-                "qq" -> CLEAN_MOBILE_CHROME_UA
+                "qq" -> DESKTOP_UA
                 else -> WEBVIEW_MOBILE_UA
             }
             settings.setSupportMultipleWindows(true)
@@ -246,8 +246,11 @@ class PlatformWebLoginDialog(
                             yqqReachedAtMs = System.currentTimeMillis()
                         }
                     }
-                    if (platform == "qq" && host == "xui.ptlogin2.qq.com") {
+                    if (platform == "qq" && (host == "xui.ptlogin2.qq.com" || host == "graph.qq.com" || host == "y.qq.com" || host.endsWith(".y.qq.com"))) {
                         switchQqWebViewToPasswordMode(view)
+                    }
+                    if (platform == "kugou" && (host == "www.kugou.com" || host.endsWith(".kugou.com"))) {
+                        autoPromptKugouWebLogin(view)
                     }
                     val captured = captureReadyCookie(manual = false, flushCookies = true)
                     if (captured != null) {
@@ -281,7 +284,13 @@ class PlatformWebLoginDialog(
             webView = null
             if (!finished) {
                 finished = true
-                onCancel("已关闭登录窗口")
+                // Mirror Mineradio on-close recovery: if user closed dialog after web auth succeeded, salvage partial/full session
+                val salvaged = captureCloseFallbackCookie()
+                if (salvaged != null) {
+                    onSuccess(salvaged)
+                } else {
+                    onCancel("已关闭登录窗口")
+                }
             }
         }
 
@@ -313,56 +322,72 @@ class PlatformWebLoginDialog(
     }
 
     private fun clearPlatformCookies(cookieManager: CookieManager) {
-        val clearDomains = domainsFor(platform)
-        for (domain in clearDomains) {
-            val raw = cookieManager.getCookie(domain) ?: continue
-            val host = Uri.parse(domain).host.orEmpty()
-            for (part in raw.split(";")) {
-                val eq = part.indexOf('=')
-                if (eq > 0) {
-                    val key = part.substring(0, eq).trim()
-                    if (key.isNotEmpty()) {
-                        val secureAttr = if (domain.startsWith("https://", ignoreCase = true)) "; Secure" else ""
-                        val expired = "$key=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/$secureAttr"
-                        cookieManager.setCookie(domain, expired)
-                        if (host.contains('.')) {
-                            val labels = host.split('.').filter { it.isNotEmpty() }
-                            val rootDomain = if (labels.size >= 2) {
-                                "${labels[labels.size - 2]}.${labels[labels.size - 1]}"
-                            } else {
-                                host
-                            }
-                            cookieManager.setCookie(domain, "$expired; Domain=.$rootDomain")
-                        }
-                    }
-                }
-            }
-        }
-        cookieManager.flush()
+        clearCookiesForPlatform(cookieManager, platform)
+    }
+
+    private fun autoPromptKugouWebLogin(view: WebView?) {
+        view?.evaluateJavascript(
+            """
+            (function(){
+              setTimeout(function(){
+                var nodes = Array.from(document.querySelectorAll('a, button, span, div'));
+                var btn = nodes.find(function(n){
+                  var t = (n.textContent || '').trim();
+                  if (t !== '登录' && t !== '立即登录') return false;
+                  var r = n.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0;
+                });
+                if (btn && typeof btn.click === 'function') btn.click();
+              }, 700);
+            })();
+            """.trimIndent(),
+            null,
+        )
     }
 
     private fun switchQqWebViewToPasswordMode(view: WebView?) {
         view?.evaluateJavascript(
             """
             (function(){
-              var bodyText = (document.body && document.body.innerText) || '';
-              var hasVersionError = bodyText.indexOf('不是最新版') >= 0 || bodyText.indexOf('无法拉起') >= 0;
-              function trySwitch(){
-                var pl = window.pt && window.pt.plogin;
+              function tryInDoc(doc, win){
+                if (!doc) return false;
+                var pl = win && win.pt && win.pt.plogin;
                 if (pl && typeof pl.switchpwd === 'function') {
                   pl.switchpwd();
                   return true;
                 }
-                var switcher = document.getElementById('switcher_plogin') || document.querySelector('[data-action="password"], .switch_pwd, #go');
+                var switcher = doc.getElementById('switcher_plogin') || doc.querySelector('[data-action="password"], .switch_pwd, #go');
                 if (switcher && typeof switcher.click === 'function') {
                   switcher.click();
                   return true;
                 }
                 return false;
               }
-              if (hasVersionError || !trySwitch()) {
-                setTimeout(trySwitch, 300);
-                setTimeout(trySwitch, 800);
+              function tryClickYqqLogin(){
+                if (location.hostname.indexOf('y.qq.com') < 0) return;
+                var nodes = Array.from(document.querySelectorAll('a, button, span, div'));
+                var loginNode = nodes.find(function(n){
+                  var t = (n.textContent || '').trim();
+                  if (t !== '登录' && t !== '立即登录') return false;
+                  var r = n.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0;
+                });
+                if (loginNode && typeof loginNode.click === 'function') loginNode.click();
+              }
+              function sweep(){
+                tryClickYqqLogin();
+                if (tryInDoc(document, window)) return true;
+                var frames = document.querySelectorAll('iframe');
+                for (var i = 0; i < frames.length; i++) {
+                  try {
+                    if (tryInDoc(frames[i].contentDocument, frames[i].contentWindow)) return true;
+                  } catch (e) {}
+                }
+                return false;
+              }
+              if (!sweep()) {
+                setTimeout(sweep, 350);
+                setTimeout(sweep, 900);
               }
             })();
             """.trimIndent(),
@@ -370,23 +395,31 @@ class PlatformWebLoginDialog(
         )
     }
 
+    private var warmupStartedAtMs = 0L
+
     private fun maybeTriggerQqWarmup() {
         if (platform != "qq" || warmupStarted || finished) return
         val map = collectMergedCookieMap(flushCookies = false)
-        val hasUin = !map["uin"].isNullOrBlank() || !map["p_uin"].isNullOrBlank() || !map["wxuin"].isNullOrBlank()
-        val hasPskey = !map["p_skey"].isNullOrBlank() || !map["skey"].isNullOrBlank()
-        val hasMusicKey = !map["qqmusic_key"].isNullOrBlank() || !map["qm_keyst"].isNullOrBlank()
-        if (hasUin && hasPskey && !hasMusicKey && reachedYqq) {
-            val currentUrl = webView?.url.orEmpty()
-            if (currentUrl.startsWith("https://y.qq.com/n/ryqq/profile", ignoreCase = true)) {
-                return
-            }
+        val hasUin = hasValidQqUin(map)
+        val hasWebKey = hasQqWebSessionKey(map)
+        val hasPlaybackKey = hasQqPlaybackKey(map)
+        if (hasUin && hasWebKey && !hasPlaybackKey) {
             warmupStarted = true
+            warmupStartedAtMs = System.currentTimeMillis()
+            // Warm up y.qq.com player page (exact Mineradio flow) so QQ Music JS mints qm_keyst / qqmusic_key
             handler.postDelayed({
                 if (!finished && !activity.isFinishing && !activity.isDestroyed) {
-                    webView?.loadUrl("https://y.qq.com/n/ryqq/profile")
+                    webView?.loadUrl("https://y.qq.com/n/ryqq/player")
                 }
-            }, 1200L)
+            }, 800L)
+            handler.postDelayed({
+                if (!finished && !activity.isFinishing && !activity.isDestroyed) {
+                    val m2 = collectMergedCookieMap(flushCookies = true)
+                    if (!hasQqPlaybackKey(m2)) {
+                        webView?.loadUrl("https://y.qq.com/n/ryqq/profile")
+                    }
+                }
+            }, 3400L)
         }
     }
 
@@ -446,33 +479,12 @@ class PlatformWebLoginDialog(
     }
 
     private fun startUrlFor(platform: String): String = when (platform) {
-        "qq" -> "https://graph.qq.com/oauth2.0/authorize?response_type=code&client_id=100497308&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1%26surl%3Dhttps%253A%252F%252Fy.qq.com%252Fn%252Fryqq%252Fprofile&state=sharkwave&display=mobile"
+        "qq" -> "https://y.qq.com/n/ryqq/profile"
         "kugou" -> "https://www.kugou.com/"
         else -> "https://music.163.com/m/login"
     }
 
-    private fun domainsFor(platform: String): List<String> = when (platform) {
-        "qq" -> listOf(
-            "https://y.qq.com",
-            "https://c.y.qq.com",
-            "https://u.y.qq.com",
-            "https://qq.com",
-            "https://ptlogin2.qq.com",
-            "https://xui.ptlogin2.qq.com",
-            "https://ssl.ptlogin2.qq.com",
-            "https://graph.qq.com",
-        )
-        "kugou" -> listOf(
-            "https://m.kugou.com",
-            "https://www.kugou.com",
-            "https://kugou.com",
-        )
-        else -> listOf(
-            "https://music.163.com",
-            "https://m.music.163.com",
-            "https://interface.music.163.com",
-        )
-    }
+    private fun domainsFor(platform: String): List<String> = domainsForPlatform(platform)
 
     private fun collectMergedCookieMap(flushCookies: Boolean = false): Map<String, String> {
         val cm = CookieManager.getInstance()
@@ -497,34 +509,103 @@ class PlatformWebLoginDialog(
         return map
     }
 
+    private fun hasValidQqUin(map: Map<String, String>): Boolean {
+        val candidates = listOf(map["uin"], map["qqmusic_uin"], map["wxuin"], map["p_uin"])
+        return candidates.any { raw -> !raw.isNullOrBlank() && raw.any { ch -> ch.isDigit() } }
+    }
+
+    private fun hasQqPlaybackKey(map: Map<String, String>): Boolean {
+        return !map["qm_keyst"].isNullOrBlank() ||
+            !map["qqmusic_key"].isNullOrBlank() ||
+            !map["music_key"].isNullOrBlank() ||
+            !map["wxskey"].isNullOrBlank()
+    }
+
+    private fun hasQqWebSessionKey(map: Map<String, String>): Boolean {
+        return hasQqPlaybackKey(map) ||
+            !map["p_skey"].isNullOrBlank() ||
+            !map["skey"].isNullOrBlank() ||
+            !map["psrf_qqaccess_token"].isNullOrBlank() ||
+            !map["psrf_qqrefresh_token"].isNullOrBlank() ||
+            !map["wxrefresh_token"].isNullOrBlank()
+    }
+
+    private fun hasKugouLogin(map: Map<String, String>): Boolean {
+        val hasToken = !map["token"].isNullOrBlank() ||
+            !map["KG_TOKEN"].isNullOrBlank() ||
+            !map["Token"].isNullOrBlank() ||
+            !map["vip_token"].isNullOrBlank() ||
+            !map["t"].isNullOrBlank()
+        val hasUid = !map["userid"].isNullOrBlank() ||
+            !map["UserID"].isNullOrBlank() ||
+            !map["user_id"].isNullOrBlank() ||
+            !map["KG_USERID"].isNullOrBlank() ||
+            !map["KugooID"].isNullOrBlank()
+        return hasToken && hasUid
+    }
+
+    private fun captureCloseFallbackCookie(): String? {
+        val map = collectMergedCookieMap(flushCookies = true)
+        if (map.isEmpty()) return null
+        val ok = when (platform) {
+            "netease" -> !map["MUSIC_U"].isNullOrBlank()
+            "qq" -> hasValidQqUin(map) && hasQqWebSessionKey(map)
+            "kugou" -> hasKugouLogin(map)
+            else -> false
+        }
+        return if (ok) serializeOrderedCookies(map) else null
+    }
+
+    private fun serializeOrderedCookies(map: Map<String, String>): String {
+        val priority = when (platform) {
+            "qq" -> listOf(
+                "uin", "qqmusic_uin", "wxuin", "login_type",
+                "qm_keyst", "qqmusic_key", "music_key", "wxskey",
+                "p_skey", "skey", "psrf_qqopenid", "psrf_qqunionid",
+                "psrf_qqaccess_token", "psrf_qqrefresh_token", "wxrefresh_token", "p_uin",
+            )
+            "kugou" -> listOf(
+                "userid", "UserID", "user_id", "token", "KG_TOKEN", "Token",
+                "vip_type", "vip_token", "nickname", "nick", "KUGOU_API_MID", "dfid",
+            )
+            else -> listOf("MUSIC_U", "__csrf", "NMTID", "MUSIC_A")
+        }
+        val ordered = LinkedHashMap<String, String>()
+        for (key in priority) {
+            val v = map[key]
+            if (!v.isNullOrBlank()) ordered[key] = v
+        }
+        for ((k, v) in map) {
+            if (k.isNotBlank() && v.isNotBlank() && !ordered.containsKey(k)) {
+                ordered[k] = v
+            }
+        }
+        return ordered.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
     private fun captureReadyCookie(manual: Boolean, flushCookies: Boolean): String? {
         val map = collectMergedCookieMap(flushCookies = flushCookies)
         if (map.isEmpty()) return null
         val ready = when (platform) {
             "netease" -> !map["MUSIC_U"].isNullOrBlank()
             "qq" -> {
-                val hasUin = !map["uin"].isNullOrBlank() ||
-                    !map["p_uin"].isNullOrBlank() ||
-                    !map["wxuin"].isNullOrBlank()
-                val hasPskey = !map["p_skey"].isNullOrBlank() || !map["skey"].isNullOrBlank()
-                val hasMusicKey = !map["qqmusic_key"].isNullOrBlank() ||
-                    !map["qm_keyst"].isNullOrBlank()
-                val warmupSettled = reachedYqq && yqqReachedAtMs > 0L && (System.currentTimeMillis() - yqqReachedAtMs >= 2500L)
-                if (hasUin && hasMusicKey) {
+                val hasUin = hasValidQqUin(map)
+                val hasPlayback = hasQqPlaybackKey(map)
+                val hasWeb = hasQqWebSessionKey(map)
+                val warmupTimedOut = warmupStarted && warmupStartedAtMs > 0L &&
+                    (System.currentTimeMillis() - warmupStartedAtMs >= 7500L)
+                if (hasUin && hasPlayback) {
                     true
                 } else {
-                    hasUin && hasPskey && (manual || warmupSettled)
+                    // Never prematurely close on p_skey alone unless manual confirm or full warmup exhausted
+                    hasUin && hasWeb && (manual || warmupTimedOut)
                 }
             }
-            "kugou" -> {
-                val hasToken = !map["token"].isNullOrBlank() || !map["t"].isNullOrBlank()
-                val hasUid = !map["userid"].isNullOrBlank() || !map["KugooID"].isNullOrBlank()
-                hasToken && hasUid
-            }
+            "kugou" -> hasKugouLogin(map)
             else -> false
         }
         if (!ready) return null
-        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        return serializeOrderedCookies(map)
     }
 
     private fun completeWithCookie(cookie: String) {
@@ -568,6 +649,66 @@ class PlatformWebLoginDialog(
             if (activeDialogRef?.get() === dlg) {
                 activeDialogRef = null
             }
+        }
+
+        @JvmStatic
+        fun domainsForPlatform(platform: String): List<String> = when (platform) {
+            "qq" -> listOf(
+                "https://y.qq.com",
+                "https://y.qq.com/n/ryqq/player",
+                "https://y.qq.com/n/ryqq/profile",
+                "https://c.y.qq.com",
+                "https://u.y.qq.com",
+                "https://i.y.qq.com",
+                "https://qqmusic.qq.com",
+                "https://qq.com",
+                "https://ptlogin2.qq.com",
+                "https://xui.ptlogin2.qq.com",
+                "https://ssl.ptlogin2.qq.com",
+                "https://graph.qq.com",
+            )
+            "kugou" -> listOf(
+                "https://www.kugou.com",
+                "https://m.kugou.com",
+                "https://h5.kugou.com",
+                "https://login-user.kugou.com",
+                "https://kugou.com",
+            )
+            else -> listOf(
+                "https://music.163.com",
+                "https://m.music.163.com",
+                "https://interface.music.163.com",
+            )
+        }
+
+        @JvmStatic
+        fun clearCookiesForPlatform(cookieManager: CookieManager, platform: String) {
+            val clearDomains = domainsForPlatform(platform)
+            for (domain in clearDomains) {
+                val raw = cookieManager.getCookie(domain) ?: continue
+                val host = Uri.parse(domain).host.orEmpty()
+                for (part in raw.split(";")) {
+                    val eq = part.indexOf('=')
+                    if (eq > 0) {
+                        val key = part.substring(0, eq).trim()
+                        if (key.isNotEmpty()) {
+                            val secureAttr = if (domain.startsWith("https://", ignoreCase = true)) "; Secure" else ""
+                            val expired = "$key=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/$secureAttr"
+                            cookieManager.setCookie(domain, expired)
+                            if (host.contains('.')) {
+                                val labels = host.split('.').filter { it.isNotEmpty() }
+                                val rootDomain = if (labels.size >= 2) {
+                                    "${labels[labels.size - 2]}.${labels[labels.size - 1]}"
+                                } else {
+                                    host
+                                }
+                                cookieManager.setCookie(domain, "$expired; Domain=.$rootDomain")
+                            }
+                        }
+                    }
+                }
+            }
+            cookieManager.flush()
         }
 
         @JvmStatic

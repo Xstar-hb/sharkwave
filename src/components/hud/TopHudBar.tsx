@@ -37,7 +37,7 @@ export function TopHudBar({
   colorFilter,
   totalTrackCount,
   cardCount,
-  isPlaying,
+  isPlaying: _isPlaying,
   hasUpdateAvailable = false,
   onTabChange,
   onToggleWallView,
@@ -58,7 +58,7 @@ export function TopHudBar({
       ].join(' ')}
     >
       <div className="top-hud-grid flex items-start justify-between gap-4">
-        {/* Top-left clickable SHARKWAVE brand trigger (opens app menu & updater) */}
+        {/* Top-left clickable SharkWave brand trigger (consistent minimalist wordmark across main stage & StandBy) */}
         <button
           type="button"
           data-testid="brand-menu-trigger"
@@ -66,25 +66,20 @@ export function TopHudBar({
           aria-haspopup="dialog"
           onClick={() => onOpenBrandMenu?.()}
           className={[
-            'top-hud-brand group flex h-9 cursor-pointer items-center gap-2 rounded-full pr-2.5 text-left transition-transform duration-200 hover:opacity-100 active:scale-[0.95]',
+            'top-hud-brand group flex h-8 cursor-pointer items-center gap-2 rounded-full pr-2 text-left transition-transform duration-200 hover:opacity-100 active:scale-[0.95]',
             immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
           ].join(' ')}
         >
-          <span className="text-[12px] font-semibold tracking-[0.26em] text-white/94 transition-colors group-hover:text-white">
-            SHARKWAVE
+          <span className="text-[12px] font-semibold tracking-[0.22em] text-white/88 transition-colors group-hover:text-white">
+            SharkWave
           </span>
-          <span
-            aria-hidden="true"
-            data-testid={hasUpdateAvailable ? 'brand-update-dot' : undefined}
-            className={[
-              'h-1.5 w-1.5 rounded-full transition-all duration-500',
-              hasUpdateAvailable
-                ? 'animate-pulse bg-amber-300 shadow-[0_0_10px_rgba(252,211,77,0.95)]'
-                : isPlaying
-                  ? 'bg-amber-300 shadow-[0_0_8px_rgba(252,211,77,0.8)]'
-                  : 'bg-white/70',
-            ].join(' ')}
-          />
+          {hasUpdateAvailable && (
+            <span
+              aria-hidden="true"
+              data-testid="brand-update-dot"
+              className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300 shadow-[0_0_10px_rgba(252,211,77,0.95)]"
+            />
+          )}
         </button>
 
         {/* Top-center segmented pill + micro sub-pills + optional color palette */}
@@ -189,6 +184,7 @@ export function TopHudBar({
           >
             <button
               type="button"
+              data-testid="top-search-trigger"
               aria-label="搜索音乐"
               onClick={onOpenSearch}
               className="apple-glass-pill flex h-8 w-32 items-center gap-2 rounded-full px-3 text-[12px] text-white/56 hover:text-white/86 sm:w-40"

@@ -990,6 +990,43 @@
   will-change: transform;
 }
 
+/* Zero-FBO Apple Liquid Glass auto-hiding exit capsule for StandBy mode */
+.standby-exit-capsule {
+  background: linear-gradient(
+    180deg,
+    rgba(52, 54, 66, 0.78) 0%,
+    rgba(18, 20, 28, 0.84) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+    0 10px 24px -8px rgba(0, 0, 0, 0.72);
+  transform-origin: right center;
+  transition:
+    opacity 240ms var(--apple-spring),
+    transform 300ms cubic-bezier(0.25, 1.24, 0.42, 1),
+    border-color 200ms var(--apple-spring),
+    background 200ms var(--apple-spring);
+  will-change: transform, opacity;
+}
+
+.standby-exit-capsule:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+.standby-exit-capsule:active {
+  transform: scale(0.93);
+  transition-duration: 100ms;
+}
+
+.standby-exit-capsule[data-visible='false'] {
+  transition:
+    opacity 200ms ease-out,
+    transform 220ms cubic-bezier(0.32, 0, 0.67, 0);
+}
+
 .lockscreen-layout {
   position: relative;
   z-index: 20;

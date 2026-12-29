@@ -199,33 +199,42 @@ export interface GravityCalibrator {
 
 const CALIBRATION_SKIP_SAMPLES = 2;
 const CALIBRATION_WINDOW_SAMPLES = 10;
+const CALIBRATION_MAX_SPREAD_DEG = 6.5;
+const CALIBRATION_MAX_WAIT_SAMPLES = 26;
+const SUSTAIN_START_SAMPLES = 2;
 const BASELINE_MAX_ABS_DEG = 85;
-const STATIONARY_DRIFT_ALPHA = 0.0012;
+const STATIONARY_DRIFT_ALPHA = 0.0018;
 
 /**
  * Multi-sample baseline tracker for continuous gravity tilt browsing:
- * - Skips 2 initial tap-shake samples, then averages 10 calm samples across [-85°, +85°]
+ * - Skips 2 initial tap-shake samples, then collects 10 calm samples (spread <= 6.5°) across [-85°, +85°]
+ * - Requires 2 consecutive sustained samples beyond ±10.5° before starting motion (hand-tremor rejection)
  * - Uses 10.5° start / 8.0° stop hysteresis to eliminate unintentional drift
  * - Slowly adapts baseline during stationary micro-posture changes (< 7.5° offset)
  */
 export function createGravityCalibrator(): GravityCalibrator {
   let skipRemaining = CALIBRATION_SKIP_SAMPLES;
-  let sampleSum = 0;
-  let sampleCount = 0;
+  let calibWindow: number[] = [];
+  let totalCalibSeen = 0;
   let baseline: number | null = null;
   let moving = false;
+  let pendingStartStreak = 0;
+  let pendingStartDir = 0;
 
   return {
     reset() {
       skipRemaining = CALIBRATION_SKIP_SAMPLES;
-      sampleSum = 0;
-      sampleCount = 0;
+      calibWindow = [];
+      totalCalibSeen = 0;
       baseline = null;
       moving = false;
+      pendingStartStreak = 0;
+      pendingStartDir = 0;
     },
     update(rawTiltDeg: number) {
       if (!Number.isFinite(rawTiltDeg)) {
         moving = false;
+        pendingStartStreak = 0;
         return 0;
       }
       const clamped = Math.max(
@@ -237,22 +246,65 @@ export function createGravityCalibrator(): GravityCalibrator {
           skipRemaining -= 1;
           return 0;
         }
-        sampleSum += clamped;
-        sampleCount += 1;
-        if (sampleCount >= CALIBRATION_WINDOW_SAMPLES) {
-          baseline = sampleSum / sampleCount;
+        totalCalibSeen += 1;
+        calibWindow.push(clamped);
+        if (calibWindow.length > CALIBRATION_WINDOW_SAMPLES) {
+          calibWindow.shift();
+        }
+        if (calibWindow.length >= CALIBRATION_WINDOW_SAMPLES) {
+          let minVal = calibWindow[0];
+          let maxVal = calibWindow[0];
+          let sum = 0;
+          for (const v of calibWindow) {
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
+            sum += v;
+          }
+          if (
+            maxVal - minVal <= CALIBRATION_MAX_SPREAD_DEG ||
+            totalCalibSeen >= CALIBRATION_MAX_WAIT_SAMPLES
+          ) {
+            baseline = sum / calibWindow.length;
+          }
         }
         return 0;
       }
 
       const relDeg = clamped - baseline;
-      const vel = computeGravityVelocity(relDeg, moving);
-      moving = Math.abs(vel) > 0;
+      const candidateVel = computeGravityVelocity(relDeg, moving);
 
-      if (!moving && Math.abs(relDeg) < 7.5) {
-        baseline += STATIONARY_DRIFT_ALPHA * (clamped - baseline);
+      if (!moving) {
+        if (Math.abs(candidateVel) > 0) {
+          // Unmistakable deliberate tilt (>= 13.5°) starts immediately; borderline tremor (10.5°..13.5°) requires 2 consecutive samples
+          if (Math.abs(relDeg) >= GRAVITY_START_DEG + 3.0) {
+            moving = true;
+            pendingStartStreak = SUSTAIN_START_SAMPLES;
+            pendingStartDir = Math.sign(candidateVel);
+            return candidateVel;
+          }
+          const dir = Math.sign(candidateVel);
+          pendingStartStreak = dir === pendingStartDir ? pendingStartStreak + 1 : 1;
+          pendingStartDir = dir;
+          if (pendingStartStreak >= SUSTAIN_START_SAMPLES) {
+            moving = true;
+            return candidateVel;
+          }
+          return 0;
+        }
+        pendingStartStreak = 0;
+        pendingStartDir = 0;
+        if (Math.abs(relDeg) < 7.5) {
+          baseline += STATIONARY_DRIFT_ALPHA * (clamped - baseline);
+        }
+        return 0;
       }
-      return vel;
+
+      moving = Math.abs(candidateVel) > 0;
+      if (!moving) {
+        pendingStartStreak = 0;
+        pendingStartDir = 0;
+      }
+      return candidateVel;
     },
     isCalibrating() {
       return baseline === null;

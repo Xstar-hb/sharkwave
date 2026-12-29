@@ -346,10 +346,11 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(useLibraryStore.getState().wallView).toBe(false);
     expect(screen.getByTestId('bottom-liquid-dock')).toBeInTheDocument();
 
+    // SharkWave is permanently locked to sensorLandscape even if legacy callers pass false
     act(() => {
       useLibraryStore.getState().setOrientationLocked(false);
     });
-    expect(orientationSpy).toHaveBeenCalledWith(false);
+    expect(useLibraryStore.getState().orientationLocked).toBe(true);
   });
 
   it('lazily hydrates an Explore card on click and refreshes Explore when sourceScope changes', async () => {

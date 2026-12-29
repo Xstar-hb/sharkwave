@@ -12,6 +12,7 @@ import {
   type PlatformAccount,
 } from '../../services/platforms';
 import type { AlbumCard, SourceScope, Track } from '../../types/music';
+import { useSpatialTransition } from '../../lib/useSpatialTransition';
 
 interface SearchOverlayProps {
   open: boolean;
@@ -77,6 +78,7 @@ export function SearchOverlay({
   const [searchError, setSearchError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const spatial = useSpatialTransition(open, '[data-testid="top-search-trigger"]', 'tr');
 
   useEffect(() => {
     if (open) {
@@ -115,7 +117,7 @@ export function SearchOverlay({
     });
   }, [directTracks, filterTab, pluginTracks]);
 
-  if (!open) {
+  if (!spatial.shouldRender) {
     return null;
   }
 
@@ -261,15 +263,18 @@ export function SearchOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/52 px-3 pt-[max(1rem,var(--safe-top))] pb-3 backdrop-blur-sm sm:pt-12"
+      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/48 px-3 pt-[max(1rem,var(--safe-top))] pb-3 sm:pt-12"
+      style={spatial.backdropStyle}
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="全局音乐搜索"
+        ref={spatial.panelRef as React.RefObject<HTMLDivElement>}
+        style={spatial.panelStyle}
         onClick={(e) => e.stopPropagation()}
-        className="apple-glass-panel modal-pop-in flex max-h-[calc(100dvh-2rem)] w-[min(94vw,640px)] flex-col overflow-hidden rounded-[26px] text-[#f5f5f7] sm:max-h-[78dvh]"
+        className="apple-glass-panel flex max-h-[calc(100dvh-2rem)] w-[min(90vw,560px)] flex-col overflow-hidden rounded-[26px] text-[#f5f5f7] sm:max-h-[78dvh]"
       >
         <form
           onSubmit={(e) => void handleSearch(e)}

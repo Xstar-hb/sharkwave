@@ -205,9 +205,6 @@ export function PlatformConnectPane({
     if (!meta.supportsUid && mode === 'uid') {
       setMode(platform === 'kugou' ? 'sms' : 'web');
     }
-    if (platform === 'qq' && mode === 'qr') {
-      setMode('web');
-    }
   }, [meta.supportsUid, mode, platform]);
 
   const countdownActive = smsCountdown > 0;
@@ -275,11 +272,22 @@ export function PlatformConnectPane({
       const cookie = await audioEngine.openPlatformWebLogin(platform);
       callbacksRef.current.onStatusMessage(`已获取 ${meta.name} 登录凭据，正在同步曲库...`);
       const acc = await loginPlatformWithCookie(platform, cookie);
-      const synced = await syncPlatformAccount(acc).catch(() => undefined);
-      callbacksRef.current.onAccountConnected(synced?.account ?? acc, synced);
+      let syncWarning = '';
+      const synced = await syncPlatformAccount(acc).catch((syncErr: unknown) => {
+        syncWarning = syncErr instanceof Error ? syncErr.message : '';
+        return undefined;
+      });
+      callbacksRef.current.onAccountConnected(
+        { ...(synced?.account ?? acc), loginMethod: 'web' },
+        synced,
+      );
+      if (syncWarning) {
+        setErrorMsg(syncWarning);
+        callbacksRef.current.onStatusMessage(`${meta.name} 已连接：${syncWarning}`);
+      }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : '免扫码登录未完成，可切换 Cookie 或 UID 同步',
+        err instanceof Error ? err.message : '免扫码登录未完成，可切换 Cookie 或扫码登录',
       );
     } finally {
       setBusy(false);
@@ -374,36 +382,70 @@ export function PlatformConnectPane({
   };
 
   if (account) {
+    const authStatus = account.authStatus ?? (account.loginMethod === 'uid' ? 'partial' : 'authenticated');
+    const statusBadge = (() => {
+      if (busy) {
+        return {
+          cls: 'border-sky-400/30 bg-sky-500/15 text-sky-200',
+          dot: 'bg-sky-300 animate-pulse',
+          label: '授权同步中...',
+        };
+      }
+      if (authStatus === 'expired') {
+        return {
+          cls: 'border-rose-400/35 bg-rose-500/16 text-rose-200',
+          dot: 'bg-rose-400',
+          label: '授权失效 · 请重新登录',
+        };
+      }
+      if (authStatus === 'partial') {
+        return {
+          cls: 'border-amber-300/35 bg-amber-500/15 text-amber-200',
+          dot: 'bg-amber-300',
+          label: account.loginMethod === 'uid' ? '部分授权 · 公开歌单态' : '部分授权 · 网页态',
+        };
+      }
+      return {
+        cls: 'border-emerald-400/28 bg-emerald-500/14 text-emerald-300',
+        dot: 'bg-emerald-400',
+        label: '登录成功 · 完整曲库授权',
+      };
+    })();
+
     return (
-      <div className="flex h-full flex-col justify-between gap-4">
-        <div className="flex flex-col items-center gap-5 py-2 sm:flex-row sm:items-center sm:gap-6">
+      <div className="flex h-full flex-col justify-between gap-3.5">
+        <div className="flex flex-col items-center gap-4 py-1.5 sm:flex-row sm:items-center sm:gap-5">
           {/* VinylAUDIO-inspired mini vinyl disc framing user avatar */}
-          <div className="relative flex h-28 w-28 shrink-0 items-center justify-center rounded-[22px] border border-white/10 bg-black/35 shadow-xl sm:h-32 sm:w-32">
-            <div className="relative flex h-22 w-22 items-center justify-center rounded-full border border-white/10 bg-[radial-gradient(circle,#1e1f26_0%,#0c0d11_64%,#191a20_100%)] shadow-inner sm:h-24 sm:w-24">
+          <div className="relative flex h-24 w-24 shrink-0 items-center justify-center rounded-[20px] border border-white/10 bg-black/35 shadow-xl sm:h-28 sm:w-28">
+            <div className="relative flex h-20 w-20 items-center justify-center rounded-full border border-white/10 bg-[radial-gradient(circle,#1e1f26_0%,#0c0d11_64%,#191a20_100%)] shadow-inner sm:h-22 sm:w-22">
               {account.avatarUrl ? (
                 <img
                   src={account.avatarUrl}
                   alt={account.nickname}
-                  className="h-12 w-12 rounded-full border border-white/20 object-cover sm:h-14 sm:w-14"
+                  className="h-11 w-11 rounded-full border border-white/20 object-cover sm:h-12 sm:w-12"
                 />
               ) : (
-                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/12 text-[15px] font-semibold text-white">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/12 text-[14px] font-semibold text-white">
                   {account.nickname.slice(0, 1)}
                 </span>
               )}
               <span
-                className={`absolute right-0.5 bottom-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#121318] text-[10px] font-bold ${meta.badgeBg}`}
+                className={`absolute right-0.5 bottom-0.5 flex h-5.5 w-5.5 items-center justify-center rounded-full border-2 border-[#121318] text-[9.5px] font-bold ${meta.badgeBg}`}
               >
                 {meta.emblem}
               </span>
             </div>
           </div>
 
-          <div className="min-w-0 flex-1 space-y-2.5 text-center sm:text-left">
+          <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center gap-1.5 sm:justify-start">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/28 bg-emerald-500/14 px-2.5 py-0.5 text-[10.5px] font-medium text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                已连接 · 个人云端曲库
+              <span
+                data-testid="account-auth-status-badge"
+                data-auth-status={authStatus}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium ${statusBadge.cls}`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${statusBadge.dot}`} />
+                {statusBadge.label}
               </span>
               {account.vip && (
                 <span className="rounded-full border border-amber-300/35 bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
@@ -413,23 +455,45 @@ export function PlatformConnectPane({
             </div>
 
             <div>
-              <h3 className="truncate text-[18px] font-semibold tracking-tight text-white">
+              <h3 className="truncate text-[17px] font-semibold tracking-tight text-white">
                 {account.nickname}
               </h3>
-              <p className="mt-0.5 text-[11.5px] text-white/55">
+              <p className="mt-0.5 text-[11px] text-white/55">
                 {meta.name} · UID {account.uid}
                 {account.syncedPlaylistCount
                   ? ` · ${account.syncedPlaylistCount} 歌单 / ${account.syncedTrackCount ?? 0} 首`
                   : ''}
               </p>
+              {account.statusReason && (
+                <p className="mt-1 text-[10.5px] text-amber-200/85">
+                  {account.statusReason}
+                </p>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 sm:justify-start">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 sm:justify-start">
+              {(authStatus === 'expired' || authStatus === 'partial') && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleWebOneTapLogin()}
+                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {authStatus === 'expired' ? '重新登录' : '补充完整授权'}
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSyncNow()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
+                className={[
+                  'inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-semibold transition-transform active:scale-96 disabled:opacity-55',
+                  authStatus === 'authenticated'
+                    ? 'bg-white text-[#111115] shadow-md hover:bg-white/92'
+                    : 'apple-glass-pill text-white/90',
+                ].join(' ')}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
                 {busy ? '同步中...' : '同步数据'}
@@ -438,7 +502,7 @@ export function PlatformConnectPane({
               <button
                 type="button"
                 onClick={() => onSelectScope(isActiveScope ? 'all' : platform)}
-                className={`apple-glass-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium ${
+                className={`apple-glass-pill inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium ${
                   isActiveScope ? 'text-white' : 'text-white/75 hover:text-white'
                 }`}
               >
@@ -449,7 +513,7 @@ export function PlatformConnectPane({
               <button
                 type="button"
                 onClick={() => onAccountLogout(platform)}
-                className="apple-glass-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-medium text-white/70 hover:text-rose-200"
+                className="apple-glass-pill inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-[11px] font-medium text-white/70 hover:text-rose-200"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 退出登录
@@ -491,7 +555,17 @@ export function PlatformConnectPane({
               }`}
             >
               <QrCode className="h-3.5 w-3.5" />
-              扫码备用
+              扫码登录
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('web')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'web' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              网页登录
             </button>
             <button
               type="button"
@@ -518,6 +592,16 @@ export function PlatformConnectPane({
             </button>
             <button
               type="button"
+              onClick={() => setMode('qr')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
+                mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
+              }`}
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              扫码登录
+            </button>
+            <button
+              type="button"
               onClick={() => setMode('cookie')}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
                 mode === 'cookie' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
@@ -536,18 +620,6 @@ export function PlatformConnectPane({
               >
                 <UserRound className="h-3.5 w-3.5" />
                 UID
-              </button>
-            )}
-            {platform !== 'qq' && (
-              <button
-                type="button"
-                onClick={() => setMode('qr')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11.5px] font-medium transition-all ${
-                  mode === 'qr' ? 'apple-glass-segment-active text-white' : 'apple-glass-pill text-white/65 hover:text-white'
-                }`}
-              >
-                <QrCode className="h-3.5 w-3.5" />
-                扫码备用
               </button>
             )}
           </>
@@ -600,10 +672,10 @@ export function PlatformConnectPane({
         </div>
       )}
 
-      {mode === 'web' && platform !== 'kugou' && (
+      {mode === 'web' && (
         <div
           data-testid="direct-login-card"
-          className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-6 text-center"
+          className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-5 text-center"
         >
           <button
             type="button"
@@ -612,7 +684,7 @@ export function PlatformConnectPane({
             className="inline-flex h-10 items-center gap-2 rounded-full bg-white px-6 text-[13px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-55"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            {busy ? '正在登录...' : `直接登录${meta.name}`}
+            {busy ? '授权中...' : `直接登录${meta.name}`}
           </button>
           <p className="text-[11px] text-white/45">登录后自动同步歌单与曲库</p>
         </div>

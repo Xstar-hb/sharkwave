@@ -19,6 +19,7 @@ import {
 import type { SleepTimerMode } from '../../store/usePlayerStore';
 import type { AudioEffectsConfig, AudioQuality, EqPresetId } from '../../types/music';
 import { AudioEqSection } from './AudioEqSection';
+import { useSpatialTransition } from '../../lib/useSpatialTransition';
 
 interface AudioSettingsModalProps {
   open: boolean;
@@ -115,7 +116,8 @@ export function AudioSettingsModal({
   onSetCacheLimitMb,
   onClearCache,
 }: AudioSettingsModalProps) {
-  if (!open) return null;
+  const spatial = useSpatialTransition(open, '[data-testid="stage-audio-settings-btn"]', 'bl');
+  if (!spatial.shouldRender) return null;
 
   const activeQualityMeta =
     QUALITY_SEGMENTS.find((q) => q.id === quality) ?? QUALITY_SEGMENTS[2];
@@ -148,7 +150,8 @@ export function AudioSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/58 px-3 py-3 backdrop-blur-sm sm:px-6"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/52 px-3 py-3 sm:px-6"
+      style={spatial.backdropStyle}
       onClick={onClose}
     >
       <div
@@ -156,8 +159,10 @@ export function AudioSettingsModal({
         aria-modal="true"
         aria-label="播放与音质"
         data-testid="audio-settings-modal"
+        ref={spatial.panelRef as React.RefObject<HTMLDivElement>}
+        style={spatial.panelStyle}
         onClick={(e) => e.stopPropagation()}
-        className="modal-pop-in apple-glass-panel flex max-h-[90vh] w-full max-w-[740px] flex-col overflow-hidden rounded-[24px] text-[#f5f5f7]"
+        className="apple-glass-panel flex max-h-[90vh] w-full max-w-[620px] flex-col overflow-hidden rounded-[22px] text-[#f5f5f7]"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 sm:px-5">
