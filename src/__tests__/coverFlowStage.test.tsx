@@ -330,8 +330,8 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
 
     expect(orientationSpy).toHaveBeenCalledWith(true);
     const dockClass = screen.getByTestId('bottom-liquid-dock').className;
-    expect(dockClass).toContain('w-[clamp(284px,38vw,380px)]');
-    expect(dockClass).toContain('lg:w-[clamp(320px,36vw,408px)]');
+    expect(dockClass).toContain('w-[clamp(268px,34vw,320px)]');
+    expect(dockClass).toContain('lg:w-[clamp(280px,31vw,336px)]');
     expect(document.querySelector('.bottom-hud-source')).toHaveClass('overflow-hidden');
     expect(document.querySelector('.bottom-hud-index')).toHaveClass('overflow-hidden');
 

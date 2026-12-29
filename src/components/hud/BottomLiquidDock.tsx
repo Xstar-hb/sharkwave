@@ -193,8 +193,8 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
             className={[
               'apple-liquid-dock flex cursor-pointer items-center justify-between',
               immersiveHidden
-                ? 'apple-liquid-dock--island h-[30px] w-fit min-w-[144px] max-w-[min(40vw,204px)] gap-1.5 px-1.5'
-                : 'h-[50px] w-[clamp(284px,38vw,380px)] lg:w-[clamp(320px,36vw,408px)] gap-1.5 px-2.5 sm:px-3',
+                ? 'apple-liquid-dock--island h-[28px] w-fit min-w-[106px] max-w-[min(26vw,152px)] gap-1.5 px-2'
+                : 'h-[44px] w-[clamp(268px,34vw,320px)] lg:w-[clamp(280px,31vw,336px)] gap-1 px-2.5',
             ].join(' ')}
           >
             {/* Left control cluster (hidden in compact Dynamic Island mode) */}
@@ -209,7 +209,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                     onCyclePlayMode();
                   }}
                   className={[
-                    'apple-dock-btn h-7 w-7 sm:h-8 sm:w-8',
+                    'apple-dock-btn h-7 w-7',
                     playMode !== 'sequence' ? 'text-white' : 'text-white/62',
                   ].join(' ')}
                 >
@@ -241,7 +241,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
               <span
                 className={[
                   'relative shrink-0 overflow-hidden border border-white/18 bg-[#121318] shadow-[0_4px_12px_rgba(0,0,0,0.45)] transition-all duration-400',
-                  immersiveHidden ? 'h-[18px] w-[18px] rounded-full' : 'h-8 w-8 rounded-[7px]',
+                  immersiveHidden ? 'h-[18px] w-[18px] rounded-full' : 'h-7 w-7 rounded-[6px]',
                 ].join(' ')}
               >
                 {displayArtwork ? (
@@ -265,7 +265,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                 <span
                   className={[
                     'truncate font-medium tracking-tight text-white/94',
-                    immersiveHidden ? 'max-w-[100px] text-[10.5px]' : 'text-[12.5px]',
+                    immersiveHidden ? 'max-w-[68px] text-[10px]' : 'max-w-[108px] text-[12px]',
                   ].join(' ')}
                 >
                   {displayTitle}
@@ -323,7 +323,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onPrev();
                     }}
-                    className="apple-dock-btn h-7 w-7 sm:h-8 sm:w-8"
+                    className="apple-dock-btn h-7 w-7"
                   >
                     <SkipBack className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
                   </button>
@@ -335,13 +335,13 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onTogglePlay();
                     }}
-                    className="apple-dock-btn h-8 w-8 sm:h-8.5 sm:w-8.5 bg-white/10 text-white hover:bg-white/20"
+                    className="apple-dock-btn h-7.5 w-7.5 bg-white/10 text-white hover:bg-white/20"
                   >
                     {isPlaying ? (
-                      <Pause className="h-3.5 w-3.5 sm:h-4 sm:w-4 fill-current" strokeWidth={1.6} />
+                      <Pause className="h-3.5 w-3.5 fill-current" strokeWidth={1.6} />
                     ) : (
                       <Play
-                        className="h-3.5 w-3.5 sm:h-4 sm:w-4 translate-x-[1px] fill-current"
+                        className="h-3.5 w-3.5 translate-x-[0.5px] fill-current"
                         strokeWidth={1.6}
                       />
                     )}
@@ -354,7 +354,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onNext();
                     }}
-                    className="apple-dock-btn h-7 w-7 sm:h-8 sm:w-8"
+                    className="apple-dock-btn h-7 w-7"
                   >
                     <SkipForward className="h-3.5 w-3.5 fill-current" strokeWidth={1.8} />
                   </button>
@@ -368,7 +368,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onOpenQueue();
                     }}
-                    className="apple-dock-btn h-7 w-7 sm:h-8 sm:w-8 text-white/68 hover:text-white"
+                    className="apple-dock-btn h-7 w-7 text-white/68 hover:text-white"
                   >
                     <ListMusic className="h-3.5 w-3.5" strokeWidth={1.8} />
                   </button>

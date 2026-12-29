@@ -8,16 +8,20 @@ import {
   hexWithAlpha,
 } from '../lib/albumAtmosphere';
 import { buildVinylSheenGradient } from '../lib/vinylSurfaceRenderer';
+import type { HttpRequester } from '../plugins/httpBridge';
+import { PluginManager } from '../plugins/pluginManager';
+import { syncExternalPlaylist } from '../plugins/playlistSync';
+import { toggleNeteaseTrackLike } from '../services/platforms/neteaseService';
 import { usePlayerStore } from '../store/usePlayerStore';
 import type { Track } from '../types/music';
 
 const SAMPLE_TRACK: Track = {
   id: 'netease:2001',
-  title: 'Bones',
-  artist: 'Low Roar / Jofridur Akadottir',
-  album: 'Once in a Long, Long While',
+  title: '流年似水',
+  artist: '春风',
+  album: '流年似水',
   artwork: '',
-  duration: 260,
+  duration: 215,
   platform: 'netease',
 };
 
@@ -32,12 +36,12 @@ function makePixels(r: number, g: number, b: number, count = 64): Uint8ClampedAr
   return arr;
 }
 
-describe('Vinyl Ambient Lock Screen & Balanced Atmosphere', () => {
+describe('Vinyl Ambient Lock Screen, NetEase Sync & Balanced Atmosphere', () => {
   beforeEach(() => {
     usePlayerStore.setState({
       currentTrack: SAMPLE_TRACK,
-      currentTime: 92,
-      duration: 260,
+      currentTime: 31,
+      duration: 215,
       isPlaying: true,
     });
   });
@@ -48,21 +52,20 @@ describe('Vinyl Ambient Lock Screen & Balanced Atmosphere', () => {
     expect(mono.isMonochrome).toBe(true);
   });
 
-  it('extractAtmosphereFromPixels extracts restrained Balanced 3-layer palette for saturated covers', () => {
-    const cobalt = extractAtmosphereFromPixels(makePixels(30, 110, 220));
-    expect(cobalt.isMonochrome).toBe(false);
-    expect(cobalt.ambient).toMatch(/^#[0-9a-f]{6}$/);
-    expect(cobalt.sheen).toMatch(/^#[0-9a-f]{6}$/);
-    expect(cobalt.accent).toMatch(/^#[0-9a-f]{6}$/);
-    expect(cobalt.ambient).not.toBe(DEFAULT_ATMOSPHERE.ambient);
+  it('extractAtmosphereFromPixels infuses vinylLacquer, sheen, and cloudMist with album color', () => {
+    const forestGreen = extractAtmosphereFromPixels(makePixels(48, 112, 68));
+    expect(forestGreen.isMonochrome).toBe(false);
+    expect(forestGreen.vinylLacquer).not.toBe(DEFAULT_ATMOSPHERE.vinylLacquer);
+    expect(forestGreen.sheen).not.toBe(DEFAULT_ATMOSPHERE.sheen);
+    expect(forestGreen.cloudMist).not.toBe(DEFAULT_ATMOSPHERE.cloudMist);
 
-    const fromHex = deriveAtmosphereFromHex('#c8324b');
+    const fromHex = deriveAtmosphereFromHex('#2f6b48');
     expect(fromHex.isMonochrome).toBe(false);
     expect(hexWithAlpha(fromHex.accent, 0.5)).toMatch(/^rgba\(\d+, \d+, \d+, 0\.500\)$/);
     expect(buildVinylSheenGradient(fromHex.sheen, false)).toContain('conic-gradient');
   });
 
-  it('StandbyClockOverlay renders clock, vinyl disc, metadata, seek and transport controls', () => {
+  it('StandbyClockOverlay renders single zero-flicker player block, cloud bridge, and album-tinted vinyl', () => {
     const onExit = vi.fn();
     const onTogglePlay = vi.fn();
     const onPrev = vi.fn();
@@ -73,7 +76,7 @@ describe('Vinyl Ambient Lock Screen & Balanced Atmosphere', () => {
       <StandbyClockOverlay
         open={true}
         track={SAMPLE_TRACK}
-        dominantColor="#2060a0"
+        dominantColor="#2f6b48"
         isPlaying={true}
         onExit={onExit}
         onTogglePlay={onTogglePlay}
@@ -84,22 +87,112 @@ describe('Vinyl Ambient Lock Screen & Balanced Atmosphere', () => {
     );
 
     expect(screen.getByTestId('standby-clock-overlay')).toBeInTheDocument();
-    expect(screen.getByTestId('ambient-vinyl-disc')).toHaveAttribute('data-spinning', 'true');
-    expect(screen.getByTestId('standby-clock-date')).toHaveTextContent('星期');
-    expect(screen.getAllByText('Bones').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('01:32 / 04:20').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('lockscreen-cloud-bridge')).toBeInTheDocument();
+    // Single unified player block (never duplicated across media queries -> prevents Android flicker)
+    expect(screen.getAllByTestId('lockscreen-player-block')).toHaveLength(1);
+    const vinyl = screen.getByTestId('ambient-vinyl-disc');
+    expect(vinyl).toHaveAttribute('data-spinning', 'true');
+    expect(vinyl.getAttribute('data-sheen-color')).not.toBe(DEFAULT_ATMOSPHERE.sheen);
 
-    fireEvent.click(screen.getAllByRole('button', { name: '暂停' })[0]);
+    expect(screen.getByText('流年似水')).toBeInTheDocument();
+    expect(screen.getByText('00:31 / 03:35')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '暂停' }));
     expect(onTogglePlay).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByRole('button', { name: '上一首' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '上一首' }));
     expect(onPrev).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByRole('button', { name: '下一首' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '下一首' }));
     expect(onNext).toHaveBeenCalledTimes(1);
-    fireEvent.change(screen.getAllByRole('slider', { name: '锁屏播放进度' })[0], {
-      target: { value: '140' },
+    fireEvent.change(screen.getByRole('slider', { name: '锁屏播放进度' }), {
+      target: { value: '120' },
     });
-    expect(onSeek).toHaveBeenCalledWith(140);
+    expect(onSeek).toHaveBeenCalledWith(120);
     fireEvent.click(screen.getByTestId('exit-standby-btn'));
     expect(onExit).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggleNeteaseTrackLike forces os=pc, carries csrf_token, and falls back to playlist/manipulate/tracks', async () => {
+    const seenUrls: string[] = [];
+    const seenCookies: string[] = [];
+    const req: HttpRequester = vi.fn(async (cfg) => {
+      seenUrls.push(cfg.url);
+      seenCookies.push(cfg.headers?.Cookie || '');
+      if (cfg.url.includes('/radio/like')) {
+        // Simulate radio/like rejecting with anti-bot 250
+        return { status: 200, headers: {}, data: { code: 250, message: '风险操作' } as never };
+      }
+      if (cfg.url.includes('/weapi/user/playlist')) {
+        return {
+          status: 200,
+          headers: {},
+          data: { playlist: [{ id: 888999, specialType: 5 }] } as never,
+        };
+      }
+      if (cfg.url.includes('/playlist/manipulate/tracks')) {
+        return { status: 200, headers: {}, data: { code: 200 } as never };
+      }
+      throw new Error(`Unexpected URL: ${cfg.url}`);
+    });
+
+    const res = await toggleNeteaseTrackLike(
+      'netease:1901371647',
+      true,
+      'MUSIC_U=tok123; __csrf=csrf999; os=h5',
+      req,
+      '645769173',
+    );
+    expect(res.ok).toBe(true);
+    expect(seenUrls[0]).toContain('csrf_token=csrf999');
+    // Mobile os=h5 must be overridden to os=pc
+    expect(seenCookies[0]).toContain('os=pc');
+    expect(seenUrls.some((u) => u.includes('/playlist/manipulate/tracks'))).toBe(true);
+  });
+
+  it('syncExternalPlaylist resolves 163cn.tv short share links to numeric NetEase playlist IDs', async () => {
+    const req: HttpRequester = vi.fn(async (cfg) => {
+      if (cfg.url.includes('163cn.tv/abcXYZ')) {
+        const redirectHeaders: Record<string, string> = {
+          location: 'https://y.music.163.com/m/playlist?id=76543210&userid=1',
+        };
+        return {
+          status: 302,
+          headers: redirectHeaders,
+          data: '' as never,
+        };
+      }
+      if (cfg.url.includes('/weapi/v6/playlist/detail')) {
+        return {
+          status: 200,
+          headers: {},
+          data: {
+            code: 200,
+            playlist: {
+              id: 76543210,
+              name: '春风精选',
+              coverImgUrl: 'https://p1.music.126.net/cover.jpg',
+              tracks: [
+                {
+                  id: 101,
+                  name: '流年似水',
+                  dt: 215000,
+                  ar: [{ name: '春风' }],
+                  al: { id: 11, name: '流年似水', picUrl: 'https://p1.music.126.net/cover.jpg' },
+                },
+              ],
+            },
+          } as never,
+        };
+      }
+      throw new Error(`Unexpected URL: ${cfg.url}`);
+    });
+
+    const card = await syncExternalPlaylist(
+      '分享歌单 https://163cn.tv/abcXYZ (@网易云音乐)',
+      new PluginManager(),
+      req,
+    );
+    expect(card.title).toBe('春风精选');
+    expect(card.tracks).toHaveLength(1);
+    expect(card.tracks[0].title).toBe('流年似水');
   });
 });

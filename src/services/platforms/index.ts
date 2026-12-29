@@ -201,13 +201,14 @@ export async function syncPlatformTrackFavorite(
         reason: 'auth-required',
       };
     }
-    const ok = await toggleNeteaseTrackLike(track.id, like, acc.cookie, requester);
+    const res = await toggleNeteaseTrackLike(track.id, like, acc.cookie, requester, acc.uid);
     return {
-      synced: ok,
+      synced: res.ok,
       liked: like,
       platformLabel: '网易云',
       playlistName: '我喜欢的音乐',
-      reason: ok ? 'ok' : 'failed',
+      reason: res.ok ? 'ok' : res.code === 301 ? 'auth-required' : 'failed',
+      error: res.ok ? undefined : res.message,
     };
   }
 

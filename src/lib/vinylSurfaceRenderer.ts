@@ -1,13 +1,4 @@
-/**
- * Procedural high-craft vinyl surface renderer for SharkWave Ambient Lock Screen.
- *
- * Splits the disc into two layers so the lighting stays realistic while spinning:
- *   1. Groove plate (`paintVinylGrooveDisc`): hundreds of music-modulated micro-grooves,
- *      smooth dead-wax track gaps, outer lip bevel, inner matte-black label recess,
- *      and delicate surface micro-grain. Cached once per canvas size — zero per-frame redraw.
- *   2. Anisotropic specular fan sheen (`paintVinylSheenOverlay`): stationary soft radial
- *      light wedges tinted subtly with the album's secondary atmosphere color.
- */
+import { hexToRgbTuple, type AlbumAtmosphere } from './albumAtmosphere';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -19,22 +10,28 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function parseHex(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const full =
-    clean.length === 3
-      ? clean.split('').map((c) => c + c).join('')
-      : clean;
-  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [168, 174, 182];
+function rgba(rgb: [number, number, number], a: number): string {
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+}
+
+function brighten(rgb: [number, number, number], add: number): [number, number, number] {
   return [
-    Number.parseInt(full.slice(0, 2), 16),
-    Number.parseInt(full.slice(2, 4), 16),
-    Number.parseInt(full.slice(4, 6), 16),
+    Math.min(255, Math.round(rgb[0] + add)),
+    Math.min(255, Math.round(rgb[1] + add)),
+    Math.min(255, Math.round(rgb[2] + add)),
   ];
 }
 
-/** Paints the rotating physical vinyl groove plate onto `canvas`. */
-export function paintVinylGrooveDisc(canvas: HTMLCanvasElement, size = 1024): void {
+/**
+ * Stationary base lighting canvas for the vinyl disc (zero CSS mix-blend-mode / mask FBOs).
+ * Infuses the vinyl lacquer body and 3 anisotropic studio specular fans with the album's
+ * extracted color palette so the disc unmistakably echoes the album cover.
+ */
+export function paintVinylLightingCanvas(
+  canvas: HTMLCanvasElement,
+  atmosphere: AlbumAtmosphere,
+  size = 896,
+): void {
   if (canvas.width !== size || canvas.height !== size) {
     canvas.width = size;
     canvas.height = size;
@@ -45,175 +42,192 @@ export function paintVinylGrooveDisc(canvas: HTMLCanvasElement, size = 1024): vo
   const cx = size / 2;
   const cy = size / 2;
   const R = size * 0.492;
+  const lacquer = hexToRgbTuple(atmosphere.vinylLacquer);
+  const sheen = hexToRgbTuple(atmosphere.sheen);
+  const accent = hexToRgbTuple(atmosphere.accent);
+  const crest = atmosphere.isMonochrome ? ([236, 239, 244] as [number, number, number]) : brighten(accent, 34);
+
+  ctx.clearRect(0, 0, size, size);
+
+  // 1. Softly feathered outer rim + deep dark obsidian-lacquer body subtly undertoned by album hue
+  const bodyGrad = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R);
+  bodyGrad.addColorStop(0, 'rgba(4, 5, 7, 0.99)');
+  bodyGrad.addColorStop(0.5, 'rgba(5, 6, 9, 0.98)');
+  bodyGrad.addColorStop(0.56, rgba(lacquer, 0.96));
+  bodyGrad.addColorStop(0.78, rgba(brighten(lacquer, 5), 0.96));
+  bodyGrad.addColorStop(0.955, rgba(lacquer, 0.92));
+  bodyGrad.addColorStop(0.988, 'rgba(5, 6, 8, 0.56)');
+  bodyGrad.addColorStop(1, 'rgba(4, 4, 6, 0)');
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  // 2. Anisotropic specular studio fans strongly echoing the album's hue
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.986, 0, Math.PI * 2);
+  ctx.arc(cx, cy, R * 0.465, 0, Math.PI * 2, true);
+  ctx.clip();
+
+  const conicSupported = typeof ctx.createConicGradient === 'function';
+  if (conicSupported) {
+    const fan = ctx.createConicGradient(-0.18, cx, cy);
+    const darkValley = 'rgba(2, 3, 5, 0.62)';
+    const midAlpha = atmosphere.isMonochrome ? 0.12 : 0.19;
+    const highAlpha = atmosphere.isMonochrome ? 0.3 : 0.42;
+    const crestAlpha = atmosphere.isMonochrome ? 0.48 : 0.58;
+
+    fan.addColorStop(0.0, darkValley);
+    fan.addColorStop(0.08, rgba(sheen, midAlpha));
+    fan.addColorStop(0.13, rgba(sheen, highAlpha));
+    fan.addColorStop(0.155, rgba(crest, crestAlpha));
+    fan.addColorStop(0.18, rgba(sheen, highAlpha));
+    fan.addColorStop(0.24, rgba(sheen, midAlpha * 0.55));
+    fan.addColorStop(0.35, darkValley);
+    fan.addColorStop(0.49, 'rgba(3, 4, 6, 0.48)');
+    fan.addColorStop(0.55, rgba(sheen, midAlpha * 0.85));
+    fan.addColorStop(0.59, rgba(sheen, highAlpha * 0.8));
+    fan.addColorStop(0.61, rgba(crest, crestAlpha * 0.64));
+    fan.addColorStop(0.66, rgba(sheen, midAlpha * 0.6));
+    fan.addColorStop(0.75, darkValley);
+    fan.addColorStop(0.84, rgba(sheen, midAlpha * 0.92));
+    fan.addColorStop(0.885, rgba(sheen, highAlpha * 0.88));
+    fan.addColorStop(0.91, rgba(crest, crestAlpha * 0.76));
+    fan.addColorStop(0.95, rgba(sheen, midAlpha * 0.55));
+    fan.addColorStop(1.0, darkValley);
+
+    ctx.fillStyle = fan;
+    ctx.fillRect(0, 0, size, size);
+  } else {
+    // Fallback for test/older contexts without createConicGradient
+    const fallbackGlow = ctx.createRadialGradient(cx * 0.65, cy * 0.55, R * 0.1, cx, cy, R);
+    fallbackGlow.addColorStop(0, rgba(sheen, 0.42));
+    fallbackGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = fallbackGlow;
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  // Subtle album-colored rim aura along the left & outer groove arc
+  const rimGlow = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R * 0.985);
+  rimGlow.addColorStop(0, rgba(sheen, 0));
+  rimGlow.addColorStop(0.6, rgba(sheen, atmosphere.isMonochrome ? 0.03 : 0.08));
+  rimGlow.addColorStop(0.9, rgba(accent, atmosphere.isMonochrome ? 0.05 : 0.14));
+  rimGlow.addColorStop(1, rgba(sheen, 0));
+  ctx.fillStyle = rimGlow;
+  ctx.fillRect(0, 0, size, size);
+  ctx.restore();
+
+  // 3. Generous inner editorial obsidian recess (houses clock & controls with razor-sharp contrast)
+  const recess = ctx.createRadialGradient(cx, cy, R * 0.38, cx, cy, R * 0.575);
+  recess.addColorStop(0, 'rgba(4, 5, 7, 0.99)');
+  recess.addColorStop(0.72, 'rgba(5, 6, 9, 0.95)');
+  recess.addColorStop(0.9, rgba(lacquer, 0.5));
+  recess.addColorStop(1, 'rgba(5, 6, 9, 0)');
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.575, 0, Math.PI * 2);
+  ctx.fillStyle = recess;
+  ctx.fill();
+
+  // Delicate album-tinted inner label ring hairline
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.512, 0, Math.PI * 2);
+  ctx.lineWidth = (1.1 * size) / 896;
+  ctx.strokeStyle = rgba(accent, atmosphere.isMonochrome ? 0.1 : 0.22);
+  ctx.stroke();
+}
+
+/**
+ * Rotating physical groove overlay canvas (painted ONCE; zero per-frame redraw, zero CSS blend FBO).
+ * Transparent in the center recess and outside the outer bevel so spinning it over
+ * `paintVinylLightingCanvas` creates realistic moving micro-grooves catching stationary light.
+ */
+export function paintVinylGrooveDisc(canvas: HTMLCanvasElement, size = 896): void {
+  if (canvas.width !== size || canvas.height !== size) {
+    canvas.width = size;
+    canvas.height = size;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const cx = size / 2;
+  const cy = size / 2;
+  const R = size * 0.492;
+  const px = size / 896;
   const rand = mulberry32(20261229);
 
   ctx.clearRect(0, 0, size, size);
 
-  // Base obsidian lacquer disc body
-  const baseGrad = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R);
-  baseGrad.addColorStop(0, '#040406');
-  baseGrad.addColorStop(0.46, '#070709');
-  baseGrad.addColorStop(0.51, '#0b0b0e');
-  baseGrad.addColorStop(0.75, '#0e0f12');
-  baseGrad.addColorStop(0.95, '#09090c');
-  baseGrad.addColorStop(1, '#030304');
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, R, 0, Math.PI * 2);
-  ctx.fillStyle = baseGrad;
-  ctx.fill();
-
-  // Subtle track-band definitions (realistic LP quiet gaps between songs)
   const bands = [
-    { start: 0.545, end: 0.618 },
-    { start: 0.628, end: 0.728 },
-    { start: 0.738, end: 0.858 },
-    { start: 0.869, end: 0.962 },
+    { start: 0.555, end: 0.632 },
+    { start: 0.642, end: 0.738 },
+    { start: 0.748, end: 0.862 },
+    { start: 0.873, end: 0.964 },
   ];
 
-  // Dead-wax run-out area sheen inside first track
-  const deadWaxGrad = ctx.createRadialGradient(cx, cy, R * 0.47, cx, cy, R * 0.545);
-  deadWaxGrad.addColorStop(0, 'rgba(255,255,255,0.00)');
-  deadWaxGrad.addColorStop(0.4, 'rgba(255,255,255,0.025)');
-  deadWaxGrad.addColorStop(0.85, 'rgba(255,255,255,0.01)');
-  deadWaxGrad.addColorStop(1, 'rgba(255,255,255,0.04)');
-  ctx.beginPath();
-  ctx.arc(cx, cy, R * 0.545, 0, Math.PI * 2);
-  ctx.arc(cx, cy, R * 0.47, 0, Math.PI * 2, true);
-  ctx.fillStyle = deadWaxGrad;
-  ctx.fill();
-
-  // Hundreds of micro-grooves with subtle organic audio-modulation variance
-  const pxScale = size / 1024;
-  ctx.save();
   for (const band of bands) {
     const rStart = R * band.start;
     const rEnd = R * band.end;
-    const step = 1.65 * pxScale;
+    const step = 1.55 * px;
     let phase = rand() * Math.PI * 2;
     for (let r = rStart; r <= rEnd; r += step) {
-      phase += 0.34 + rand() * 0.55;
-      const modulation = 0.5 + 0.5 * Math.sin(phase) * (0.45 + rand() * 0.55);
-      const isHighlight = rand() > 0.34;
-      const alpha = isHighlight
-        ? 0.028 + modulation * 0.078
-        : 0.14 + modulation * 0.12;
+      phase += 0.35 + rand() * 0.55;
+      const mod = 0.5 + 0.5 * Math.sin(phase) * (0.45 + rand() * 0.55);
+      const isRidge = rand() > 0.38;
+      const alpha = isRidge ? 0.032 + mod * 0.085 : 0.22 + mod * 0.24;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.lineWidth = (0.62 + rand() * 0.55) * pxScale;
-      ctx.strokeStyle = isHighlight
-        ? `rgba(225, 228, 234, ${alpha.toFixed(3)})`
+      ctx.lineWidth = (0.65 + rand() * 0.55) * px;
+      ctx.strokeStyle = isRidge
+        ? `rgba(240, 244, 250, ${alpha.toFixed(3)})`
         : `rgba(0, 0, 0, ${alpha.toFixed(3)})`;
       ctx.stroke();
     }
 
-    // Crisp darker smooth gap separator marking the outer edge of each song band
+    // Smooth dark track-gap band between songs
     ctx.beginPath();
-    ctx.arc(cx, cy, rEnd + 1.8 * pxScale, 0, Math.PI * 2);
-    ctx.lineWidth = 2.6 * pxScale;
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.58)';
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, rEnd + 3.4 * pxScale, 0, Math.PI * 2);
-    ctx.lineWidth = 0.9 * pxScale;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
+    ctx.arc(cx, cy, rEnd + 1.8 * px, 0, Math.PI * 2);
+    ctx.lineWidth = 2.6 * px;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.56)';
     ctx.stroke();
   }
 
-  // Subtle concentric micro-scuff arcs that rotate naturally with the disc
-  for (let i = 0; i < 42; i += 1) {
-    const r = R * (0.51 + rand() * 0.465);
+  // Organic partial groove arcs that visibly convey gentle rotation
+  for (let i = 0; i < 48; i += 1) {
+    const r = R * (0.52 + rand() * 0.445);
     const a0 = rand() * Math.PI * 2;
-    const span = 0.18 + rand() * 0.95;
+    const span = 0.22 + rand() * 0.9;
     ctx.beginPath();
     ctx.arc(cx, cy, r, a0, a0 + span);
-    ctx.lineWidth = (0.7 + rand() * 1.1) * pxScale;
-    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.018 + rand() * 0.045).toFixed(3)})`;
+    ctx.lineWidth = (0.75 + rand() * 1.1) * px;
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.025 + rand() * 0.055).toFixed(3)})`;
     ctx.stroke();
   }
 
-  // Delicate outer lead-in bevel rim (subtle physical lip without bright white ring)
+  // Subtle physical outer bevel (kept soft so album cloud overlap blends seamlessly)
   ctx.beginPath();
-  ctx.arc(cx, cy, R * 0.992, 0, Math.PI * 2);
-  ctx.lineWidth = 2.4 * pxScale;
-  ctx.strokeStyle = 'rgba(218, 222, 230, 0.12)';
+  ctx.arc(cx, cy, R * 0.98, 0, Math.PI * 2);
+  ctx.lineWidth = 1.6 * px;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
   ctx.stroke();
 
-  ctx.beginPath();
-  ctx.arc(cx, cy, R * 0.976, 0, Math.PI * 2);
-  ctx.lineWidth = 4.2 * pxScale;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
-  ctx.stroke();
-
-  // Inner matte-black editorial zone bezel (transition from dead-wax into clock/player recess)
-  const recessGrad = ctx.createRadialGradient(cx, cy, R * 0.36, cx, cy, R * 0.515);
-  recessGrad.addColorStop(0, 'rgba(5, 5, 7, 1)');
-  recessGrad.addColorStop(0.76, 'rgba(6, 6, 9, 0.96)');
-  recessGrad.addColorStop(0.92, 'rgba(9, 9, 12, 0.55)');
-  recessGrad.addColorStop(1, 'rgba(9, 9, 12, 0)');
-  ctx.beginPath();
-  ctx.arc(cx, cy, R * 0.515, 0, Math.PI * 2);
-  ctx.fillStyle = recessGrad;
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, R * 0.482, 0, Math.PI * 2);
-  ctx.lineWidth = 1.1 * pxScale;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.065)';
-  ctx.stroke();
-
-  // Subtle organic vinyl surface grain dots (keeps material photographic, never plastic)
-  for (let i = 0; i < 650; i += 1) {
-    const r = R * (0.49 + Math.sqrt(rand()) * 0.49);
+  // Fine surface micro-grain
+  for (let i = 0; i < 520; i += 1) {
+    const r = R * (0.51 + Math.sqrt(rand()) * 0.46);
     const angle = rand() * Math.PI * 2;
     const x = cx + Math.cos(angle) * r;
     const y = cy + Math.sin(angle) * r;
-    const bright = rand() > 0.45;
-    ctx.fillStyle = bright
-      ? `rgba(255, 255, 255, ${(0.015 + rand() * 0.03).toFixed(3)})`
-      : `rgba(0, 0, 0, ${(0.12 + rand() * 0.16).toFixed(3)})`;
-    ctx.fillRect(x, y, 1.3 * pxScale, 1.3 * pxScale);
+    ctx.fillStyle =
+      rand() > 0.45
+        ? `rgba(255, 255, 255, ${(0.018 + rand() * 0.032).toFixed(3)})`
+        : `rgba(0, 0, 0, ${(0.16 + rand() * 0.18).toFixed(3)})`;
+    ctx.fillRect(x, y, 1.3 * px, 1.3 * px);
   }
-  ctx.restore();
 }
 
-/**
- * Generates a stationary anisotropic specular sheen CSS conic-gradient tinted softly
- * by the album's secondary atmosphere color (`sheenHex`). Zero bright rings, zero neon.
- */
 export function buildVinylSheenGradient(sheenHex: string, isMonochrome: boolean): string {
-  const [r, g, b] = parseHex(sheenHex);
-  const tintAlpha = isMonochrome ? 0.34 : 0.38;
-  const softAlpha = isMonochrome ? 0.1 : 0.14;
-  const highlight = `rgba(${Math.min(255, r + 52)}, ${Math.min(255, g + 52)}, ${Math.min(255, b + 52)}, ${tintAlpha})`;
-  const mid = `rgba(${r}, ${g}, ${b}, ${softAlpha})`;
-  const dark = 'rgba(0, 0, 0, 0.46)';
-
-  // Three cinema studio-light specular fans matching the reference lighting:
-  // upper-right crest (above clock), upper-left crest (merging into artwork), and lower-left balance
-  return `conic-gradient(
-    from -8deg,
-    ${dark} 0deg,
-    rgba(255,255,255,0.03) 18deg,
-    ${mid} 32deg,
-    ${highlight} 44deg,
-    rgba(255,255,255,0.62) 52deg,
-    ${highlight} 60deg,
-    ${mid} 76deg,
-    rgba(0,0,0,0.22) 108deg,
-    ${dark} 142deg,
-    rgba(0,0,0,0.16) 174deg,
-    ${mid} 196deg,
-    ${highlight} 214deg,
-    rgba(255,255,255,0.34) 222deg,
-    ${mid} 240deg,
-    rgba(0,0,0,0.28) 268deg,
-    rgba(0,0,0,0.12) 288deg,
-    ${mid} 302deg,
-    ${highlight} 314deg,
-    rgba(255,255,255,0.48) 322deg,
-    ${mid} 336deg,
-    rgba(255,255,255,0.04) 348deg,
-    ${dark} 360deg
-  )`;
+  const rgb = hexToRgbTuple(sheenHex);
+  const a = isMonochrome ? 0.34 : 0.48;
+  return `conic-gradient(from -8deg, rgba(0,0,0,0.4) 0deg, ${rgba(rgb, a)} 52deg, rgba(0,0,0,0.3) 140deg, ${rgba(rgb, a * 0.85)} 220deg, ${rgba(rgb, a * 0.95)} 320deg, rgba(0,0,0,0.4) 360deg)`;
 }

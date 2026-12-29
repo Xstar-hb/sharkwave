@@ -3,6 +3,7 @@ import {
   fetchNeteasePlaylistCard,
   fetchQQPlaylistCard,
 } from '../services/platforms';
+import { useAccountStore } from '../store/useAccountStore';
 import type { AlbumCard, Track } from '../types/music';
 import { httpRequest, type HttpRequester } from './httpBridge';
 import type { PluginManager } from './pluginManager';
@@ -204,14 +205,53 @@ function extractShareTitle(rawInput: string): string | null {
   return match ? match[1].trim() : null;
 }
 
+async function resolveNeteasePlaylistNumericId(
+  ref: ParsedPlaylistRef,
+  requester: HttpRequester,
+): Promise<string> {
+  if (/^\d+$/.test(ref.id)) return ref.id;
+  if (!ref.originalUrl) return ref.id;
+
+  // Follow 163cn.tv mobile share short-links via Location header or HTML canonical URL
+  const noRedirect = await requester<string>({
+    url: ref.originalUrl,
+    method: 'GET',
+    followRedirects: false,
+    responseType: 'text',
+    timeout: 8000,
+  }).catch(() => null);
+
+  const loc = noRedirect?.headers?.location || '';
+  if (loc) {
+    const parsed = parsePlaylistUrl(loc);
+    if (parsed && /^\d+$/.test(parsed.id)) return parsed.id;
+    const m = /[?&]id=(\d+)|\/playlist\/(\d+)/i.exec(loc);
+    if (m) return m[1] || m[2];
+  }
+
+  const followed = await requester<string>({
+    url: ref.originalUrl,
+    method: 'GET',
+    responseType: 'text',
+    timeout: 8000,
+  }).catch(() => null);
+  const html = typeof followed?.data === 'string' ? followed.data : '';
+  const htmlMatch = /playlist(?:\?id=|\/)(\d{5,})/i.exec(html);
+  return htmlMatch ? htmlMatch[1] : ref.id;
+}
+
 async function fetchNetEaseFallback(
   ref: ParsedPlaylistRef,
   sourceUrl: string,
   requester: HttpRequester,
 ): Promise<AlbumCard | null> {
-  if (/^\d+$/.test(ref.id)) {
+  const resolvedId = await resolveNeteasePlaylistNumericId(ref, requester);
+  const effectiveRef: ParsedPlaylistRef = { ...ref, id: resolvedId };
+  const neteaseCookie = useAccountStore.getState().accounts.netease?.cookie;
+
+  if (/^\d+$/.test(resolvedId)) {
     try {
-      const weapiCard = await fetchNeteasePlaylistCard(ref.id, undefined, requester);
+      const weapiCard = await fetchNeteasePlaylistCard(resolvedId, neteaseCookie, requester);
       if (weapiCard.tracks.length > 0) {
         return { ...weapiCard, sourceUrl };
       }
@@ -234,9 +274,12 @@ async function fetchNetEaseFallback(
       }>;
     };
   }>({
-    url: `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(ref.id)}`,
+    url: `https://music.163.com/api/v6/playlist/detail?id=${encodeURIComponent(resolvedId)}`,
     method: 'GET',
-    headers: { Referer: 'https://music.163.com/' },
+    headers: {
+      Referer: 'https://music.163.com/',
+      ...(neteaseCookie ? { Cookie: neteaseCookie } : {}),
+    },
   });
 
   const playlist = res.data?.playlist;
@@ -257,9 +300,9 @@ async function fetchNetEaseFallback(
   }));
 
   return buildPlaylistCard({
-    ref,
+    ref: effectiveRef,
     sourceUrl,
-    title: playlist.name || `网易云歌单 ${ref.id}`,
+    title: playlist.name || `网易云歌单 ${resolvedId}`,
     subtitle: playlist.description || `${tracks.length} 首`,
     artwork: playlist.coverImgUrl,
     tracks,

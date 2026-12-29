@@ -1,72 +1,86 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { AlbumAtmosphere } from '../../lib/albumAtmosphere';
 import {
-  buildVinylSheenGradient,
   paintVinylGrooveDisc,
+  paintVinylLightingCanvas,
 } from '../../lib/vinylSurfaceRenderer';
 
 interface AmbientVinylDiscProps {
   isPlaying: boolean;
-  sheenColor: string;
-  isMonochrome: boolean;
+  atmosphere: AlbumAtmosphere;
   className?: string;
 }
 
 const TARGET_DEG_PER_SEC = 15; // calm ~24s per revolution
 
 /**
- * Physical high-craft vinyl disc component for the SharkWave Ambient Lock Screen.
+ * Zero-FBO physical vinyl disc for SharkWave Ambient Lock Screen.
  *
- * Uses a once-painted procedural groove canvas with RAF inertial spin-up / coast-down
- * underneath a stationary anisotropic specular sheen that smoothly crossfades when
- * the album atmosphere changes.
+ * Uses two pure Canvas 2D layers (zero CSS mix-blend-mode, zero CSS mask-image) so
+ * Android WebView never suffers offscreen FBO tile eviction or UI flicker:
+ *   1. Dual crossfading stationary lighting canvases infused with the album's hue.
+ *   2. Once-painted rotating micro-groove overlay canvas driven by inertial RAF.
  */
 export function AmbientVinylDisc({
   isPlaying,
-  sheenColor,
-  isMonochrome,
+  atmosphere,
   className = '',
 }: AmbientVinylDiscProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const grooveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lightCanvasARef = useRef<HTMLCanvasElement | null>(null);
+  const lightCanvasBRef = useRef<HTMLCanvasElement | null>(null);
   const rotorRef = useRef<HTMLDivElement | null>(null);
+
   const angleRef = useRef<number>(0);
   const velocityRef = useRef<number>(isPlaying ? TARGET_DEG_PER_SEC : 0);
   const isPlayingRef = useRef<boolean>(isPlaying);
   const rafRef = useRef<number | null>(null);
   const lastTsRef = useRef<number | null>(null);
 
-  // Dual-layer sheen crossfade so color transitions happen smoothly over ~950ms
-  const nextSheen = useMemo(
-    () => buildVinylSheenGradient(sheenColor, isMonochrome),
-    [isMonochrome, sheenColor],
-  );
-  const [sheenLayers, setSheenLayers] = useState<[string, string]>([nextSheen, nextSheen]);
-  const [activeLayer, setActiveLayer] = useState<0 | 1>(0);
-  const prevSheenRef = useRef<string>(nextSheen);
+  const [activeLightIdx, setActiveLightIdx] = useState<0 | 1>(0);
+  const mountedRef = useRef<boolean>(false);
+  const paletteKey = `${atmosphere.vinylLacquer}|${atmosphere.sheen}|${atmosphere.accent}|${atmosphere.isMonochrome}`;
+  const prevKeyRef = useRef<string>('');
 
+  // Paint physical micro-groove overlay once
   useEffect(() => {
-    if (nextSheen === prevSheenRef.current) return;
-    prevSheenRef.current = nextSheen;
-    setActiveLayer((prev) => {
-      const nextIdx: 0 | 1 = prev === 0 ? 1 : 0;
-      setSheenLayers((layers) => {
-        const copy: [string, string] = [layers[0], layers[1]];
-        copy[nextIdx] = nextSheen;
-        return copy;
-      });
-      return nextIdx;
-    });
-  }, [nextSheen]);
-
-  // Paint physical micro-groove plate once (zero per-frame canvas redraws)
-  useEffect(() => {
-    const canvas = canvasRef.current;
+    const canvas = grooveCanvasRef.current;
     if (!canvas) return;
     try {
-      paintVinylGrooveDisc(canvas, 1024);
+      paintVinylGrooveDisc(canvas, 896);
     } catch {
-      // jsdom or restricted canvas contexts fall back cleanly to radial sheen layers
+      // jsdom canvas stub safe ignore
     }
   }, []);
+
+  // Paint & smoothly crossfade album-tinted vinyl lighting when palette changes
+  useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      prevKeyRef.current = paletteKey;
+      try {
+        if (lightCanvasARef.current) paintVinylLightingCanvas(lightCanvasARef.current, atmosphere, 896);
+        if (lightCanvasBRef.current) paintVinylLightingCanvas(lightCanvasBRef.current, atmosphere, 896);
+      } catch {
+        // jsdom safe ignore
+      }
+      return;
+    }
+
+    if (paletteKey === prevKeyRef.current) return;
+    prevKeyRef.current = paletteKey;
+
+    setActiveLightIdx((prev) => {
+      const next: 0 | 1 = prev === 0 ? 1 : 0;
+      const targetCanvas = next === 0 ? lightCanvasARef.current : lightCanvasBRef.current;
+      try {
+        if (targetCanvas) paintVinylLightingCanvas(targetCanvas, atmosphere, 896);
+      } catch {
+        // jsdom safe ignore
+      }
+      return next;
+    });
+  }, [atmosphere, paletteKey]);
 
   // Inertial RAF rotation loop: spins continuously while playing, coasts to stop on pause
   useEffect(() => {
@@ -114,7 +128,6 @@ export function AmbientVinylDisc({
     }
 
     return () => {
-      // Keep running only while unmounted cleanup stops RAF
       if (rafRef.current !== null && !isPlayingRef.current && velocityRef.current < 0.08) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
@@ -136,49 +149,46 @@ export function AmbientVinylDisc({
       aria-hidden="true"
       data-testid="ambient-vinyl-disc"
       data-spinning={isPlaying ? 'true' : 'false'}
-      className={['ambient-vinyl-shell pointer-events-none select-none', className].join(' ')}
+      data-sheen-color={atmosphere.sheen}
+      className={['relative pointer-events-none select-none', className].join(' ')}
+      style={{ transform: 'translate3d(0, 0, 0)', backfaceVisibility: 'hidden' }}
     >
-      {/* Subtle outer rim depth shadow separating vinyl from artwork behind */}
-      <div className="ambient-vinyl-shadow absolute inset-0 rounded-full" />
+      {/* Soft depth shadow behind vinyl disc */}
+      <div className="ambient-vinyl-shadow absolute inset-[1.5%] rounded-full" />
 
-      {/* Rotating procedural micro-groove plate */}
+      {/* Stationary album-tinted lacquer & anisotropic specular fan canvases */}
+      <canvas
+        ref={lightCanvasARef}
+        width={896}
+        height={896}
+        className="absolute inset-0 h-full w-full transition-opacity duration-[950ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+        style={{ opacity: activeLightIdx === 0 ? 1 : 0 }}
+      />
+      <canvas
+        ref={lightCanvasBRef}
+        width={896}
+        height={896}
+        className="absolute inset-0 h-full w-full transition-opacity duration-[950ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+        style={{ opacity: activeLightIdx === 1 ? 1 : 0 }}
+      />
+
+      {/* Rotating physical micro-groove overlay */}
       <div
         ref={rotorRef}
-        className="absolute inset-0 rounded-full"
+        className="absolute inset-0"
         style={{
           willChange: 'transform',
+          backfaceVisibility: 'hidden',
           transform: `translate3d(0, 0, 0) rotate(${angleRef.current.toFixed(2)}deg)`,
         }}
       >
         <canvas
-          ref={canvasRef}
-          width={1024}
-          height={1024}
-          className="h-full w-full rounded-full"
+          ref={grooveCanvasRef}
+          width={896}
+          height={896}
+          className="h-full w-full"
         />
       </div>
-
-      {/* Stationary anisotropic specular fan sheen (2 crossfading album-tinted layers) */}
-      <div
-        className="ambient-vinyl-sheen absolute inset-0 rounded-full"
-        style={{
-          backgroundImage: sheenLayers[0],
-          opacity: activeLayer === 0 ? 0.92 : 0,
-        }}
-      />
-      <div
-        className="ambient-vinyl-sheen absolute inset-0 rounded-full"
-        style={{
-          backgroundImage: sheenLayers[1],
-          opacity: activeLayer === 1 ? 0.92 : 0,
-        }}
-      />
-
-      {/* Crisp inner matte-black editorial label recess + ultra-fine bevel */}
-      <div className="ambient-vinyl-recess absolute inset-0 rounded-full" />
-
-      {/* Subtle fine photographic film grain over grooves */}
-      <div className="ambient-vinyl-microgrooves absolute inset-0 rounded-full" />
     </div>
   );
 }

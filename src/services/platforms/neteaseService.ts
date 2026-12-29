@@ -41,11 +41,22 @@ function toHttpsUrl(url?: unknown): string {
   return url.trim().replace(/^http:\/\//i, 'https://');
 }
 
+function readCookieValue(cookie: string | undefined, name: string): string {
+  if (!cookie) return '';
+  const match = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(cookie);
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1]).trim();
+  } catch {
+    return match[1].trim();
+  }
+}
+
 function withBaseNeteaseCookie(cookie?: string): string {
   const trimmed = cookie?.trim() || '';
   if (!trimmed) return NETEASE_BASE_COOKIE;
-  if (/\bos=/.test(trimmed)) return trimmed;
-  return `${trimmed}; ${NETEASE_BASE_COOKIE}`;
+  // Force os=pc; appver=2.9.7 even if mobile WebView login captured os=h5 / os=android
+  return mergeCookieHeader(trimmed, { os: 'pc', appver: '2.9.7' });
 }
 
 async function postWeapi<T = Record<string, unknown>>(
@@ -61,11 +72,18 @@ async function postWeapi<T = Record<string, unknown>>(
     'X-Real-IP': NETEASE_REAL_IP,
     Cookie: withBaseNeteaseCookie(cookie),
   };
+  // Write endpoints (like / playlist manipulate) are rejected without the csrf_token matching __csrf
+  const csrf = readCookieValue(cookie, '__csrf');
+  const body = csrf ? { ...payload, csrf_token: csrf } : payload;
+  const sep = path.includes('?') ? '&' : '?';
+  const url = csrf
+    ? `https://music.163.com${path}${sep}csrf_token=${encodeURIComponent(csrf)}`
+    : `https://music.163.com${path}`;
   const res = await requester<T>({
-    url: `https://music.163.com${path}`,
+    url,
     method: 'POST',
     headers,
-    data: encryptWeapi(payload),
+    data: encryptWeapi(body),
     responseType: 'json',
     timeout: 15_000,
   });
@@ -93,7 +111,11 @@ async function postEapi<T = Record<string, unknown>>(
     headers,
     data: encryptEapi(urlPath, {
       ...payload,
-      header: JSON.stringify({ os: 'pc', appver: '2.9.7' }),
+      header: JSON.stringify({
+        os: 'pc',
+        appver: '2.9.7',
+        ...(readCookieValue(cookie, 'MUSIC_U') ? { MUSIC_U: readCookieValue(cookie, 'MUSIC_U') } : {}),
+      }),
     }),
     responseType: 'json',
     timeout: 15_000,
@@ -272,19 +294,21 @@ export async function fetchNeteasePlaylistCard(
 
   const artwork = toHttpsUrl(pl.coverImgUrl);
   let rawSongs = Array.isArray(pl.tracks) ? pl.tracks : [];
-  if (rawSongs.length < 25 && Array.isArray(pl.trackIds) && pl.trackIds.length > rawSongs.length) {
+  if (Array.isArray(pl.trackIds) && pl.trackIds.length > rawSongs.length) {
+    const existingIds = new Set(rawSongs.map((s) => Number(s.id)));
     const missingIds = pl.trackIds
-      .slice(0, 120)
+      .slice(0, 400)
       .map((item) => item.id)
-      .filter((id) => !rawSongs.some((s) => Number(s.id) === id));
-    if (missingIds.length > 0) {
+      .filter((id) => !existingIds.has(id));
+    for (let offset = 0; offset < missingIds.length; offset += 200) {
+      const batch = missingIds.slice(offset, offset + 200);
       const detail = await postWeapi<{ songs?: Array<Record<string, unknown>> }>(
         '/weapi/v3/song/detail',
-        { c: JSON.stringify(missingIds.map((id) => ({ id }))) },
+        { c: JSON.stringify(batch.map((id) => ({ id }))) },
         cookie,
         requester,
       ).catch(() => null);
-      if (detail?.data?.songs) {
+      if (detail?.data?.songs?.length) {
         rawSongs = [...rawSongs, ...detail.data.songs];
       }
     }
@@ -445,23 +469,136 @@ export async function fetchNeteaseLyric(
   return trans ? `${main}\n${trans}` : main;
 }
 
+export interface NeteaseLikeResult {
+  ok: boolean;
+  code?: number;
+  message?: string;
+}
+
+const likedPlaylistIdCache = new Map<string, string>();
+
+async function resolveNeteaseLikedPlaylistId(
+  uid: string,
+  cookie: string,
+  requester: HttpRequester,
+): Promise<string | null> {
+  const cached = likedPlaylistIdCache.get(uid);
+  if (cached) return cached;
+  const res = await postWeapi<{
+    playlist?: Array<{ id?: number; specialType?: number; creator?: { userId?: number } }>;
+  }>('/weapi/user/playlist', { uid, limit: 5, offset: 0, includeVideo: true }, cookie, requester).catch(
+    () => null,
+  );
+  const list = res?.data?.playlist ?? [];
+  const liked =
+    list.find((p) => p.specialType === 5) ??
+    list.find((p) => String(p.creator?.userId ?? '') === uid) ??
+    null;
+  if (!liked?.id) return null;
+  const id = String(liked.id);
+  likedPlaylistIdCache.set(uid, id);
+  return id;
+}
+
+/**
+ * Syncs a track into / out of the NetEase "我喜欢的音乐" playlist.
+ * Tries, in order: weapi radio/like (with csrf_token) -> eapi radio/like (no csrf needed)
+ * -> direct manipulation of the user's liked playlist (weapi then eapi).
+ */
 export async function toggleNeteaseTrackLike(
   songId: string,
   like: boolean,
   cookie?: string,
   requester: HttpRequester = httpRequest,
-): Promise<boolean> {
+  uid?: string,
+): Promise<NeteaseLikeResult> {
   const cleanId = songId.replace(/^netease:/, '').trim();
-  if (!/^\d+$/.test(cleanId) || !cookie?.trim()) {
-    return false;
+  if (!/^\d+$/.test(cleanId)) {
+    return { ok: false, message: '无效的网易云歌曲 ID' };
   }
-  const res = await postWeapi<{ code?: number }>(
+  if (!cookie?.trim() || !readCookieValue(cookie, 'MUSIC_U')) {
+    return { ok: false, code: 301, message: '需要扫码或免扫码登录网易云后才能同步云端' };
+  }
+
+  const numId = Number(cleanId);
+  const likePayload = { alg: 'itembased', trackId: numId, like, time: '3' };
+  let lastCode: number | undefined;
+  let lastMsg: string | undefined;
+  const record = (data: { code?: number; message?: string; msg?: string } | undefined) => {
+    if (typeof data?.code === 'number') lastCode = data.code;
+    lastMsg = data?.message || data?.msg || lastMsg;
+  };
+
+  // 1. Web weapi radio/like (carries csrf_token & forced os=pc)
+  const weapiRes = await postWeapi<{ code?: number; message?: string; msg?: string }>(
     '/weapi/radio/like',
-    { alg: 'itembased', trackId: Number(cleanId), like, time: '3' },
+    likePayload,
     cookie,
     requester,
   ).catch(() => null);
-  return res?.data?.code === 200;
+  if (weapiRes?.data?.code === 200) return { ok: true, code: 200 };
+  record(weapiRes?.data);
+
+  // 2. Client eapi radio/like (works with MUSIC_U even when __csrf is absent)
+  const eapiRes = await postEapi<{ code?: number; message?: string; msg?: string }>(
+    '/eapi/radio/like',
+    '/api/radio/like',
+    likePayload,
+    cookie,
+    requester,
+  ).catch(() => null);
+  if (eapiRes?.data?.code === 200) return { ok: true, code: 200 };
+  record(eapiRes?.data);
+
+  // 3. Fallback: resolve uid (if missing) & directly add/remove in user's "我喜欢的音乐" playlist
+  let effectiveUid = uid?.trim() || '';
+  if (!effectiveUid) {
+    const acctRes = await postWeapi<{
+      account?: { id?: number };
+      profile?: { userId?: number };
+    }>('/weapi/nuser/account/get', {}, cookie, requester).catch(() => null);
+    effectiveUid = String(acctRes?.data?.profile?.userId ?? acctRes?.data?.account?.id ?? '');
+  }
+
+  if (effectiveUid) {
+    const pid = await resolveNeteaseLikedPlaylistId(effectiveUid, cookie, requester);
+    if (pid) {
+      const manipulatePayload = {
+        op: like ? 'add' : 'del',
+        pid,
+        trackIds: JSON.stringify([numId]),
+        imme: 'true',
+      };
+      const isOk = (code?: number) => code === 200 || code === 502;
+      const wRes = await postWeapi<{ code?: number; message?: string; msg?: string }>(
+        '/weapi/playlist/manipulate/tracks',
+        manipulatePayload,
+        cookie,
+        requester,
+      ).catch(() => null);
+      if (isOk(wRes?.data?.code)) return { ok: true, code: 200 };
+      record(wRes?.data);
+
+      const eRes = await postEapi<{ code?: number; message?: string; msg?: string }>(
+        '/eapi/playlist/manipulate/tracks',
+        '/api/playlist/manipulate/tracks',
+        manipulatePayload,
+        cookie,
+        requester,
+      ).catch(() => null);
+      if (isOk(eRes?.data?.code)) return { ok: true, code: 200 };
+      record(eRes?.data);
+    }
+  }
+
+  if (lastCode === 301) {
+    return { ok: false, code: 301, message: '网易云登录已失效，请重新登录' };
+  }
+  return {
+    ok: false,
+    code: lastCode,
+    message: lastMsg || (lastCode ? `网易云返回 ${lastCode}` : '网络请求失败'),
+  };
 }
 
 export async function searchNeteaseTracks(

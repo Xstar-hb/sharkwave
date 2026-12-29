@@ -1229,16 +1229,18 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
                 : `已从${label}「${plName}」移除「${track.title}」`,
             );
           } else if (res.reason === 'auth-required') {
+            const hint = res.error || `登录${label}后可同步云端`;
             setStatusMessage(
               nowLiked
-                ? `已收藏到本地「我喜欢的音乐」（登录${label}后可同步云端）`
-                : `已取消本地收藏（登录${label}后可同步云端）`,
+                ? `已收藏到本地「我喜欢的音乐」（${hint}）`
+                : `已取消本地收藏（${hint}）`,
             );
           } else {
+            const detail = res.error ? `：${res.error}` : '';
             setStatusMessage(
               nowLiked
-                ? `已收藏到本地「我喜欢的音乐」（${label}云端同步未完成）`
-                : `已取消本地收藏（${label}云端同步未完成）`,
+                ? `已收藏到本地「我喜欢的音乐」（${label}云端同步未完成${detail}）`
+                : `已取消本地收藏（${label}云端同步未完成${detail}）`,
             );
           }
         })

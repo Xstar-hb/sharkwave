@@ -581,7 +581,7 @@ export function FullScreenStage({
                     </span>
                   )}
                 </span>
-                <span className="min-w-0 flex-1 leading-tight">
+                <span className="min-w-0 max-w-[84px] sm:max-w-[102px] flex-1 leading-tight">
                   <span className="block truncate text-[10.5px] font-medium text-white/94">
                     {track?.title || 'SharkWave'}
                   </span>
@@ -655,13 +655,13 @@ export function FullScreenStage({
           ) : (
             <div
               data-testid="stage-minimal-timeline"
-              className="apple-liquid-dock stage-dock-timeline flex items-center gap-1.5 px-2.5"
+              className="apple-liquid-dock apple-liquid-dock--island stage-dock-timeline flex items-center gap-1.5 px-2.5"
             >
-              <span className="relative z-10 w-7 shrink-0 text-right text-[9px] text-white/66 tabular-nums">
+              <span className="relative z-10 shrink-0 text-right text-[8.5px] font-medium text-white/72 tabular-nums">
                 {formatTime(clampedTime)}
               </span>
 
-              <div className="relative z-10 flex flex-1 items-center">
+              <div className="relative z-10 flex min-w-[44px] flex-1 items-center">
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-0 h-[2px] overflow-hidden rounded-full bg-white/20"
@@ -688,7 +688,7 @@ export function FullScreenStage({
                 />
               </div>
 
-              <span className="relative z-10 w-7 shrink-0 text-left text-[9px] text-white/66 tabular-nums">
+              <span className="relative z-10 shrink-0 text-left text-[8.5px] font-medium text-white/56 tabular-nums">
                 {formatTime(safeDuration)}
               </span>
             </div>

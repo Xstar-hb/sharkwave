@@ -1,19 +1,25 @@
-import { getOptimizedArtworkUrl } from './artworkUrl';
+import { sampleArtworkPixels } from './artworkPixels';
 
 export interface AlbumAtmosphere {
-  /** Layer 1: dark, low-saturation ambient glow behind artwork and vinyl edge */
+  /** Layer 1: deep album-toned ambient glow behind artwork and vinyl horizon */
   ambient: string;
-  /** Layer 2: restrained tint blended into vinyl anisotropic specular sheen */
+  /** Smoked translucent vinyl lacquer undertone echoing the album palette */
+  vinylLacquer: string;
+  /** Layer 2: album-tinted anisotropic specular groove reflections */
   sheen: string;
-  /** Layer 3: balanced interactive accent for progress bar fill, thumb, and active play ring */
+  /** Atmospheric cloud/mist tint drifting from the album onto the vinyl grooves */
+  cloudMist: string;
+  /** Layer 3: interactive accent for progress bar fill, thumb, and active play ring */
   accent: string;
-  /** True when the cover is effectively monochrome (e.g. black & white photography) */
+  /** True when the cover is genuinely black & white / monochrome */
   isMonochrome: boolean;
 }
 
 export const DEFAULT_ATMOSPHERE: AlbumAtmosphere = {
   ambient: '#16181c',
-  sheen: '#a4aab3',
+  vinylLacquer: '#0e1014',
+  sheen: '#aeb5bf',
+  cloudMist: '#2a2e36',
   accent: '#e2e5ea',
   isMonochrome: true,
 };
@@ -56,6 +62,21 @@ function clamp(v: number, min: number, max: number): number {
 function rgbToHex({ r, g, b }: Rgb): string {
   const hex = (n: number) => Math.round(clamp(n, 0, 255)).toString(16).padStart(2, '0');
   return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+export function hexToRgbTuple(hex: string | undefined): [number, number, number] {
+  if (!hex) return [22, 24, 28];
+  const cleaned = hex.trim().replace(/^#/, '');
+  const full =
+    cleaned.length === 3
+      ? cleaned.split('').map((c) => c + c).join('')
+      : cleaned;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [22, 24, 28];
+  return [
+    Number.parseInt(full.slice(0, 2), 16),
+    Number.parseInt(full.slice(2, 4), 16),
+    Number.parseInt(full.slice(4, 6), 16),
+  ];
 }
 
 function hexToRgb(hex: string | undefined): Rgb | null {
@@ -116,45 +137,66 @@ function hueDistance(a: number, b: number): number {
   return diff > 180 ? 360 - diff : diff;
 }
 
-/** Shapes raw extracted primary/secondary colors into the restrained Balanced 3-layer palette. */
+/**
+ * Shapes extracted primary/secondary colors into a Balanced dark-editorial palette
+ * where the vinyl lacquer, groove reflections, and cloud mist unmistakably echo the album.
+ */
 function buildBalancedAtmosphere(primary: Rgb, secondary: Rgb | null, avgSat: number): AlbumAtmosphere {
   const pHsl = rgbToHsl(primary);
-  if (avgSat < 0.085 && pHsl.s < 0.14) {
+  if (avgSat < 0.065 && pHsl.s < 0.1) {
     return DEFAULT_ATMOSPHERE;
   }
-  const sHsl = secondary ? rgbToHsl(secondary) : { h: (pHsl.h + 26) % 360, s: pHsl.s * 0.72, l: pHsl.l };
+  const sHsl = secondary
+    ? rgbToHsl(secondary)
+    : { h: (pHsl.h + 18) % 360, s: pHsl.s * 0.9, l: pHsl.l };
+  const sheenHue = sHsl.s >= 0.14 ? (pHsl.h * 0.65 + sHsl.h * 0.35) : pHsl.h;
 
-  const ambientHex = rgbToHex(
+  const ambient = rgbToHex(
     hslToRgb({
       h: pHsl.h,
-      s: clamp(pHsl.s * 0.58, 0.12, 0.34),
-      l: clamp(pHsl.l * 0.42, 0.14, 0.24),
+      s: clamp(pHsl.s * 0.92 + 0.12, 0.24, 0.56),
+      l: clamp(pHsl.l * 0.55, 0.17, 0.27),
     }),
   );
-  const sheenHex = rgbToHex(
-    hslToRgb({
-      h: sHsl.s >= 0.1 ? sHsl.h : pHsl.h,
-      s: clamp(Math.max(sHsl.s, pHsl.s * 0.65) * 0.52, 0.08, 0.28),
-      l: 0.62,
-    }),
-  );
-  const accentHex = rgbToHex(
+  const vinylLacquer = rgbToHex(
     hslToRgb({
       h: pHsl.h,
-      s: clamp(pHsl.s * 0.78, 0.24, 0.56),
+      s: clamp(pHsl.s * 0.72 + 0.08, 0.18, 0.42),
+      l: 0.085,
+    }),
+  );
+  const sheen = rgbToHex(
+    hslToRgb({
+      h: sheenHue,
+      s: clamp(Math.max(pHsl.s, sHsl.s) * 0.92 + 0.12, 0.3, 0.58),
+      l: 0.52,
+    }),
+  );
+  const cloudMist = rgbToHex(
+    hslToRgb({
+      h: pHsl.h,
+      s: clamp(pHsl.s * 0.84 + 0.1, 0.24, 0.52),
+      l: 0.34,
+    }),
+  );
+  const accent = rgbToHex(
+    hslToRgb({
+      h: pHsl.h,
+      s: clamp(pHsl.s * 0.96 + 0.14, 0.36, 0.68),
       l: 0.68,
     }),
   );
 
   return {
-    ambient: ambientHex,
-    sheen: sheenHex,
-    accent: accentHex,
+    ambient,
+    vinylLacquer,
+    sheen,
+    cloudMist,
+    accent,
     isMonochrome: false,
   };
 }
 
-/** Synchronous Balanced palette derived from an existing dominant hex color. */
 export function deriveAtmosphereFromHex(hex: string | undefined): AlbumAtmosphere {
   const rgb = hexToRgb(hex);
   if (!rgb) return DEFAULT_ATMOSPHERE;
@@ -167,7 +209,6 @@ export function getCachedAlbumAtmosphere(artworkUrl: string | undefined): AlbumA
   return atmosphereCache.get(artworkUrl) ?? null;
 }
 
-/** Extracts a clustered Balanced 3-layer atmosphere from sampled RGBA image pixels. */
 export function extractAtmosphereFromPixels(
   data: Uint8ClampedArray,
   fallbackHex?: string,
@@ -188,14 +229,14 @@ export function extractAtmosphereFromPixels(
     validPixels += 1;
     totalSat += hsl.s;
 
-    // 24-step quantized RGB clustering (fast, deterministic, zero deps)
     const key = `${r >> 5}-${g >> 5}-${b >> 5}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = { count: 0, rSum: 0, gSum: 0, bSum: 0, satSum: 0 };
       buckets.set(key, bucket);
     }
-    const weight = 0.35 + hsl.s * hsl.s * 2.8;
+    // Strongly favor chromatic album regions over skin tones or white/black borders
+    const weight = 0.3 + hsl.s * hsl.s * 3.4;
     bucket.count += weight;
     bucket.rSum += r * weight;
     bucket.gSum += g * weight;
@@ -226,7 +267,7 @@ export function extractAtmosphereFromPixels(
       b: cand.bSum / cand.count,
     };
     const candHsl = rgbToHsl(rgb);
-    if (hueDistance(primaryHsl.h, candHsl.h) >= 24 && candHsl.s >= 0.12) {
+    if (hueDistance(primaryHsl.h, candHsl.h) >= 22 && candHsl.s >= 0.14) {
       secondary = rgb;
       break;
     }
@@ -236,8 +277,9 @@ export function extractAtmosphereFromPixels(
 }
 
 /**
- * Asynchronously samples artwork via offscreen canvas and caches the Balanced palette.
- * Never throws and gracefully falls back to `deriveAtmosphereFromHex(fallbackHex)` on CORS/load failure.
+ * Extracts and caches the Balanced 3-layer atmosphere from an album cover URL.
+ * Uses CORS-proof pixel sampling (with native/proxy Base64 fallback) so real
+ * NetEase / QQ / KuGou covers always resolve their true colors.
  */
 export async function extractAlbumAtmosphere(
   artworkUrl: string | undefined,
@@ -247,54 +289,18 @@ export async function extractAlbumAtmosphere(
   const cached = atmosphereCache.get(artworkUrl);
   if (cached) return cached;
 
-  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+  const pixels = await sampleArtworkPixels(artworkUrl, 28);
+  if (!pixels) {
     return deriveAtmosphereFromHex(fallbackHex);
   }
 
-  const sampleSrc = getOptimizedArtworkUrl(artworkUrl, 96);
-
-  return new Promise<AlbumAtmosphere>((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    let settled = false;
-    const done = (result: AlbumAtmosphere, cacheResult = false) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      if (cacheResult) setCached(artworkUrl, result);
-      resolve(result);
-    };
-
-    const timer = window.setTimeout(() => done(deriveAtmosphereFromHex(fallbackHex)), 2400);
-
-    img.onload = () => {
-      try {
-        const size = 28;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          done(deriveAtmosphereFromHex(fallbackHex));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-        done(extractAtmosphereFromPixels(data, fallbackHex), true);
-      } catch {
-        // Likely CORS-tainted canvas: fall back without caching a stale fallback forever
-        done(deriveAtmosphereFromHex(fallbackHex));
-      }
-    };
-
-    img.onerror = () => done(deriveAtmosphereFromHex(fallbackHex));
-    img.src = sampleSrc;
-  });
+  const resolved = extractAtmosphereFromPixels(pixels, fallbackHex);
+  setCached(artworkUrl, resolved);
+  return resolved;
 }
 
-/** Converts a `#rrggbb` hex string to an `rgba(r, g, b, alpha)` CSS string. */
 export function hexWithAlpha(hex: string, alpha: number): string {
-  const rgb = hexToRgb(hex) ?? { r: 22, g: 24, b: 28 };
+  const [r, g, b] = hexToRgbTuple(hex);
   const a = clamp(alpha, 0, 1).toFixed(3);
-  return `rgba(${Math.round(rgb.r)}, ${Math.round(rgb.g)}, ${Math.round(rgb.b)}, ${a})`;
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
