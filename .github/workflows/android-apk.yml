@@ -2,95 +2,188 @@ name: Android APK
 
 on:
   push:
-    branches:
-      - main
-    tags:
-      - 'v*'
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Build debug, stage a signed release, or publish an already tested draft
+        type: choice
+        options: [debug, candidate, publish]
+        default: debug
+        required: true
+      tested_sha256:
+        description: Publish only — SHA-256 of the verified release candidate
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.mode == 'publish' && 'publish' || (github.ref_type == 'tag' || inputs.mode == 'candidate') && 'candidate' || 'debug' }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && inputs.mode != 'publish' && inputs.mode != 'candidate' }}
+
+env:
+  SDK_BUILD_TOOLS: '34.0.0'
+  SIGNER_SHA256: 69eb31086aae32b02eebce6d00f958aed2eeaa7fb5a4bdc8ba20356139533886
+  RELEASE_BUILD: ${{ github.ref_type == 'tag' || inputs.mode == 'candidate' }}
 
 jobs:
-  build-apk:
-    runs-on: ubuntu-latest
-
+  build:
+    if: inputs.mode != 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      artifact: ${{ steps.meta.outputs.artifact }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
         with:
-          node-version: 20
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
           cache: npm
-
-      - name: Set up Temurin JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Run unit tests
-        run: npm test
-
-      - name: Build web assets
-        run: npm run build
-
-      - name: Check Android project presence
-        id: android
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Prepare Android 34 and validate version
+        id: meta
+        shell: bash
         run: |
-          if [ -d android ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "android/ directory is not present yet; skipping Gradle APK build."
+          set -euo pipefail
+          mkdir -p logs release
+          sdkmanager "platforms;android-34" "build-tools;$SDK_BUILD_TOOLS" "platform-tools"
+          tag="v$(node -p "require('./package.json').version")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "$tag" ]]; fi
+          variant=Debug
+          if [[ "$RELEASE_BUILD" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF_TYPE" == tag ]]
+            variant=Release
           fi
-
-      - name: Sync Capacitor and build debug APK
-        if: steps.android.outputs.exists == 'true'
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "artifact=SharkWave-$variant-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "VARIANT=$variant" >> "$GITHUB_ENV"
+      - name: Check sources, tests and web bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci 2>&1 | tee logs/install.log
+          npm run typecheck 2>&1 | tee logs/typecheck.log
+          npm test -- --maxWorkers=2 --minWorkers=1 2>&1 | tee logs/tests.log
+          npm run build 2>&1 | tee logs/web.log
+          npx --no-install cap sync android 2>&1 | tee logs/sync.log
+      - name: Run Android tests and assemble
+        shell: bash
         env:
-          SHARKWAVE_KEYSTORE_BASE64: ${{ secrets.SHARKWAVE_KEYSTORE_BASE64 }}
-          SHARKWAVE_KEYSTORE_PASSWORD: ${{ secrets.SHARKWAVE_KEYSTORE_PASSWORD }}
-          SHARKWAVE_KEY_ALIAS: ${{ secrets.SHARKWAVE_KEY_ALIAS }}
-          SHARKWAVE_KEY_PASSWORD: ${{ secrets.SHARKWAVE_KEY_PASSWORD }}
+          SHARKWAVE_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && secrets.SHARKWAVE_KEYSTORE_BASE64 || '' }}
+          SHARKWAVE_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && secrets.SHARKWAVE_KEYSTORE_PASSWORD || '' }}
+          SHARKWAVE_KEY_ALIAS: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && secrets.SHARKWAVE_KEY_ALIAS || '' }}
+          SHARKWAVE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && secrets.SHARKWAVE_KEY_PASSWORD || '' }}
         run: |
-          if [ -n "$SHARKWAVE_KEYSTORE_BASE64" ]; then
-            echo "$SHARKWAVE_KEYSTORE_BASE64" | base64 -d > /tmp/sharkwave-signing.p12
-            export SHARKWAVE_KEYSTORE_FILE=/tmp/sharkwave-signing.p12
-            echo "Using deterministic SharkWave signing keystore."
-          else
-            echo "::warning::SHARKWAVE_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore."
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF_TYPE" == tag ]]; then
+            : "${SHARKWAVE_KEYSTORE_BASE64:?}" "${SHARKWAVE_KEYSTORE_PASSWORD:?}" "${SHARKWAVE_KEY_ALIAS:?}" "${SHARKWAVE_KEY_PASSWORD:?}"
+            umask 077
+            export SHARKWAVE_KEYSTORE_FILE="$RUNNER_TEMP/sharkwave.p12"
+            trap 'rm -f "$SHARKWAVE_KEYSTORE_FILE"' EXIT
+            printf %s "$SHARKWAVE_KEYSTORE_BASE64" | base64 -d > "$SHARKWAVE_KEYSTORE_FILE"
+            unset SHARKWAVE_KEYSTORE_BASE64
           fi
-          npx cap sync android
           cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cd ..
-          mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/SharkWave-debug.apk
-
-      - name: Clean up temporary signing keystore
-        if: always()
-        run: rm -f /tmp/sharkwave-signing.p12
-
-      - name: Upload APK artifact
-        if: steps.android.outputs.exists == 'true'
-        uses: actions/upload-artifact@v4
+          ./gradlew --no-daemon --build-cache --max-workers=2 :app:testDebugUnitTest ":app:assemble$VARIANT" 2>&1 | tee ../logs/gradle.log
+      - name: Verify package, version and signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          kind="${VARIANT,,}"
+          apk="release/SharkWave-$kind.apk"
+          cp "android/app/build/outputs/apk/$kind/app-$kind.apk" "$apk"
+          tools="$ANDROID_HOME/build-tools/$SDK_BUILD_TOOLS"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee logs/signature.log
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF_TYPE" == tag ]]; then
+            grep -Fx "Signer #1 certificate SHA-256 digest: $SIGNER_SHA256" logs/signature.log
+          fi
+          "$tools/aapt" dump badging "$apk" > logs/package.log
+          version=$(node -p "require('./package.json').version")
+          code=$(sed -nE 's/^export const APP_BUILD_CODE = ([0-9]+);.*/\1/p' src/lib/appMeta.ts)
+          grep -F "package: name='com.sharkwave.app' versionCode='$code' versionName='$version'" logs/package.log
+          grep -F "APP_VERSION = '$version'" src/lib/appMeta.ts
+          if [[ "$kind" == release ]]; then ! grep -q '^application-debuggable' logs/package.log || exit 1; fi
+          (cd release && sha256sum *.apk > SHA256SUMS)
+          cat release/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
         with:
-          name: SharkWave-debug-apk
-          path: release/SharkWave-debug.apk
+          name: ${{ steps.meta.outputs.artifact }}
+          path: release/
           if-no-files-found: error
-
-      - name: Attach APK to GitHub Release
-        if: steps.android.outputs.exists == 'true' && startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          files: release/SharkWave-debug.apk
-          generate_release_notes: true
+          name: checks-${{ github.run_attempt }}
+          path: |
+            logs/
+            android/app/build/reports/tests/
+          retention-days: 30
+          if-no-files-found: warn
+
+  stage:
+    needs: build
+    if: github.ref_type == 'tag' || inputs.mode == 'candidate'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release
+      - name: Stage verified draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS)
+          notes="docs/releases/$TAG.md"
+          [[ -s "$notes" ]]
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --title "SharkWave $TAG" --notes-file "$notes" release/SharkWave-release.apk release/SHA256SUMS
+
+  publish:
+    if: inputs.mode == 'publish' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Promote only the exact verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED: ${{ inputs.tested_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$TESTED" =~ ^[a-fA-F0-9]{64}$ ]]
+          tag="v$(node -p "require('./package.json').version")"
+          gh release view "$tag" --json isDraft,targetCommitish,assets > "$RUNNER_TEMP/draft.json"
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and ([.assets[].name] | sort == ["SHA256SUMS","SharkWave-release.apk"])' "$RUNNER_TEMP/draft.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref' > "$RUNNER_TEMP/refs"
+          if grep -Fxq "refs/tags/$tag" "$RUNNER_TEMP/refs"; then
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
+          fi
+          gh release download "$tag" -D "$RUNNER_TEMP/apk"
+          cd "$RUNNER_TEMP/apk"
+          echo "${TESTED,,}  SharkWave-release.apk" | sha256sum --check -
+          cmp SHA256SUMS <(sha256sum SharkWave-release.apk)
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
