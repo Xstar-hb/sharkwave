@@ -43,13 +43,14 @@ import {
 import { createGravityCalibrator } from './lib/coverFlowPhysics';
 import {
   getAutoCheckUpdateEnabled,
+  onBackupApplied,
   restoreFromNativeMirrorIfEmpty,
   setAutoCheckUpdateEnabled,
   syncBackupToNativeMirror,
 } from './lib/dataBackup';
 import { getQualityLabel } from './lib/platformMeta';
 import { loadTopPlayedTracks, recordTrackPlay, type PlayStatEntry } from './lib/playStats';
-import { loadJson, saveJson } from './lib/storage';
+import { loadJson, onStorageError, saveJson } from './lib/storage';
 import { sharedPluginManager } from './plugins/runtime';
 import {
   cancelAutoUpdate,
@@ -1917,6 +1918,31 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   }, [shouldKeepScreenOn]);
 
   // Read runtime app version & auto-restore from native SharedPreferences mirror if WebView storage is empty
+  useEffect(() => {
+    let pending: number | undefined;
+    const unsubscribe = onStorageError(({ operation, reason, message }) => {
+      if (operation !== 'write') return;
+      // Store callbacks can still emit a success toast in this tick.
+      window.clearTimeout(pending);
+      pending = window.setTimeout(() => {
+        setStatusMessage(reason === 'quota' ? '本地空间不足，改动未保存，请清理空间后重试' : message);
+      }, 0);
+    });
+    return () => {
+      unsubscribe();
+      window.clearTimeout(pending);
+    };
+  }, [setStatusMessage]);
+
+  useEffect(() => onBackupApplied(({ keys }) => {
+    const settings = readRestoredAppSettings();
+    if (keys.includes('sharkwave:autoCheckUpdate')) setAutoCheckUpdate(settings.autoCheckUpdate);
+    if (keys.includes('sharkwave:audioCacheLimitMb')) {
+      setCacheLimitMb(settings.cacheLimitMb);
+      void audioEngine.setAudioCacheLimit(settings.cacheLimitMb);
+    }
+  }), []);
+
   const scheduleMirrorBackup = useCallback(() => {
     if (mirrorBackupTimerRef.current !== null) {
       window.clearTimeout(mirrorBackupTimerRef.current);

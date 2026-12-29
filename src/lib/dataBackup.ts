@@ -1182,7 +1182,9 @@ export async function restoreFromNativeMirrorIfEmpty(): Promise<boolean> {
   if (!isNativeAndroid() || typeof AppUpdater.loadStateBackup !== 'function') {
     return false;
   }
-  const hasAccounts = Object.keys(useAccountStore.getState().accounts).length > 0;
+  const beforeAccounts = useAccountStore.getState().accounts;
+  const beforeLibrary = useLibraryStore.getState();
+  const hasAccounts = Object.keys(beforeAccounts).length > 0;
   const hasSyncedPlaylists = useLibraryStore.getState().playlists.length > 0;
   const hasSyncedAlbums = useLibraryStore
     .getState()
@@ -1193,6 +1195,12 @@ export async function restoreFromNativeMirrorIfEmpty(): Promise<boolean> {
   try {
     const res = await AppUpdater.loadStateBackup();
     if (!res?.json) return false;
+    // Do not overwrite a login, playlist sync or import completed while awaiting the bridge.
+    const current = useLibraryStore.getState();
+    if (beforeAccounts !== useAccountStore.getState().accounts ||
+        current.playlists !== beforeLibrary.playlists || current.albums !== beforeLibrary.albums) {
+      return false;
+    }
     const summary = applyBackupSnapshot(res.json, { allowCredentials: true });
     return summary.accountCount > 0 || summary.playlistCount > 0 || summary.albumCount > 0;
   } catch {

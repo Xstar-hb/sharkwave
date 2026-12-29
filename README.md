@@ -171,7 +171,7 @@
 | **系统要求** | Android 8.0+（API 26+），横屏原生优先体验，自动解锁 90Hz / 120Hz / 144Hz 高刷 |
 | **前端舞台** | React 19 &middot; TypeScript &middot; Tailwind CSS v4 &middot; Zustand 5 &middot; Vite 6 |
 | **原生音视频** | Capacitor 6 &middot; Kotlin &middot; Jetpack Media3 <code>ExoPlayer 1.4.1</code> &middot; <code>MediaSessionService</code> |
-| **安装方式** | 前往 [**GitHub Releases**](https://github.com/Xstar-hb/sharkwave/releases/latest) 下载最新的 <code>SharkWave-debug.apk</code> 直接安装 |
+| **安装方式** | 前往 [**GitHub Releases**](https://github.com/Xstar-hb/sharkwave/releases/latest) 下载最新的 <code>SharkWave-release.apk</code> 直接安装 |
 
 <details>
 <summary>高刷手机（HyperOS / ColorOS / OriginOS）开启 120Hz 说明</summary>
@@ -183,15 +183,27 @@ SharkWave 已在原生 Activity 中自动申请当前分辨率下的最高刷新
 
 ## 从源码构建
 
-需要 **Node.js &ge; 20**；推送任意 `v*` 语义化标签至 GitHub 后，[GitHub Actions](./.github/workflows/android-apk.yml) 将自动执行测试、构建 Web 产物并编译发布 Android APK。
+本地与云端使用 Node.js 22、Temurin JDK 21、Android SDK 34、Build Tools 34.0.0 和 Gradle Wrapper 8.6。将 `JAVA_HOME` 指向 JDK 根目录，`ANDROID_HOME` 指向 SDK。
 
 ```bash
-npm install
-npm run dev          # 启动本地开发服务（内置 HTTP / 媒体请求代理）
-npm run typecheck    # TypeScript 严格类型检查
-npm test             # 运行自动化单元测试与组件测试
-npm run build && npx cap sync android
+npm ci
+npm run dev          # 可选，启动本地开发服务
+npm run typecheck
+npm test -- --maxWorkers=2 --minWorkers=1
+npm run build && npx --no-install cap sync android
+cd android
+./gradlew --build-cache :app:testDebugUnitTest :app:assembleDebug
 ```
+
+Windows 下使用 `gradlew.bat`。调试时可重复最后一条命令增量编译。没有签名环境变量时，本地 Debug 使用个人调试证书，不能直接覆盖已发布的安装包。
+
+### GitHub Actions 构建和发布
+
+- [Android APK](./.github/workflows/android-apk.yml) 在推送到 main 或针对 main 提交 PR 时运行。PR 不读取发布密钥。同一分支过时的日常构建自动取消。检查日志、单测报告及 APK 保留 30 天。
+- main 和发行构建使用仓库 Secrets 中的 `SHARKWAVE_KEYSTORE_BASE64`、`SHARKWAVE_KEYSTORE_PASSWORD`、`SHARKWAVE_KEY_ALIAS` 和 `SHARKWAVE_KEY_PASSWORD`。密钥缺失或证书与既有版本不符时构建失败。
+- 发布前同步 package.json、package-lock.json、src/lib/appMeta.ts 和 android/app/build.gradle 的版本，递增 Android 构建号，写好 `docs/releases/v版本号.md`。
+- 在 main 手动选择 `candidate` 或为该提交推送对应的版本标签（例如 `v0.9.10`），二选一。工作流构建并验证签名 Release APK，上传安装包、SHA256SUMS 和说明到草稿。
+- 核对候选包后，在同一 main 提交手动选择 `publish`，填入候选 APK 的 SHA-256。工作流会再次检查草稿、提交与校验值，原样发布该文件。若要重做尚未发布的候选版，请先核对原草稿；流程不会自动覆盖已有发行版。
 
 <details>
 <summary>系统架构速览</summary>
