@@ -755,9 +755,9 @@ export function parseAndValidateBackup(
   }
 
   const allowCredentials = options.allowCredentials === true;
-  // Only explicitly private internal mirrors keep credentials by default;
-  // legacy/external snapshots are sanitized before being surfaced to callers.
-  const preserveCredentials = allowCredentials || scope === 'private-mirror';
+  // Only internal callers that explicitly opt in may keep credentials;
+  // forged private-mirror files and legacy snapshots are sanitized by default.
+  const preserveCredentials = allowCredentials;
 
   const dataObj = obj.data;
   const cleanData: Record<string, string> = {};

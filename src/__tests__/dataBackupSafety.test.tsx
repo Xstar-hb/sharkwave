@@ -392,7 +392,18 @@ describe('data backup safety and durability', () => {
     const privateParsed = parseAndValidateBackup(privateRaw);
     expect(privateParsed.scope).toBe('private-mirror');
     expect(privateParsed.includesCredentials).toBe(true);
-    expect(JSON.parse(privateParsed.data['sonra:platform-accounts']).netease.cookie).toBe(
+    expect(
+      JSON.parse(privateParsed.data['sonra:platform-accounts']).netease.cookie,
+    ).toBeUndefined();
+    expect(privateParsed.data['sonra:platform-accounts']).not.toContain(
+      'MUSIC_U=secret-account-cookie',
+    );
+    const privatePrivileged = parseAndValidateBackup(privateRaw, {
+      allowCredentials: true,
+    });
+    expect(
+      JSON.parse(privatePrivileged.data['sonra:platform-accounts']).netease.cookie,
+    ).toBe(
       'MUSIC_U=secret-account-cookie',
     );
 
@@ -445,6 +456,15 @@ describe('data backup safety and durability', () => {
     const parsedMirror = parseAndValidateBackup(capturedMirrorJson);
     expect(parsedMirror.scope).toBe('private-mirror');
     expect(parsedMirror.includesCredentials).toBe(true);
+    expect(parsedMirror.data['sonra:platform-accounts']).not.toContain(
+      'MUSIC_U=mirror-cookie',
+    );
+    const privilegedMirror = parseAndValidateBackup(capturedMirrorJson, {
+      allowCredentials: true,
+    });
+    expect(
+      JSON.parse(privilegedMirror.data['sonra:platform-accounts']).netease.cookie,
+    ).toBe('MUSIC_U=mirror-cookie');
 
     // Even a private-shaped file imported through the external path stays credential-free.
     window.localStorage.clear();
@@ -464,6 +484,64 @@ describe('data backup safety and durability', () => {
     await expect(restoreFromNativeMirrorIfEmpty()).resolves.toBe(true);
     expect(useAccountStore.getState().accounts.netease?.cookie).toBe('MUSIC_U=mirror-cookie');
     expect(useAccountStore.getState().accounts.netease?.token).toBe('mirror-token');
+  });
+
+  it('filters credentials when directly parsing a forged private-mirror snapshot unless explicitly allowed', () => {
+    const secrets = [
+      'MUSIC_U=forged-private-cookie',
+      'forged-private-token',
+      'forged-header-cookie',
+      'forged-nested-token',
+      'forged-plugin-token',
+    ];
+    const forged = buildBackup(
+      {
+        'sonra:platform-accounts': JSON.stringify({
+          netease: {
+            ...makeAccount(),
+            cookie: 'MUSIC_U=forged-private-cookie',
+            token: 'forged-private-token',
+          },
+        }),
+        'vinyl-stage:playlists': JSON.stringify([
+          makeCard({
+            tracks: [
+              makeTrack({
+                headers: { Cookie: 'forged-header-cookie', Referer: 'https://example.com/ok' },
+                rawPluginItem: {
+                  nested: { accessToken: 'forged-nested-token', title: 'safe' },
+                },
+              }),
+            ],
+          }),
+        ]),
+        'vinyl-stage:plugins': JSON.stringify([
+          makePlugin({
+            userVariables: { apiToken: 'forged-plugin-token', region: 'cn' },
+          }),
+        ]),
+      },
+      { scope: 'private-mirror', includesCredentials: true },
+    );
+
+    const parsedDefault = parseAndValidateBackup(forged);
+    expect(parsedDefault.scope).toBe('private-mirror');
+    const defaultBlob = JSON.stringify(parsedDefault.data);
+    for (const secret of secrets) {
+      expect(defaultBlob).not.toContain(secret);
+    }
+    expect(
+      JSON.parse(parsedDefault.data['sonra:platform-accounts']).netease.cookie,
+    ).toBeUndefined();
+    expect(
+      JSON.parse(parsedDefault.data['vinyl-stage:plugins'])[0].userVariables,
+    ).toEqual({ region: 'cn' });
+
+    const parsedPrivileged = parseAndValidateBackup(forged, { allowCredentials: true });
+    const privilegedBlob = JSON.stringify(parsedPrivileged.data);
+    for (const secret of secrets) {
+      expect(privilegedBlob).toContain(secret);
+    }
   });
 
   it('restores legacy native mirrors with credentials while external legacy import remains credential-free', async () => {
