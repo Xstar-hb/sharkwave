@@ -43,7 +43,7 @@ import {
 import { createGravityCalibrator } from './lib/coverFlowPhysics';
 import {
   getAutoCheckUpdateEnabled,
-  onBackupApplied,
+  BACKUP_APPLIED_EVENT,
   restoreFromNativeMirrorIfEmpty,
   setAutoCheckUpdateEnabled,
   syncBackupToNativeMirror,
@@ -81,8 +81,6 @@ import type { AlbumCard, AudioQuality, PlayMode, PlaybackSource, Track } from '.
 interface AppProps {
   initialSplashOpen?: boolean;
 }
-
-const BACKUP_APPLIED_EVENT = 'sharkwave:backup-applied';
 
 export default function App({ initialSplashOpen }: AppProps = {}) {
   const albums = useLibraryStore((s) => s.albums);
@@ -1939,15 +1937,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [setStatusMessage]);
 
-  useEffect(() => onBackupApplied(({ keys }) => {
-    const settings = readRestoredAppSettings();
-    if (keys.includes('sharkwave:autoCheckUpdate')) setAutoCheckUpdate(settings.autoCheckUpdate);
-    if (keys.includes('sharkwave:audioCacheLimitMb')) {
-      setCacheLimitMb(settings.cacheLimitMb);
-      void audioEngine.setAudioCacheLimit(settings.cacheLimitMb);
-    }
-  }), []);
-
   const scheduleMirrorBackup = useCallback(() => {
     if (mirrorBackupTimerRef.current !== null) {
       window.clearTimeout(mirrorBackupTimerRef.current);
@@ -1981,7 +1970,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return settings;
   }, []);
 
-  // External backup imports (including A's window event) refresh App-owned cached settings immediately.
+  // External backup imports refresh App-owned cached settings immediately.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleBackupApplied = () => {
