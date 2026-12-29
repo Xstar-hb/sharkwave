@@ -269,9 +269,17 @@ export const usePlayerStore = create<PlayerState>((set) => ({
 
       let nextIndex: number;
       if (state.playMode === 'shuffle' && state.queue.length > 1) {
-        nextIndex = Math.floor(Math.random() * state.queue.length);
-        if (nextIndex === state.queueIndex) {
-          nextIndex = (nextIndex + 1) % state.queue.length;
+        const current = state.queueIndex;
+        const hasValidCurrent =
+          Number.isInteger(current) && current >= 0 && current < state.queue.length;
+        if (hasValidCurrent) {
+          const candidateCount = state.queue.length - 1;
+          const rawOffset = Math.floor(Math.random() * candidateCount);
+          const offset = Math.min(candidateCount - 1, Math.max(0, rawOffset));
+          nextIndex = offset >= current ? offset + 1 : offset;
+        } else {
+          const rawIndex = Math.floor(Math.random() * state.queue.length);
+          nextIndex = Math.min(state.queue.length - 1, Math.max(0, rawIndex));
         }
       } else {
         nextIndex = (state.queueIndex + 1) % state.queue.length;
