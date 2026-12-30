@@ -131,6 +131,14 @@ function resetStores(): void {
   });
 }
 
+// jsdom Storage proxies turn instance property writes into stored strings.
+// The fallback used by newer Node versions implements these as own methods.
+function storageMethods(storage: Storage): Storage {
+  return Object.prototype.hasOwnProperty.call(storage, 'setItem')
+    ? storage
+    : Object.getPrototypeOf(storage);
+}
+
 describe('data backup safety and durability', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -762,7 +770,7 @@ describe('data backup safety and durability', () => {
     const storage = getLocalStorage();
     expect(storage).not.toBeNull();
     const originalSetItem = storage!.setItem.bind(storage);
-    const setItemSpy = vi.spyOn(storage!, 'setItem').mockImplementation((key, value) => {
+    const setItemSpy = vi.spyOn(storageMethods(storage!), 'setItem').mockImplementation((key, value) => {
       if (key === 'vinyl-stage:playlists') {
         const error = new Error('QuotaExceededError');
         error.name = 'QuotaExceededError';
@@ -827,7 +835,7 @@ describe('data backup safety and durability', () => {
 
       expect(saveJson('ok-key', { count: 1 })).toBe(true);
       const storage = getLocalStorage();
-      const setItemSpy = vi.spyOn(storage!, 'setItem').mockImplementation(() => {
+      const setItemSpy = vi.spyOn(storageMethods(storage!), 'setItem').mockImplementation(() => {
         const error = new Error('quota exceeded');
         error.name = 'QuotaExceededError';
         throw error;
@@ -996,7 +1004,7 @@ describe('data backup safety and durability', () => {
     expect(usePlayerStore.getState().quality).toBe('super');
 
     const storage = getLocalStorage()!;
-    const getItemSpy = vi.spyOn(storage, 'getItem').mockImplementation(() => {
+    const getItemSpy = vi.spyOn(storageMethods(storage), 'getItem').mockImplementation(() => {
       throw new Error('denied');
     });
     try {
