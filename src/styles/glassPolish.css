@@ -1,0 +1,273 @@
+/* SharkWave glass menu, HUD tab spring & queue reveal polish.
+ * Scoped additions only: GPU transform/opacity motion, zero-FBO local glass,
+ * safe-area/touch ergonomics and reduced-motion fallbacks. */
+
+/* =====================================================================
+ * Brand menu: safe-area placement, short landscape compaction, scrolling & touch
+ * ===================================================================== */
+.brand-menu-backdrop {
+  padding-top: max(2.75rem, var(--safe-top));
+  padding-right: max(0.625rem, var(--safe-right));
+  padding-bottom: max(0.625rem, var(--safe-bottom));
+  padding-left: max(0.625rem, var(--safe-left));
+}
+
+.brand-menu-panel {
+  max-height: calc(
+    100dvh - max(2.75rem, var(--safe-top)) - max(0.625rem, var(--safe-bottom))
+  );
+}
+
+.brand-menu-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* Long release notes remain fully readable inside their own compact scroll region */
+.brand-menu-notes {
+  max-height: 6rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.brand-menu-action {
+  min-height: 34px;
+  touch-action: manipulation;
+}
+
+.brand-menu-icon-btn {
+  min-width: 34px;
+  min-height: 34px;
+  touch-action: manipulation;
+}
+
+.brand-menu-row {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+.brand-menu-switch {
+  position: relative;
+  touch-action: manipulation;
+}
+
+.brand-menu-panel button:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.58);
+  outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+  .brand-menu-backdrop {
+    padding-top: max(3rem, var(--safe-top));
+    padding-right: max(1rem, var(--safe-right));
+    padding-bottom: max(1rem, var(--safe-bottom));
+    padding-left: max(1rem, var(--safe-left));
+  }
+
+  .brand-menu-panel {
+    max-height: calc(
+      100dvh - max(3rem, var(--safe-top)) - max(1rem, var(--safe-bottom))
+    );
+  }
+}
+
+@media (max-height: 460px) {
+  .brand-menu-backdrop {
+    padding-top: max(0.5rem, var(--safe-top));
+    padding-right: max(0.75rem, var(--safe-right));
+    padding-bottom: max(0.5rem, var(--safe-bottom));
+    padding-left: max(0.75rem, var(--safe-left));
+  }
+
+  .brand-menu-panel {
+    width: min(74vw, 430px);
+    max-height: calc(
+      100dvh - max(0.5rem, var(--safe-top)) - max(0.5rem, var(--safe-bottom))
+    );
+  }
+
+  .brand-menu-notes {
+    max-height: 3.25rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .brand-menu-action {
+    min-height: 44px;
+  }
+
+  .brand-menu-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .brand-menu-row {
+    min-height: 52px;
+  }
+
+  .brand-menu-switch::after {
+    content: '';
+    position: absolute;
+    inset: -12px -4px;
+  }
+}
+
+/* =====================================================================
+ * Top HUD four-category tabs: moving tinted local glass + interruptible spring
+ * ===================================================================== */
+.top-hud-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--top-hud-tab-gap, 0.125rem);
+  padding: var(--top-hud-tab-pad, 0.25rem);
+  isolation: isolate;
+}
+
+/* The outer pill no longer compresses as a whole; each tab springs individually */
+.top-hud-tabs.apple-glass-pill:active {
+  transform: translateZ(0);
+  transition-duration: 0ms;
+}
+
+.top-hud-tab-indicator {
+  position: absolute;
+  top: var(--top-hud-tab-pad, 0.25rem);
+  bottom: var(--top-hud-tab-pad, 0.25rem);
+  left: var(--top-hud-tab-pad, 0.25rem);
+  z-index: 0;
+  width: calc(
+    (100% - 2 * var(--top-hud-tab-pad, 0.25rem) - 3 * var(--top-hud-tab-gap, 0.125rem)) / 4
+  );
+  border-radius: 9999px;
+  pointer-events: none;
+  border: 1px solid rgba(var(--tab-tint-rgb, 212, 175, 130), 0.56);
+  background-color: rgba(var(--tab-tint-rgb, 212, 175, 130), 0.3);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 14px -4px rgba(var(--tab-tint-rgb, 212, 175, 130), 0.62);
+  transform: translate3d(
+    calc(
+      var(--tab-spring-x, 0) * 100% + var(--tab-spring-x, 0) *
+        var(--top-hud-tab-gap, 0.125rem)
+    ),
+    0,
+    0
+  );
+  transition:
+    background-color 280ms var(--apple-spring),
+    border-color 280ms var(--apple-spring),
+    box-shadow 280ms var(--apple-spring);
+  will-change: transform;
+}
+
+.top-hud-tab-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  will-change: transform;
+  transition:
+    color 220ms var(--apple-spring),
+    background-color 220ms var(--apple-spring);
+}
+
+.top-hud-tab-btn:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.58);
+  outline-offset: 2px;
+}
+
+/* Expands the vertical hit area without changing the compact visual pill */
+.top-hud-tab-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
+}
+
+/* Sustained slow-frame degradation: snap local glass and release compositor hints */
+.top-hud-tabs[data-motion-degraded='true'] .top-hud-tab-indicator,
+.top-hud-tabs[data-motion-degraded='true'] .top-hud-tab-btn {
+  transition: none !important;
+  will-change: auto;
+}
+
+@media (max-height: 460px) {
+  .top-hud-tabs {
+    --top-hud-tab-pad: 0.1875rem;
+  }
+}
+
+/* =====================================================================
+ * Queue drawer: first-screen row fade/slide entrance + touch ergonomics
+ * ===================================================================== */
+@keyframes queue-row-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--queue-row-y, 24px), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.queue-row-reveal {
+  animation: queue-row-reveal var(--queue-row-duration, 380ms)
+    cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--queue-row-delay, 0ms);
+  will-change: opacity, transform;
+}
+
+.queue-row-btn {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* =====================================================================
+ * Reduced motion: snap/skip decorative motion for all new surfaces
+ * ===================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  .brand-menu-panel,
+  .brand-menu-backdrop,
+  .queue-drawer-panel,
+  .queue-drawer-backdrop {
+    transition: none !important;
+  }
+
+  .brand-menu-action,
+  .brand-menu-row,
+  .brand-menu-icon-btn,
+  .top-hud-tab-btn {
+    transition-duration: 0.01ms !important;
+  }
+
+  .top-hud-tab-indicator {
+    transition: none !important;
+    will-change: auto;
+  }
+
+  .top-hud-tab-btn {
+    will-change: auto;
+  }
+
+  .queue-row-reveal {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    will-change: auto;
+  }
+}

@@ -15,6 +15,7 @@ import javax.crypto.spec.SecretKeySpec
 data class ResolvedNativeStream(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
+    val expiresAtMs: Long = 0L,
 )
 
 object NativeTrackResolver {
@@ -26,36 +27,56 @@ object NativeTrackResolver {
     private const val KUGOU_H5_SALT = "NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 12_000
+    private const val CLOUD_URL_TTL_MS = 15 * 60 * 1000L
 
-    fun resolve(track: NativeQueueTrack, quality: String): ResolvedNativeStream? {
+    private fun isPastDeadline(deadlineMs: Long): Boolean =
+        deadlineMs > 0L && System.currentTimeMillis() > deadlineMs
+
+    private fun isDirectUrlExpired(track: NativeQueueTrack): Boolean =
+        track.directUrlExpiresAtMs > 0L && System.currentTimeMillis() > track.directUrlExpiresAtMs
+
+    fun resolve(
+        track: NativeQueueTrack,
+        quality: String,
+        deadlineMs: Long = 0L,
+        allowDirectUrlFallback: Boolean = true,
+    ): ResolvedNativeStream? {
+        if (isPastDeadline(deadlineMs)) return null
         val existingUrl = track.directUrl.trim()
-        if (existingUrl.isNotEmpty() && track.platform != "netease" && track.platform != "qq" && track.platform != "kugou") {
-            return ResolvedNativeStream(existingUrl, track.headers)
+        val expired = isDirectUrlExpired(track)
+        val isCloud = track.platform == "netease" || track.platform == "qq" || track.platform == "kugou"
+        val canUseExisting = allowDirectUrlFallback && existingUrl.isNotEmpty() && !expired
+
+        if (!isCloud) {
+            // Non-cloud (plugin/local) tracks cannot be re-resolved natively: only use
+            // the JS pre-resolved direct URL while it is still valid.
+            return if (canUseExisting) {
+                ResolvedNativeStream(existingUrl, track.headers, track.directUrlExpiresAtMs)
+            } else {
+                null
+            }
+        }
+
+        // A retry must never fall back to the same failed direct URL, so the
+        // fallback is disabled when the caller explicitly requests it.
+        val fallback = if (canUseExisting) {
+            ResolvedNativeStream(existingUrl, track.headers, track.directUrlExpiresAtMs)
+        } else {
+            null
         }
         return when (track.platform.lowercase()) {
-            "netease" -> {
-                val resolved = resolveNetease(track, quality)
-                if (resolved != null) resolved
-                else if (existingUrl.isNotEmpty()) ResolvedNativeStream(existingUrl, track.headers)
-                else null
-            }
-            "qq" -> {
-                val resolved = resolveQq(track, quality)
-                if (resolved != null) resolved
-                else if (existingUrl.isNotEmpty()) ResolvedNativeStream(existingUrl, track.headers)
-                else null
-            }
-            "kugou" -> {
-                val resolved = resolveKuGou(track)
-                if (resolved != null) resolved
-                else if (existingUrl.isNotEmpty()) ResolvedNativeStream(existingUrl, track.headers)
-                else null
-            }
-            else -> if (existingUrl.isNotEmpty()) ResolvedNativeStream(existingUrl, track.headers) else null
+            "netease" -> resolveNetease(track, quality, deadlineMs)?.withCloudTtl() ?: fallback
+            "qq" -> resolveQq(track, quality, deadlineMs)?.withCloudTtl() ?: fallback
+            "kugou" -> resolveKuGou(track, deadlineMs)?.withCloudTtl() ?: fallback
+            else -> fallback
         }
     }
 
-    private fun resolveNetease(track: NativeQueueTrack, quality: String): ResolvedNativeStream? {
+    private fun ResolvedNativeStream.withCloudTtl(): ResolvedNativeStream =
+        if (expiresAtMs > 0L) this else copy(expiresAtMs = System.currentTimeMillis() + CLOUD_URL_TTL_MS)
+
+    private fun resolveNetease(track: NativeQueueTrack, quality: String, deadlineMs: Long): ResolvedNativeStream? {
+        if (isPastDeadline(deadlineMs)) return null
         val cleanId = track.id.removePrefix("netease:").trim()
         if (!cleanId.all { it.isDigit() } || cleanId.isEmpty()) return null
 
@@ -74,6 +95,7 @@ object NativeTrackResolver {
         val mediaHeaders = mapOf("Referer" to "https://music.163.com", "User-Agent" to NETEASE_UA)
 
         for (level in levels) {
+            if (isPastDeadline(deadlineMs)) return null
             try {
                 val payload = JSONObject().apply {
                     put("ids", "[${cleanId}]")
@@ -108,7 +130,8 @@ object NativeTrackResolver {
         return null
     }
 
-    private fun resolveQq(track: NativeQueueTrack, quality: String): ResolvedNativeStream? {
+    private fun resolveQq(track: NativeQueueTrack, quality: String, deadlineMs: Long): ResolvedNativeStream? {
+        if (isPastDeadline(deadlineMs)) return null
         val mid = track.songmid.ifBlank { track.id.removePrefix("qq:") }.trim()
         if (mid.isEmpty()) return null
 
@@ -207,7 +230,8 @@ object NativeTrackResolver {
         return null
     }
 
-    private fun resolveKuGou(track: NativeQueueTrack): ResolvedNativeStream? {
+    private fun resolveKuGou(track: NativeQueueTrack, deadlineMs: Long): ResolvedNativeStream? {
+        if (isPastDeadline(deadlineMs)) return null
         val hash = track.hash.ifBlank { track.id.removePrefix("kugou:") }.trim()
         if (hash.isEmpty()) return null
         val cookie = NativePlaybackQueueStore.getCookie("kugou")?.trim().orEmpty()
@@ -243,6 +267,7 @@ object NativeTrackResolver {
         val dfid = pairs["kg_dfid"].orEmpty().ifBlank { pairs["dfid"].orEmpty().ifBlank { "-" } }
 
         if (token.isNotEmpty() && userid.isNotEmpty()) {
+            if (isPastDeadline(deadlineMs)) return null
             try {
                 val params = sortedMapOf(
                     "clienttime" to System.currentTimeMillis().toString(),
@@ -286,6 +311,7 @@ object NativeTrackResolver {
         }
 
         // Mineradio-Kugou tracker.kugou.com cmd=26 fallback
+        if (isPastDeadline(deadlineMs)) return null
         try {
             val appid = if (pairs["appid"] == "3116") "3116" else "1005"
             val effectiveUid = userid.ifEmpty { "0" }

@@ -21,6 +21,91 @@ const PLATFORM_ALIASES: Record<string, string[]> = {
   kugou: ['kugou', '酷狗', 'kg'],
 };
 
+export interface ResolveOptions {
+  /** Total time budget (ms) across all quality tiers; exceeding it returns null. */
+  timeoutMs?: number;
+  /** Cooperative cancellation: aborting discards any in-flight/queued result. */
+  signal?: AbortSignal;
+}
+
+type ResolveCancelReason = 'timeout' | 'abort';
+
+export class ResolveCancelledError extends Error {
+  readonly reason: ResolveCancelReason;
+
+  constructor(reason: ResolveCancelReason) {
+    super(reason === 'timeout' ? 'Media resolution timed out' : 'Media resolution cancelled');
+    this.name = 'ResolveCancelledError';
+    this.reason = reason;
+  }
+}
+
+function attemptWithinBudget<T>(
+  task: () => Promise<T>,
+  remainingMs: number | undefined,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(new ResolveCancelledError('abort'));
+  }
+  const taskPromise = task();
+  if (typeof remainingMs !== 'number' && !signal) {
+    return taskPromise;
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      fn();
+    };
+
+    const onAbort = () => finish(() => reject(new ResolveCancelledError('abort')));
+
+    if (typeof remainingMs === 'number') {
+      timer = setTimeout(() => {
+        timer = undefined;
+        finish(() => reject(new ResolveCancelledError('timeout')));
+      }, Math.max(0, remainingMs));
+    }
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    taskPromise.then(
+      (value) => finish(() => resolve(value)),
+      (err) => finish(() => reject(err)),
+    );
+  });
+}
+
+/**
+ * Races a single async operation against a time budget and an abort signal.
+ * Rejects with {@link ResolveCancelledError} on timeout/abort; the underlying
+ * promise is not hard-cancelled (cooperative wait-stop only). Callers without a
+ * cancellable primitive can rely on the budget to stop waiting and proceed.
+ */
+export function withResolveBudget<T>(
+  task: () => Promise<T>,
+  options: ResolveOptions = {},
+): Promise<T> {
+  const remainingMs =
+    typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : undefined;
+  return attemptWithinBudget(task, remainingMs, options.signal);
+}
+
 function buildQualityOrder(preferred: AudioQuality): AudioQuality[] {
   const startIdx = QUALITY_FALLBACK_ORDER.indexOf(preferred);
   if (startIdx <= 0) {
@@ -398,6 +483,7 @@ export class PluginManager {
   async resolveMediaSourceWithFallback(
     track: Track,
     preferredQuality: AudioQuality = 'super',
+    options: ResolveOptions = {},
   ): Promise<ResolvedMediaSource | null> {
     const plugin = this.findPluginForTrack(track.platform);
     if (!plugin || typeof plugin.instance.getMediaSource !== 'function') {
@@ -406,10 +492,27 @@ export class PluginManager {
 
     const rawItem = toRawPluginItem(track);
     const qualities = buildQualityOrder(preferredQuality);
+    const deadlineMs =
+      typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+        ? Date.now() + options.timeoutMs
+        : undefined;
 
     for (const quality of qualities) {
+      if (options.signal?.aborted) {
+        return null;
+      }
+      if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
+        return null;
+      }
+
       try {
-        const result = await plugin.instance.getMediaSource(rawItem, quality);
+        const remainingMs =
+          deadlineMs !== undefined ? Math.max(0, deadlineMs - Date.now()) : undefined;
+        const result = await attemptWithinBudget(
+          () => plugin.instance.getMediaSource!(rawItem, quality),
+          remainingMs,
+          options.signal,
+        );
         const url = typeof result?.url === 'string' ? result.url.trim() : '';
         if (!url || !isValidHttpUrl(url)) {
           continue;
@@ -429,10 +532,15 @@ export class PluginManager {
         return {
           url,
           quality,
+          source: plugin.meta.id,
           headers: Object.keys(cleanHeaders).length > 0 ? cleanHeaders : undefined,
           userAgent: userAgentKey ? cleanHeaders[userAgentKey] : undefined,
         };
-      } catch {
+      } catch (err) {
+        if (err instanceof ResolveCancelledError) {
+          // Budget exhausted or cancelled: do not fall back further.
+          return null;
+        }
         // Safely continue falling back to the next quality tier.
       }
     }

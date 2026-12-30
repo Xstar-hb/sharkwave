@@ -24,6 +24,9 @@ export interface NativeQueueTrackPayload {
   songmid?: string;
   hash?: string;
   headers?: Record<string, string>;
+  directUrlQuality?: string;
+  directUrlSource?: string;
+  directUrlExpiresAt?: number;
 }
 
 export interface SyncPlaybackContextOptions {

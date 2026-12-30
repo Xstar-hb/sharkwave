@@ -51,6 +51,14 @@ import {
 import { getQualityLabel } from './lib/platformMeta';
 import { loadTopPlayedTracks, recordTrackPlay, type PlayStatEntry } from './lib/playStats';
 import { loadJson, onStorageError, saveJson } from './lib/storage';
+import {
+  ResolvedMediaCache,
+  RESOLVED_MEDIA_TTL_MS,
+  accountFingerprint,
+  stripCredentialHeaders,
+} from './plugins/mediaSourceCache';
+import { RecoverableRetryGuard, isReResolvableTrack, isRecoverablePlaybackError, isNativeStallMessage } from './plugins/recoverablePlayback';
+import { withResolveBudget } from './plugins/pluginManager';
 import { sharedPluginManager } from './plugins/runtime';
 import {
   cancelAutoUpdate,
@@ -77,6 +85,27 @@ import { useAccountStore } from './store/useAccountStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
 import type { AlbumCard, AudioQuality, PlayMode, PlaybackSource, Track } from './types/music';
+
+const PRE_RESOLVE_CONCURRENCY = 2;
+const PRE_RESOLVE_BUDGET_MS = 10_000;
+const RESOLVE_PLAY_BUDGET_MS = 20_000;
+
+async function runWithConcurrencyLimit<T>(
+  tasks: Array<() => Promise<T>>,
+  limit: number,
+): Promise<T[]> {
+  const results = new Array<T>(tasks.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), tasks.length) }, async () => {
+    while (cursor < tasks.length) {
+      const idx = cursor;
+      cursor += 1;
+      results[idx] = await tasks[idx]();
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 interface AppProps {
   initialSplashOpen?: boolean;
@@ -210,10 +239,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const loadedTrackIdRef = useRef<string | null>(null);
   const loadedExploreKeyRef = useRef<string | null>(null);
   const spinTimerRef = useRef<number | null>(null);
-  const resolvedMediaRef = useRef(
-    new Map<string, { url: string; headers?: Record<string, string> }>(),
-  );
-  const resolvingPluginIdsRef = useRef(new Set<string>());
+  const resolvedMediaRef = useRef(new ResolvedMediaCache());
+  const resolvingPluginIdsRef = useRef(new Map<string, number>());
+  const preResolveEpochRef = useRef(0);
+  const preResolveAbortRef = useRef<AbortController | null>(null);
+  const recoverRetryGuardRef = useRef(new RecoverableRetryGuard());
+  const resolveAbortRef = useRef<AbortController | null>(null);
+  const playIntentRef = useRef(false);
   const syncQueueActiveRef = useRef(false);
   const failedTrackIdsInSweepRef = useRef(new Set<string>());
   const consecutiveFailureCountRef = useRef(0);
@@ -499,6 +531,15 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   // Keep shared plugin manager synchronized with persisted plugin list.
   useEffect(() => {
     sharedPluginManager.loadAll(plugins);
+    // A source reload invalidates every pre-resolved temporary URL produced by
+    // the previous source set (source-isolated invalidation).
+    resolvedMediaRef.current.clear();
+    resolvingPluginIdsRef.current.clear();
+    preResolveEpochRef.current += 1;
+    preResolveAbortRef.current?.abort();
+    preResolveAbortRef.current = null;
+    resolveAbortRef.current?.abort();
+    resolveAbortRef.current = null;
   }, [plugins]);
 
   // Permanently enforce sensorLandscape orientation & default mechanical wheel feedback.
@@ -535,18 +576,32 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     if (accs.netease?.cookie) cookies.netease = accs.netease.cookie;
     if (accs.qq?.cookie) cookies.qq = accs.qq.cookie;
     if (accs.kugou?.cookie) cookies.kugou = accs.kugou.cookie;
+    const resolvedMedia = resolvedMediaRef.current.toSnapshot({
+      accountKey: accountFingerprint(accs),
+      quality: playerState.quality,
+    });
     void audioEngine.syncPlaybackContext({
       queue: playerState.queue,
       queueIndex: playerState.queueIndex,
       playMode: playerState.playMode,
       quality: playerState.quality,
       cookies,
-      resolvedMedia: resolvedMediaRef.current,
+      resolvedMedia,
     });
+  }, []);
+
+  const cancelPreResolve = useCallback(() => {
+    preResolveAbortRef.current?.abort();
+    preResolveAbortRef.current = null;
+    preResolveEpochRef.current += 1;
+    resolvingPluginIdsRef.current.clear();
   }, []);
 
   const preResolveUpcomingPluginTrack = useCallback(
     (activeId: string, q: AudioQuality) => {
+      // A queue/context change cancels the previous batch before we re-decide.
+      cancelPreResolve();
+
       const playerState = usePlayerStore.getState();
       const total = playerState.queue.length;
       if (total <= 1) return;
@@ -566,7 +621,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             item.platform !== 'kugou' &&
             item.platform !== 'local' &&
             item.platform !== 'demo' &&
-            !resolvedMediaRef.current.has(item.id) &&
+            !resolvedMediaRef.current.get(item.id, { quality: q }) &&
             !resolvingPluginIdsRef.current.has(item.id),
         );
 
@@ -591,39 +646,93 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
 
       if (candidates.length === 0) return;
-      candidates.forEach((c) => resolvingPluginIdsRef.current.add(c.id));
 
-      void Promise.allSettled(
-        candidates.map(async (item) => {
-          try {
-            const res = await sharedPluginManager.resolveMediaSourceWithFallback(item, q);
-            if (res?.url) {
-              resolvedMediaRef.current.set(item.id, {
-                url: res.url,
-                headers: res.headers,
-              });
-              return true;
-            }
-            return false;
-          } finally {
+      const controller = new AbortController();
+      preResolveAbortRef.current = controller;
+      const epoch = preResolveEpochRef.current + 1;
+      preResolveEpochRef.current = epoch;
+      const deadline = Date.now() + PRE_RESOLVE_BUDGET_MS;
+
+      candidates.forEach((c) => resolvingPluginIdsRef.current.set(c.id, epoch));
+
+      const tasks = candidates.map((item) => async () => {
+        try {
+          const res = await sharedPluginManager.resolveMediaSourceWithFallback(item, q, {
+            signal: controller.signal,
+            timeoutMs: Math.max(1, deadline - Date.now()),
+          });
+          if (controller.signal.aborted || preResolveEpochRef.current !== epoch) {
+            return false; // discard stale/expired result
+          }
+          if (res?.url) {
+            const now = Date.now();
+            resolvedMediaRef.current.set(item.id, {
+              url: res.url,
+              headers: stripCredentialHeaders(res.headers),
+              quality: q,
+              resolvedQuality: res.quality,
+              source: res.source ?? item.platform,
+              accountKey: undefined,
+              acquiredAt: now,
+              expiresAt: now + RESOLVED_MEDIA_TTL_MS,
+            });
+            return true;
+          }
+          return false;
+        } finally {
+          // Only clear the marker this batch owns; a newer batch may have re-added it.
+          if (resolvingPluginIdsRef.current.get(item.id) === epoch) {
             resolvingPluginIdsRef.current.delete(item.id);
           }
-        }),
-      ).then((results) => {
-        const anyResolved = results.some(
-          (r) => r.status === 'fulfilled' && r.value === true,
-        );
-        if (anyResolved) {
-          syncNativeQueueContext();
         }
       });
+
+      void runWithConcurrencyLimit(tasks, PRE_RESOLVE_CONCURRENCY)
+        .then((results) => {
+          if (preResolveEpochRef.current !== epoch || controller.signal.aborted) {
+            return;
+          }
+          if (results.some(Boolean)) {
+            syncNativeQueueContext();
+          }
+        })
+        .catch(() => {});
     },
-    [syncNativeQueueContext],
+    [cancelPreResolve, syncNativeQueueContext],
+  );
+
+  const storeResolvedMedia = useCallback(
+    (
+      trackId: string,
+      opts: {
+        url: string;
+        headers?: Record<string, string>;
+        quality: AudioQuality;
+        resolvedQuality?: AudioQuality;
+        source: string;
+        accountKey?: string;
+        expiresAt?: number;
+      },
+    ) => {
+      const now = Date.now();
+      resolvedMediaRef.current.set(trackId, {
+        url: opts.url,
+        headers: stripCredentialHeaders(opts.headers),
+        quality: opts.quality,
+        resolvedQuality: opts.resolvedQuality ?? opts.quality,
+        source: opts.source,
+        accountKey: opts.accountKey,
+        acquiredAt: now,
+        expiresAt: opts.expiresAt ?? now + RESOLVED_MEDIA_TTL_MS,
+      });
+    },
+    [],
   );
 
   const clearAutoSkipState = useCallback(() => {
     failedTrackIdsInSweepRef.current.clear();
     consecutiveFailureCountRef.current = 0;
+    recoverRetryGuardRef.current.clear();
     if (autoSkipTimerRef.current !== null) {
       window.clearTimeout(autoSkipTimerRef.current);
       autoSkipTimerRef.current = null;
@@ -658,6 +767,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const maxAttempts = Math.min(8, Math.max(store.queue.length, 4));
       if (consecutiveFailureCountRef.current >= maxAttempts) {
         audioEngine.stopForSwitch();
+        playIntentRef.current = false;
         store.setIsPlaying(false);
         store.setProgress(0, failedTrack.duration || 0);
         store.setStatusMessage(
@@ -723,6 +833,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
 
       audioEngine.stopForSwitch();
+      playIntentRef.current = false;
       store.setIsPlaying(false);
       store.setProgress(0, failedTrack.duration || 0);
       store.setStatusMessage(
@@ -733,7 +844,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   );
 
   const resolveAndPlayTrack = useCallback(
-    async (track: Track) => {
+    async (track: Track, resumeAtSec?: number) => {
       const requestId = playRequestIdRef.current + 1;
       playRequestIdRef.current = requestId;
       loadedTrackIdRef.current = null;
@@ -741,16 +852,50 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       // Immediately silence previous audio & drop stale native events before async resolution.
       audioEngine.stopForSwitch();
 
+      // This invocation becomes the current playback intent; a newer invocation
+      // (user switch / next / pause) aborts this one via the request id + signal.
+      resolveAbortRef.current?.abort();
+      const controller = new AbortController();
+      resolveAbortRef.current = controller;
+      const signal = controller.signal;
+      playIntentRef.current = true;
+      const deadline = Date.now() + RESOLVE_PLAY_BUDGET_MS;
+      const remainingMs = () => Math.max(1, deadline - Date.now());
+
+      const resumeIfNeeded = () => {
+        if (resumeAtSec && resumeAtSec > 0 && playRequestIdRef.current === requestId) {
+          void audioEngine.seek(resumeAtSec);
+        }
+      };
+
+      const quality = usePlayerStore.getState().quality;
+      // Re-verify the live context before acting on any in-flight resolve result:
+      // a newer switch/pause (request id + signal), a track change, a quality
+      // change, or an account change must discard the stale result.
+      const stillCurrent = (accountKey?: string) => {
+        if (playRequestIdRef.current !== requestId || signal.aborted) return false;
+        const st = usePlayerStore.getState();
+        if (st.currentTrack?.id !== track.id) return false;
+        if (st.quality !== quality) return false;
+        if (
+          accountKey !== undefined &&
+          accountFingerprint(useAccountStore.getState().accounts) !== accountKey
+        ) {
+          return false;
+        }
+        return true;
+      };
+
       if (track.url || track.localUri) {
         loadedTrackIdRef.current = track.id;
         setTopPlayed(recordTrackPlay(track));
         syncNativeQueueContext();
-        preResolveUpcomingPluginTrack(track.id, usePlayerStore.getState().quality);
+        preResolveUpcomingPluginTrack(track.id, quality);
         await audioEngine.loadAndPlay(track);
+        resumeIfNeeded();
         return;
       }
 
-      const quality = usePlayerStore.getState().quality;
       const rawItem = track.rawPluginItem as
         | { songmid?: string; mid?: string; hash?: string }
         | undefined;
@@ -764,19 +909,22 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       if (canResolveDirect) {
         const currentAccounts = useAccountStore.getState().accounts;
-        const direct = await resolveDirectPlatformTrack(
-          track,
-          currentAccounts,
-          quality,
+        const accountKey = accountFingerprint(currentAccounts);
+        const direct = await withResolveBudget(
+          () => resolveDirectPlatformTrack(track, currentAccounts, quality),
+          { timeoutMs: remainingMs(), signal },
         ).catch(() => null);
-        if (playRequestIdRef.current !== requestId) {
+        if (!stillCurrent(accountKey)) {
           return;
         }
         if (direct?.url && !direct.isTrial) {
           loadedTrackIdRef.current = track.id;
-          resolvedMediaRef.current.set(track.id, {
+          storeResolvedMedia(track.id, {
             url: direct.url,
             headers: direct.headers,
+            quality,
+            source: track.platform,
+            accountKey,
           });
           setTopPlayed(recordTrackPlay(track));
           syncNativeQueueContext();
@@ -785,21 +933,26 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             headers: direct.headers,
             quality,
           });
+          resumeIfNeeded();
           return;
         }
 
         // Cross-platform silent rescue for unplayable/grey/trial tracks
-        const rescued = await rescueTrackAcrossPlatforms(track, currentAccounts, quality).catch(
-          () => null,
-        );
-        if (playRequestIdRef.current !== requestId) {
+        const rescued = await withResolveBudget(
+          () => rescueTrackAcrossPlatforms(track, currentAccounts, quality),
+          { timeoutMs: remainingMs(), signal },
+        ).catch(() => null);
+        if (!stillCurrent(accountKey)) {
           return;
         }
         if (rescued?.url) {
           loadedTrackIdRef.current = track.id;
-          resolvedMediaRef.current.set(track.id, {
+          storeResolvedMedia(track.id, {
             url: rescued.url,
             headers: rescued.headers,
+            quality,
+            source: track.platform,
+            accountKey,
           });
           setTopPlayed(recordTrackPlay(track));
           usePlayerStore
@@ -811,14 +964,18 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             headers: rescued.headers,
             quality,
           });
+          resumeIfNeeded();
           return;
         }
 
         if (direct?.url) {
           loadedTrackIdRef.current = track.id;
-          resolvedMediaRef.current.set(track.id, {
+          storeResolvedMedia(track.id, {
             url: direct.url,
             headers: direct.headers,
+            quality,
+            source: track.platform,
+            accountKey,
           });
           setTopPlayed(recordTrackPlay(track));
           if (direct.isTrial) {
@@ -832,6 +989,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             headers: direct.headers,
             quality,
           });
+          resumeIfNeeded();
           return;
         }
       }
@@ -839,8 +997,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const resolved = await sharedPluginManager.resolveMediaSourceWithFallback(
         track,
         quality,
+        { timeoutMs: remainingMs(), signal },
       );
-      if (playRequestIdRef.current !== requestId) {
+      if (!stillCurrent()) {
         return;
       }
 
@@ -850,16 +1009,26 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
 
       loadedTrackIdRef.current = track.id;
-      resolvedMediaRef.current.set(track.id, {
+      storeResolvedMedia(track.id, {
         url: resolved.url,
         headers: resolved.headers,
+        quality,
+        resolvedQuality: resolved.quality,
+        source: resolved.source ?? track.platform,
+        accountKey: undefined,
       });
       setTopPlayed(recordTrackPlay(track));
       syncNativeQueueContext();
       preResolveUpcomingPluginTrack(track.id, quality);
       await audioEngine.loadAndPlay(track, resolved);
+      resumeIfNeeded();
     },
-    [handleUnplayableTrackAutoSkip, preResolveUpcomingPluginTrack, syncNativeQueueContext],
+    [
+      handleUnplayableTrackAutoSkip,
+      preResolveUpcomingPluginTrack,
+      storeResolvedMedia,
+      syncNativeQueueContext,
+    ],
   );
   resolveAndPlayTrackRef.current = resolveAndPlayTrack;
 
@@ -1005,6 +1174,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           }
         } else {
           playRequestIdRef.current += 1;
+          playIntentRef.current = false;
           clearAutoSkipState();
           void audioEngine.pause();
         }
@@ -1044,6 +1214,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
     } else {
       playRequestIdRef.current += 1;
+      playIntentRef.current = false;
       clearAutoSkipState();
       void audioEngine.pause();
     }
@@ -1505,8 +1676,11 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   // Keep native ExoPlayer MediaSession queue, playMode, quality & cookies synced for background playback
   useEffect(() => {
+    // Queue, account, or quality change invalidates any in-flight pre-resolve batch
+    // so old results can never be handed to native as a fresh direct URL.
+    cancelPreResolve();
     syncNativeQueueContext();
-  }, [accounts, playMode, quality, queue, queueIndex, syncNativeQueueContext]);
+  }, [accounts, cancelPreResolve, playMode, quality, queue, queueIndex, syncNativeQueueContext]);
 
   // Sync audioEngine events into Zustand player store + recover state when returning or recreating from background.
   useEffect(() => {
@@ -1540,9 +1714,31 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       tracksById: Map<string, Track>,
     ): Track => {
       if (payload.directUrl) {
-        resolvedMediaRef.current.set(payload.id, {
+        const st = usePlayerStore.getState();
+        const platform = payload.platform || 'local';
+        const cloud = platform === 'netease' || platform === 'qq' || platform === 'kugou';
+        const nativeQuality = payload.directUrlQuality;
+        const quality: AudioQuality =
+          nativeQuality === 'super' ||
+          nativeQuality === 'high' ||
+          nativeQuality === 'standard' ||
+          nativeQuality === 'low'
+            ? nativeQuality
+            : st.quality;
+        const expiresAt =
+          typeof payload.directUrlExpiresAt === 'number' &&
+          Number.isFinite(payload.directUrlExpiresAt) &&
+          payload.directUrlExpiresAt > 0
+            ? payload.directUrlExpiresAt
+            : Number.POSITIVE_INFINITY;
+        storeResolvedMedia(payload.id, {
           url: payload.directUrl,
           headers: payload.headers,
+          quality,
+          resolvedQuality: quality,
+          source: payload.directUrlSource || platform,
+          accountKey: cloud ? accountFingerprint(useAccountStore.getState().accounts) : undefined,
+          expiresAt,
         });
       }
       const existing = tracksById.get(payload.id);
@@ -1704,6 +1900,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const store = usePlayerStore.getState();
       if (store.sleepTimerMode === 'end-of-album' && store.queueIndex >= store.queue.length - 1) {
         store.clearSleepTimer();
+        playIntentRef.current = false;
         store.setIsPlaying(false);
         void audioEngine.pause();
         void audioEngine.setPlaybackVolume(1);
@@ -1728,8 +1925,34 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         store.setStatusMessage(msg);
         return;
       }
+
+      // On Android the native service owns playback-error recovery (its own
+      // one-shot retry + bounded skip). The foreground must not double-retry or
+      // double-skip; it only surfaces the terminal stall so recovery is not stolen.
+      if (isNativeAndroid()) {
+        if (isNativeStallMessage(msg)) {
+          store.setStatusMessage(msg);
+        }
+        return;
+      }
+
       const activeTrack = store.currentTrack;
-      if (activeTrack && loadedTrackIdRef.current === activeTrack.id && store.isPlaying) {
+      const isLoaded = activeTrack != null && loadedTrackIdRef.current === activeTrack.id;
+      // The audio engine emits stateChange(false) before the error, so use the
+      // playback intent (not store.isPlaying) to decide whether a retry is legal.
+      if (isLoaded && playIntentRef.current && isRecoverablePlaybackError(msg)) {
+        // Recoverable stream/expiry error: re-resolve the current track once and
+        // resume real progress, guarded by the request id so a newer switch/pause wins.
+        if (
+          isReResolvableTrack(activeTrack) &&
+          recoverRetryGuardRef.current.canRetry(activeTrack.id)
+        ) {
+          recoverRetryGuardRef.current.markRetried(activeTrack.id);
+          void resolveAndPlayTrack(activeTrack, store.currentTime);
+          return;
+        }
+      }
+      if (isLoaded && playIntentRef.current) {
         handleUnplayableTrackAutoSkip(activeTrack, `「${activeTrack.title}」无法播放，已自动切换下一首`);
         return;
       }
@@ -1766,6 +1989,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     isNonPlaybackPolicyError,
     preResolveUpcomingPluginTrack,
     resolveAndPlayTrack,
+    storeResolvedMedia,
   ]);
 
   // Auto-enter minimalist immersive mode after 5s of inactivity during CoverFlow playback
@@ -2236,6 +2460,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       if (event.mode === 'end-of-album') {
         if (store.sleepTimerMode !== 'end-of-album') return;
         playRequestIdRef.current += 1;
+        playIntentRef.current = false;
         store.clearSleepTimer();
         store.setIsPlaying(false);
         void audioEngine.setPlaybackVolume(1);
@@ -2252,6 +2477,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         return;
       }
       playRequestIdRef.current += 1;
+      playIntentRef.current = false;
       store.clearSleepTimer();
       store.setIsPlaying(false);
       void audioEngine.setPlaybackVolume(1);
@@ -2304,6 +2530,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const remainMs = sleepTimerEndAt - Date.now();
       if (remainMs <= 0) {
         playRequestIdRef.current += 1;
+        playIntentRef.current = false;
         clearSleepTimer();
         setSleepTimerRemainLabel(null);
         usePlayerStore.getState().setIsPlaying(false);

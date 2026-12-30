@@ -1,6 +1,26 @@
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { Compass, LayoutGrid, RefreshCw, Search, Shuffle } from 'lucide-react';
 import type { ColorBucketId, StageTab } from '../../types/music';
+import { getCachedArtworkDominantColor } from '../../lib/artworkColor';
+import { buildTopHudTabTint } from '../../lib/topHudAccent';
+import {
+  TAB_INDICATOR_SPRING_CONFIG,
+  TAB_SPRING_CONFIG,
+  getTabScaleTarget,
+} from '../../lib/springPhysics';
+import { useSpringValue } from '../../lib/useSpringValue';
+import { usePrefersReducedMotion } from '../../lib/motionPreference';
+import { useMotionDegraded } from '../../lib/motionDegrade';
+import { useLibraryStore } from '../../store/useLibraryStore';
+import { usePlayerStore } from '../../store/usePlayerStore';
 import { ColorPaletteBar } from '../stage/ColorPaletteBar';
+import '../../styles/glassPolish.css';
 
 interface TopHudBarProps {
   activeTab: StageTab;
@@ -20,6 +40,8 @@ interface TopHudBarProps {
   onOpenSearch: () => void;
   onRefresh: () => void;
   onOpenBrandMenu?: () => void;
+  /** Optional override; otherwise derives from the active cover without touching the stage. */
+  coverColor?: string;
 }
 
 const STAGE_TABS: Array<{ id: StageTab; label: string }> = [
@@ -28,6 +50,64 @@ const STAGE_TABS: Array<{ id: StageTab; label: string }> = [
   { id: 'palette', label: '色盘' },
   { id: 'explore', label: '探索' },
 ];
+
+interface TopHudTabButtonProps {
+  tab: { id: StageTab; label: string };
+  selected: boolean;
+  pressed: boolean;
+  reducedMotion: boolean;
+  onPressStart: (id: StageTab) => void;
+  onPressEnd: (id: StageTab) => void;
+  onSelect: (id: StageTab) => void;
+}
+
+const TopHudTabButton = memo(function TopHudTabButton({
+  tab,
+  selected,
+  pressed,
+  reducedMotion,
+  onPressStart,
+  onPressEnd,
+  onSelect,
+}: TopHudTabButtonProps) {
+  const targetScale = getTabScaleTarget(selected, pressed);
+  const scale = useSpringValue(targetScale, TAB_SPRING_CONFIG, reducedMotion);
+
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      data-testid={`top-hud-tab-${tab.id}`}
+      data-selected={selected ? 'true' : 'false'}
+      data-pressed={pressed ? 'true' : 'false'}
+      onPointerDown={() => onPressStart(tab.id)}
+      onPointerUp={() => onPressEnd(tab.id)}
+      onPointerCancel={() => onPressEnd(tab.id)}
+      onPointerLeave={() => onPressEnd(tab.id)}
+      onLostPointerCapture={() => onPressEnd(tab.id)}
+      onKeyDown={(event) => {
+        if (event.key === ' ' || event.key === 'Enter') {
+          onPressStart(tab.id);
+        }
+      }}
+      onKeyUp={(event) => {
+        if (event.key === ' ' || event.key === 'Enter') {
+          onPressEnd(tab.id);
+        }
+      }}
+      onBlur={() => onPressEnd(tab.id)}
+      onClick={() => onSelect(tab.id)}
+      style={{ transform: `scale(${scale.toFixed(4)})` }}
+      className={[
+        'top-hud-tab-btn rounded-full px-3.5 py-1 text-[12px] font-medium tracking-wide whitespace-nowrap',
+        selected ? 'text-white' : 'text-white/68 hover:text-white/95',
+      ].join(' ')}
+    >
+      {tab.label}
+    </button>
+  );
+});
 
 export function TopHudBar({
   activeTab,
@@ -47,7 +127,74 @@ export function TopHudBar({
   onOpenSearch,
   onRefresh,
   onOpenBrandMenu,
+  coverColor,
 }: TopHudBarProps) {
+  const reducedMotion = usePrefersReducedMotion();
+  const motionDegraded = useMotionDegraded();
+  const motionReduced = reducedMotion || motionDegraded;
+  const selectedIndex = Math.max(
+    0,
+    STAGE_TABS.findIndex((tab) => tab.id === activeTab),
+  );
+  const selectedTab = STAGE_TABS[selectedIndex] ?? STAGE_TABS[0];
+  const indicatorX = useSpringValue(
+    selectedIndex,
+    TAB_INDICATOR_SPRING_CONFIG,
+    motionReduced,
+  );
+
+  // Subscribe only to stable slices; recomputing the visible-card list is memoized
+  // so spring animation re-renders never walk a large library every frame.
+  const storeAlbums = useLibraryStore((state) => state.albums);
+  const storePlaylists = useLibraryStore((state) => state.playlists);
+  const storeExploreCards = useLibraryStore((state) => state.exploreCards);
+  const storePlugins = useLibraryStore((state) => state.plugins);
+  const storeActiveTab = useLibraryStore((state) => state.activeTab);
+  const storeSourceScope = useLibraryStore((state) => state.sourceScope);
+  const storeColorFilter = useLibraryStore((state) => state.colorFilter);
+  const storeActiveIndex = useLibraryStore((state) => state.activeIndex);
+  const getVisibleCards = useLibraryStore((state) => state.getVisibleCards);
+
+  const libraryCoverColor = useMemo(() => {
+    const cards = getVisibleCards();
+    if (cards.length === 0) return '';
+    const index = Math.min(Math.max(0, storeActiveIndex), cards.length - 1);
+    const card = cards[index];
+    if (!card) return '';
+    // Reuse the shared artwork color cache populated by the stage before falling back.
+    return getCachedArtworkDominantColor(card.artwork) || card.dominantColor || '';
+  }, [
+    getVisibleCards,
+    storeAlbums,
+    storePlaylists,
+    storeExploreCards,
+    storePlugins,
+    storeActiveTab,
+    storeSourceScope,
+    storeColorFilter,
+    storeActiveIndex,
+  ]);
+
+  const trackArtwork = usePlayerStore((state) => state.currentTrack?.artwork ?? '');
+  const trackDominantColor = usePlayerStore((state) => state.currentTrack?.dominantColor ?? '');
+  const trackCoverColor = useMemo(
+    () => getCachedArtworkDominantColor(trackArtwork) || trackDominantColor,
+    [trackArtwork, trackDominantColor],
+  );
+
+  const rawCoverColor = coverColor?.trim() || libraryCoverColor || trackCoverColor;
+  const tint = useMemo(
+    () => buildTopHudTabTint(rawCoverColor, selectedTab.id),
+    [rawCoverColor, selectedTab.id],
+  );
+
+  const [pressedTabId, setPressedTabId] = useState<StageTab | null>(null);
+  const handlePressStart = useCallback((id: StageTab) => setPressedTabId(id), []);
+  const handlePressEnd = useCallback(
+    (id: StageTab) => setPressedTabId((current) => (current === id ? null : current)),
+    [],
+  );
+
   return (
     <header
       data-immersive-hidden={immersiveHidden ? 'true' : 'false'}
@@ -90,31 +237,40 @@ export function TopHudBar({
           <div
             role="tablist"
             aria-label="内容分类"
+            data-testid="top-hud-tabs"
+            data-active-index={selectedIndex}
+            data-tint-rgb={tint.rgb}
+            data-motion-degraded={motionDegraded ? 'true' : 'false'}
+            data-motion-reduced={motionReduced ? 'true' : 'false'}
+            style={
+              {
+                '--tab-tint-rgb': tint.rgb,
+                '--tab-spring-x': indicatorX.toFixed(4),
+              } as CSSProperties
+            }
             className={[
-              'apple-glass-pill top-hud-tabs flex items-center gap-0.5 rounded-full p-1',
+              'apple-glass-pill top-hud-tabs rounded-full',
               immersiveHidden ? 'pointer-events-none' : 'pointer-events-auto',
             ].join(' ')}
           >
-            {STAGE_TABS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => onTabChange(tab.id)}
-                  className={[
-                    'top-hud-tab-btn rounded-full px-3.5 py-1 text-[12px] font-medium tracking-wide whitespace-nowrap transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                    selected
-                      ? 'apple-glass-segment-active text-white'
-                      : 'text-white/62 hover:text-white/92',
-                  ].join(' ')}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+            <span
+              aria-hidden="true"
+              data-testid="top-hud-tab-indicator"
+              data-spring-x={indicatorX.toFixed(4)}
+              className="top-hud-tab-indicator"
+            />
+            {STAGE_TABS.map((tab) => (
+              <TopHudTabButton
+                key={tab.id}
+                tab={tab}
+                selected={activeTab === tab.id}
+                pressed={pressedTabId === tab.id}
+                reducedMotion={motionReduced}
+                onPressStart={handlePressStart}
+                onPressEnd={handlePressEnd}
+                onSelect={onTabChange}
+              />
+            ))}
           </div>
 
           <div

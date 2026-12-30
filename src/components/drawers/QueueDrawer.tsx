@@ -1,10 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { Disc3, RefreshCw, X } from 'lucide-react';
 import { formatTime, getPlatformMeta } from '../../lib/platformMeta';
+import { usePrefersReducedMotion } from '../../lib/motionPreference';
+import { useMotionDegraded } from '../../lib/motionDegrade';
+import {
+  QUEUE_REVEAL_VIEW_ID,
+  QUEUE_REVEAL_DURATION_MS,
+  QUEUE_REVEAL_MAX_INDEX,
+  QUEUE_REVEAL_TRANSLATE_Y_PX,
+  claimQueueReveal,
+  getQueueRevealDelayMs,
+  getQueueRevealContentKey,
+  getQueueRevealTotalDurationMs,
+  hasPlayedQueueReveal,
+} from '../../lib/queueReveal';
 import { useSpatialTransition } from '../../lib/useSpatialTransition';
 import { resyncPlaylist } from '../../plugins/playlistSync';
 import { sharedPluginManager } from '../../plugins/runtime';
 import type { AlbumCard, Track } from '../../types/music';
+import '../../styles/glassPolish.css';
 
 interface QueueDrawerProps {
   open: boolean;
@@ -30,17 +44,68 @@ export function QueueDrawer({
   onStatusMessage,
 }: QueueDrawerProps) {
   const [resyncing, setResyncing] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
+  const motionDegraded = useMotionDegraded();
+  const reduceMotion = reducedMotion || motionDegraded;
   const spatial = useSpatialTransition(
     open,
     '[data-testid="stage-queue-trigger"], [data-testid="dock-queue-trigger"]',
     'br',
   );
 
+  const displayTracks = queue.length > 0 ? queue : card?.tracks ?? [];
+  const hasContent = displayTracks.length > 0;
+  const viewId = hasContent ? QUEUE_REVEAL_VIEW_ID : null;
+  const contentKey = hasContent
+    ? getQueueRevealContentKey(card?.id ?? null, displayTracks)
+    : '';
+  const [revealKey, setRevealKey] = useState<string | null>(null);
+
+  // Claim the one-shot reveal only after real content exists and only for a committed view.
+  // The stable page-session view id fires once: empty/loading never consumes it, and
+  // remounts/StrictMode/view switches/refresh/rapid reopen never replay. A reduced-motion
+  // first content view displays immediately and still marks the view seen so turning
+  // reduced motion off later cannot trigger a sudden replay.
+  useLayoutEffect(() => {
+    if (!open) {
+      if (revealKey !== null) setRevealKey(null);
+      return;
+    }
+    if (!hasContent || !viewId) {
+      if (revealKey !== null) setRevealKey(null);
+      return;
+    }
+    if (!hasPlayedQueueReveal(viewId)) {
+      claimQueueReveal(viewId);
+      if (!reduceMotion) {
+        setRevealKey(contentKey);
+      }
+      return;
+    }
+    if (reduceMotion) {
+      if (revealKey !== null) setRevealKey(null);
+      return;
+    }
+    if (revealKey !== null && revealKey !== contentKey) {
+      setRevealKey(null);
+    }
+  }, [open, hasContent, viewId, contentKey, reduceMotion, revealKey]);
+
+  // Release the will-change/animation class once the first-screen stagger finishes.
+  useEffect(() => {
+    if (!revealKey) return;
+    const timer = window.setTimeout(() => {
+      setRevealKey((current) => (current === revealKey ? null : current));
+    }, getQueueRevealTotalDurationMs() + 60);
+    return () => window.clearTimeout(timer);
+  }, [revealKey]);
+
   if (!spatial.shouldRender) {
     return null;
   }
 
-  const displayTracks = queue.length > 0 ? queue : card?.tracks ?? [];
+  const animatingRows =
+    open && !reduceMotion && revealKey !== null && revealKey === contentKey;
   const canResync = Boolean(card?.sourceUrl);
   const platformMeta = card ? getPlatformMeta(card.platform) : null;
 
@@ -62,7 +127,7 @@ export function QueueDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-end bg-black/42 p-2.5 pb-[max(3.2rem,calc(var(--safe-bottom)+2.6rem))] pr-[max(1rem,var(--safe-right))]"
+      className="queue-drawer-backdrop fixed inset-0 z-[70] flex items-end justify-end bg-black/42 p-2.5 pb-[max(3.2rem,calc(var(--safe-bottom)+2.6rem))] pr-[max(1rem,var(--safe-right))]"
       style={spatial.backdropStyle}
       onClick={onClose}
     >
@@ -73,7 +138,7 @@ export function QueueDrawer({
         aria-modal="true"
         aria-label="播放队列"
         onClick={(e) => e.stopPropagation()}
-        className="apple-glass-panel flex max-h-[min(78dvh,380px)] w-[min(82vw,304px)] flex-col overflow-hidden rounded-[22px] text-[#f5f5f7]"
+        className="apple-glass-panel queue-drawer-panel flex max-h-[min(78dvh,380px)] w-[min(82vw,304px)] flex-col overflow-hidden rounded-[22px] text-[#f5f5f7]"
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2.5">
           <div className="min-w-0">
@@ -127,13 +192,27 @@ export function QueueDrawer({
             <ul className="flex flex-col gap-1">
               {displayTracks.map((track, idx) => {
                 const isCurrent = currentTrack?.id === track.id;
+                const shouldAnimateRow = animatingRows && idx <= QUEUE_REVEAL_MAX_INDEX;
+                const rowStyle = shouldAnimateRow
+                  ? ({
+                      '--queue-row-delay': `${getQueueRevealDelayMs(idx)}ms`,
+                      '--queue-row-duration': `${QUEUE_REVEAL_DURATION_MS}ms`,
+                      '--queue-row-y': `${QUEUE_REVEAL_TRANSLATE_Y_PX}px`,
+                    } as CSSProperties)
+                  : undefined;
                 return (
-                  <li key={`${track.id}-${idx}`}>
+                  <li
+                    key={`${track.id}-${idx}`}
+                    data-testid={`queue-row-${idx}`}
+                    data-queue-reveal={shouldAnimateRow ? 'active' : 'none'}
+                    className={shouldAnimateRow ? 'queue-row-reveal' : undefined}
+                    style={rowStyle}
+                  >
                     <button
                       type="button"
                       onClick={() => onSelectTrack(track, displayTracks, idx)}
                       className={[
-                        'flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left transition-colors',
+                        'queue-row-btn flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left transition-colors',
                         isCurrent
                           ? 'border border-white/18 bg-white/14 text-white'
                           : 'border border-transparent text-white/78 hover:bg-white/[0.07] hover:text-white',

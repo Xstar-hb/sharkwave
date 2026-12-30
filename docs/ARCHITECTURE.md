@@ -1,8 +1,8 @@
 # SharkWave · 技术架构
 
-> v0.9.10 · 前端与 Android 原生队列分别处理随机历史和定时停止。同步结果按账号隔离，备份导入先校验再写入。
+> v0.9.11 · 开放曲库通过公开接口匿名获取元数据并按许可与可信直链过滤，搜索按来源隔离并保留同词结果，仅在账号或全局音源范围切换时清空，播放预解析受等待预算与并发限制且临时地址同步到原生队列。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.10.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.11.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 一次播放经过哪些模块
@@ -12,12 +12,28 @@
 3. [音频引擎与原生桥](../src/audio) 连接前端与 Android。React 19、TypeScript、Vite 6 负责界面构建，Capacitor 6 同步 Web 资源。
 4. [Android 源码](../android/app/src/main/java/com/sonra/app) 中 VinylAudioPlugin 连接原生播放，VinylMediaService 使用 Media3 管理播放服务。NativePlaybackQueueStore 保存队列，NativeTrackResolver 处理曲目解析。应用 ID 为 com.sharkwave.app。
 
+## 开放曲库与搜索状态
+
+[commonsAudioService.ts](../src/services/commonsAudioService.ts) 通过 Wikimedia Commons 官方 Action API 匿名查询音频元数据。浏览器和 WebView 中使用独立 fetch，以 `origin=*` 获取匿名 CORS，携带 `credentials: 'omit'`、`Api-User-Agent` 与 `AbortSignal`。请求不读取账号或插件设置，也不发送 Cookie 或授权头。响应按字段白名单校验许可，只接受明确 CC0 或公有领域且无冲突的录音。随后校验 `https://upload.wikimedia.org` 音频直链与媒体类型，并移除元数据中的 HTML。开放曲库曲目不写入音质字段，舞台音质按钮只显示当前设置偏好。
+
+[SearchOverlay.tsx](../src/components/drawers/SearchOverlay.tsx) 为开放曲库、三平台与插件分别保存查询词、状态和结果。默认「全部」并行启动。单筛或重试只请求当前来源。本地筛选和 `local scope` 不向外发送关键词。指定平台或插件 `sourceScope` 只查询对应来源。切换搜索筛选会保留同一关键词已完成的来源结果。账号切换、退出登录或全局音源范围变化会清空旧结果并中止在途等待。开放曲库取消时通过 `AbortSignal` 中止底层 fetch。三平台与插件服务没有中止接口，取消或超时只会停止等待并丢弃迟到的响应。平台与插件请求设有 6 秒截止和定时器清理。测试环境未替换 fetch 时可回退共享请求桥接层，生产路径保持浏览器直连。
+
+## 播放解析与队列
+
+前台播放会执行音质回退。预解析受等待预算限制，插件最多预看后续 5 项，同一批最多 2 个并发。切换播放请求后会丢弃失效结果，避免旧请求覆盖当前曲目。
+
+临时播放地址会记录时效、请求、回退音质与来源，并桥接到原生队列。部分可恢复错误会进行有限次重新解析并尝试续播。原生层只能独立重新解析内置平台，插件仍依赖前端脚本。后台播放地址失效时可能跳过或停止播放。部分旧接口无法真正取消底层网络请求，取消操作只会停止等待。尚未进行 Android 真机息屏和锁屏验证。
+
 ## 按问题查找
 
 | 现象 | 优先核对 |
 |---|---|
 | 后台切歌后封面与声音不同步 | 原生服务的当前曲目、桥接事件和前端状态恢复顺序 |
 | 只有某一音源失败 | [平台适配层](../src/services/platforms)、账号状态和曲目可用性 |
+| 开放曲库无结果或报错 | [commonsAudioService.ts](../src/services/commonsAudioService.ts) 的许可白名单、媒体类型、可信直链与上游状态 |
+| 搜索来源串扰或旧结果残留 | [SearchOverlay.tsx](../src/components/drawers/SearchOverlay.tsx) 的筛选保留规则、账号/全局范围清理与请求序号 |
+| 切歌后旧结果覆盖或后台续播失败 | [音频引擎与原生桥](../src/audio) 的预解析预算、临时地址同步、原生重解边界与失败处理 |
+| 顶部主导航、菜单或播放队列动效异常 | [组件目录](../src/components) 中的动效分支、减少动态和连续慢帧判断 |
 | 导入后设置未刷新 | [备份逻辑](../src/lib/dataBackup.ts)、[本地存储](../src/lib/storage.ts) 和运行中状态 |
 | 滑动或封面异常 | [舞台组件](../src/components/stage)、[唱片架物理计算](../src/lib/coverFlowPhysics.ts) 与封面缓存 |
 

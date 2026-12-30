@@ -41,6 +41,39 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/** Fixed terminal stall prefix the foreground recognizes; never echoes a raw URL. */
+internal const val CONSECUTIVE_STALL_MESSAGE = "后台播放连续异常，请检查网络或重新登录音源"
+
+internal fun isRecoverableErrorCode(code: Int): Boolean =
+    when (code) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        else -> false
+    }
+
+/**
+ * Whether an in-flight advance may commit on the main thread.
+ *
+ * - `autoEnded` = true (natural end / error skip): commit only while playback is
+ *   still desired; a pause during the async resolve must block the auto skip.
+ * - `autoEnded` = false (manual next/prev): commit when the action was started
+ *   while already paused (explicit user intent) or while still playing, and block
+ *   only when the user newly paused after starting the switch.
+ */
+internal fun shouldCommitAdvance(
+    autoEnded: Boolean,
+    wasPlayingAtStart: Boolean,
+    nowPlaying: Boolean,
+): Boolean =
+    if (autoEnded) {
+        nowPlaying
+    } else {
+        !(wasPlayingAtStart && !nowPlaying)
+    }
+
 @OptIn(UnstableApi::class)
 class VinylMediaService : MediaSessionService() {
 
@@ -48,6 +81,7 @@ class VinylMediaService : MediaSessionService() {
     private val resolverExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val transitionEpoch = AtomicLong(0L)
     private val consecutiveErrors = AtomicInteger(0)
+    private val retriedTrackIds = LinkedHashSet<String>()
     @Volatile
     private var serviceDestroyed = false
 
@@ -211,13 +245,27 @@ class VinylMediaService : MediaSessionService() {
             fadeStartMs = 0L
             player?.volume = userMasterVolume
             if (serviceDestroyed || !NativePlaybackQueueStore.hasQueue()) return
+
+            val current = NativePlaybackQueueStore.currentTrack()
+            // Only recoverable (network/HTTP/timeout) errors are retried; decode and
+            // format errors are permanent for a stream and go straight to the bounded
+            // skip path. The retry is also limited to natively re-resolvable (cloud)
+            // tracks and to a single attempt per track.
+            if (
+                current != null &&
+                isRecoverablePlaybackError(error) &&
+                isNativelyReResolvable(current) &&
+                markRetried(current.id)
+            ) {
+                retryCurrentTrackNative(current)
+                return
+            }
+
             if (consecutiveErrors.incrementAndGet() <= MAX_BG_ERROR_SKIPS) {
                 advanceAndPlayNative(direction = 1, autoEnded = true)
             } else {
                 player?.playWhenReady = false
-                NativePlaybackQueueStore.notifyQueueStalled(
-                    error.localizedMessage ?: "后台播放连续异常，请检查网络或重新登录音源",
-                )
+                NativePlaybackQueueStore.notifyQueueStalled(CONSECUTIVE_STALL_MESSAGE)
             }
         }
     }
@@ -603,6 +651,8 @@ class VinylMediaService : MediaSessionService() {
         if (rawUrl.isEmpty()) return false
         transitionEpoch.incrementAndGet()
         consecutiveErrors.set(0)
+        // A fresh foreground play resets the one-shot retry budget for all tracks.
+        retriedTrackIds.clear()
 
         val trackId = args.getString(EXTRA_TRACK_ID)?.trim()
         NativePlaybackQueueStore.markCurrentPlayingByUrlOrId(trackId, rawUrl)
@@ -718,6 +768,109 @@ class VinylMediaService : MediaSessionService() {
         }
     }
 
+    private fun isNativelyReResolvable(track: NativeQueueTrack): Boolean =
+        track.platform.lowercase() in NATIVE_RESOLVABLE_PLATFORMS
+
+    private fun isRecoverablePlaybackError(error: PlaybackException): Boolean =
+        isRecoverableErrorCode(error.errorCode)
+
+    private fun markRetried(trackId: String): Boolean {
+        if (!retriedTrackIds.add(trackId)) return false
+        while (retriedTrackIds.size > MAX_RETRY_TRACKS) {
+            val iterator = retriedTrackIds.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+        return true
+    }
+
+    private fun acquireBgWakeLock(): PowerManager.WakeLock? = try {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sharkwave:bg-advance")?.apply {
+            setReferenceCounted(false)
+            acquire(BG_ADVANCE_WAKELOCK_MS)
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun releaseBgWakeLock(wakeLock: PowerManager.WakeLock?) {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock.release()
+            }
+        } catch (_: Exception) {
+            // Ignore wakeLock release errors
+        }
+    }
+
+    private fun retryCurrentTrackNative(track: NativeQueueTrack) {
+        val index = NativePlaybackQueueStore.getCurrentIndex()
+        val resumeMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val epoch = transitionEpoch.incrementAndGet()
+        val quality = NativePlaybackQueueStore.getQuality()
+        val contextVersion = NativePlaybackQueueStore.getContextVersion()
+        val deadlineMs = System.currentTimeMillis() + BG_RESOLVE_BUDGET_MS
+        val wakeLock = acquireBgWakeLock()
+
+        resolverExecutor.execute {
+            try {
+                // Never fall back to the same direct URL that just failed: disable the
+                // existing-url fallback so the retry only replays a fresh resolution.
+                val resolved = NativeTrackResolver.resolve(
+                    track,
+                    quality,
+                    deadlineMs,
+                    allowDirectUrlFallback = false,
+                )
+                if (serviceDestroyed || transitionEpoch.get() != epoch) return@execute
+                if (resolved != null && System.currentTimeMillis() <= deadlineMs) {
+                    mainHandler.post {
+                        // Guard against user pause, queue/account/quality change, and
+                        // sleep-timer expiry while the re-resolution was in flight.
+                        if (serviceDestroyed || transitionEpoch.get() != epoch) return@post
+                        if (NativePlaybackQueueStore.getContextVersion() != contextVersion) return@post
+                        if (NativePlaybackQueueStore.currentTrack()?.id != track.id) return@post
+                        if (player?.playWhenReady != true) return@post
+
+                        NativePlaybackQueueStore.commitActiveTrack(
+                            index,
+                            resolved.url,
+                            resolved.headers,
+                            resolved.expiresAtMs,
+                        )
+                        playResolvedStreamOnMain(
+                            title = track.title,
+                            artist = track.artist,
+                            album = track.album,
+                            artwork = track.artwork,
+                            rawUrl = resolved.url,
+                            headersMap = resolved.headers,
+                            trackId = track.id,
+                        )
+                        if (resumeMs > 0L) {
+                            player?.seekTo(resumeMs)
+                        }
+                    }
+                } else {
+                    mainHandler.post {
+                        // Reuse the same validity gates as the success branch so a pause
+                        // or context change during the failed re-resolve cannot skip.
+                        if (serviceDestroyed || transitionEpoch.get() != epoch) return@post
+                        if (NativePlaybackQueueStore.getContextVersion() != contextVersion) return@post
+                        if (NativePlaybackQueueStore.currentTrack()?.id != track.id) return@post
+                        if (player?.playWhenReady != true) return@post
+                        advanceAndPlayNative(direction = 1, autoEnded = true)
+                    }
+                }
+            } finally {
+                releaseBgWakeLock(wakeLock)
+            }
+        }
+    }
+
     private fun advanceAndPlayNative(direction: Int, autoEnded: Boolean): Boolean {
         val epoch = transitionEpoch.incrementAndGet()
         val candidates = NativePlaybackQueueStore.computeTargetIndices(
@@ -728,27 +881,53 @@ class VinylMediaService : MediaSessionService() {
         if (candidates.isEmpty()) return false
 
         val quality = NativePlaybackQueueStore.getQuality()
-        val wakeLock = try {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sharkwave:bg-advance")?.apply {
-                setReferenceCounted(false)
-                acquire(BG_ADVANCE_WAKELOCK_MS)
-            }
-        } catch (_: Exception) {
-            null
-        }
+        // Total time budget across all candidates so a slow source cannot occupy the
+        // single-threaded resolver past the background-advance wake lock window.
+        val contextVersion = NativePlaybackQueueStore.getContextVersion()
+        val deadlineMs = System.currentTimeMillis() + BG_RESOLVE_BUDGET_MS
+        val wasPlayingAtStart = player?.playWhenReady == true
+        val wakeLock = acquireBgWakeLock()
 
         resolverExecutor.execute {
+            var timedOut = false
             try {
                 for (idx in candidates) {
                     if (serviceDestroyed || transitionEpoch.get() != epoch) return@execute
+                    if (System.currentTimeMillis() > deadlineMs) {
+                        timedOut = true
+                        break
+                    }
                     val track = NativePlaybackQueueStore.trackAt(idx) ?: continue
-                    val resolved = NativeTrackResolver.resolve(track, quality) ?: continue
+                    val resolved = NativeTrackResolver.resolve(track, quality, deadlineMs)
+                    // Post-return validation: re-check epoch + deadline after the await.
                     if (serviceDestroyed || transitionEpoch.get() != epoch) return@execute
+                    if (System.currentTimeMillis() > deadlineMs) {
+                        timedOut = true
+                        break
+                    }
+                    if (resolved == null) continue
 
                     mainHandler.post {
                         if (serviceDestroyed || transitionEpoch.get() != epoch) return@post
-                        NativePlaybackQueueStore.commitActiveTrack(idx, resolved.url, resolved.headers)
+                        if (System.currentTimeMillis() > deadlineMs) {
+                            NativePlaybackQueueStore.notifyQueueStalled("后台解析超时，请打开应用或检查网络")
+                            return@post
+                        }
+                        // Re-verify pause, queue context and index before committing so a
+                        // user pause or a switch during the async resolution wins. Manual
+                        // next/prev initiated while paused must still commit.
+                        if (!shouldCommitAdvance(autoEnded, wasPlayingAtStart, player?.playWhenReady == true)) {
+                            return@post
+                        }
+                        if (NativePlaybackQueueStore.getContextVersion() != contextVersion) return@post
+                        if (NativePlaybackQueueStore.trackAt(idx)?.id != track.id) return@post
+
+                        NativePlaybackQueueStore.commitActiveTrack(
+                            idx,
+                            resolved.url,
+                            resolved.headers,
+                            resolved.expiresAtMs,
+                        )
                         playResolvedStreamOnMain(
                             title = track.title,
                             artist = track.artist,
@@ -764,18 +943,15 @@ class VinylMediaService : MediaSessionService() {
                 if (!serviceDestroyed && transitionEpoch.get() == epoch) {
                     mainHandler.post {
                         if (!serviceDestroyed && transitionEpoch.get() == epoch) {
-                            NativePlaybackQueueStore.notifyQueueStalled("后台未能获取到可播放音频流")
+                            NativePlaybackQueueStore.notifyQueueStalled(
+                                if (timedOut) "后台解析超时，请打开应用或检查网络"
+                                else "后台未能获取到可播放音频流"
+                            )
                         }
                     }
                 }
             } finally {
-                try {
-                    if (wakeLock?.isHeld == true) {
-                        wakeLock.release()
-                    }
-                } catch (_: Exception) {
-                    // Ignore wakeLock release errors
-                }
+                releaseBgWakeLock(wakeLock)
             }
         }
         return true
@@ -875,11 +1051,15 @@ class VinylMediaService : MediaSessionService() {
         private const val READ_TIMEOUT_MS = 20_000
         private const val PREV_RESTART_THRESHOLD_MS = 3_500L
         private const val BG_ADVANCE_WAKELOCK_MS = 20_000L
+        private const val BG_RESOLVE_BUDGET_MS = 18_000L
         private const val MAX_BG_ERROR_SKIPS = 5
+        private const val MAX_RETRY_TRACKS = 64
         private const val FADE_TICK_MS = 64L
         private const val DEFAULT_USER_AGENT = "SharkWave/1.0 Android"
         private const val ARTWORK_CACHE_DIR = "vinyl_artwork"
         private const val MAX_ARTWORK_BYTES = 2L * 1024L * 1024L
+
+        private val NATIVE_RESOLVABLE_PLATFORMS = setOf("netease", "qq", "kugou")
 
         private val ALLOWED_HEADERS = setOf(
             "referer",

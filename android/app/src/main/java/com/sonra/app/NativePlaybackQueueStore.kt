@@ -14,6 +14,12 @@ data class NativeQueueTrack(
     val songmid: String,
     val hash: String,
     val headers: Map<String, String>,
+    /** Epoch ms when the direct URL expires; 0 means a stable link that never expires. */
+    val directUrlExpiresAtMs: Long = 0L,
+    /** Quality the direct URL was resolved for ('' when unknown/stable). */
+    val directUrlQuality: String = "",
+    /** Source (plugin id or platform) that produced the direct URL ('' when unknown/stable). */
+    val directUrlSource: String = "",
 )
 
 data class NativeQueueSnapshot(
@@ -27,6 +33,8 @@ data class NativeQueueSnapshot(
 
 object NativePlaybackQueueStore {
     const val MAX_PLAY_HISTORY = 50
+
+    private val CLOUD_PLATFORMS = setOf("netease", "qq", "kugou")
 
     interface Listener {
         fun onTrackChanged(track: NativeQueueTrack, index: Int)
@@ -45,6 +53,7 @@ object NativePlaybackQueueStore {
     private var playHistory: MutableList<Int> = mutableListOf()
     private var historyCursor: Int = -1
     private var pendingBackTargets: List<Pair<Int, Int>> = emptyList()
+    private var contextVersion: Long = 0L
     private val listeners = LinkedHashSet<Listener>()
 
     fun addListener(listener: Listener) {
@@ -117,11 +126,12 @@ object NativePlaybackQueueStore {
             val queueChanged = tracks.size != newTracks.size ||
                 tracks.indices.any { tracks[it].id != newTracks[it].id }
             val modeChanged = playMode != normalizedPlayMode
+            val accountChanged = cookies != newCookies
             val previousIndex = currentIndex
-            val cachedStreams = HashMap<String, Pair<String, Map<String, String>>>()
+            val cachedStreams = HashMap<String, NativeQueueTrack>()
             for (prev in tracks) {
                 if (prev.directUrl.isNotBlank()) {
-                    cachedStreams[prev.id] = prev.directUrl to prev.headers
+                    cachedStreams[prev.id] = prev
                 }
             }
             tracks = newTracks.map { incoming ->
@@ -129,10 +139,21 @@ object NativePlaybackQueueStore {
                     incoming
                 } else {
                     val prev = cachedStreams[incoming.id]
-                    if (prev != null) {
+                    // Only STABLE direct links (local files / permanent URLs, expiresAt == 0)
+                    // are carried forward across a re-sync. Temporary URLs must be re-sent
+                    // fresh by JS each sync; an expired/old-quality/source URL is never reused.
+                    // Account-bound cloud URLs also never survive an account switch.
+                    if (
+                        prev != null &&
+                        prev.directUrlExpiresAtMs == 0L &&
+                        !(accountChanged && incoming.platform.lowercase() in CLOUD_PLATFORMS)
+                    ) {
                         incoming.copy(
-                            directUrl = prev.first,
-                            headers = if (incoming.headers.isNotEmpty()) incoming.headers else prev.second,
+                            directUrl = prev.directUrl,
+                            headers = if (incoming.headers.isNotEmpty()) incoming.headers else prev.headers,
+                            directUrlExpiresAtMs = prev.directUrlExpiresAtMs,
+                            directUrlQuality = prev.directUrlQuality,
+                            directUrlSource = prev.directUrlSource,
                         )
                     } else {
                         incoming
@@ -147,6 +168,7 @@ object NativePlaybackQueueStore {
             playMode = normalizedPlayMode
             quality = normalizedQuality
             cookies = newCookies
+            contextVersion += 1L
             if (queueChanged || modeChanged) {
                 resetHistoryLocked()
             } else if (currentIndex != previousIndex && currentIndex in tracks.indices) {
@@ -184,6 +206,8 @@ object NativePlaybackQueueStore {
     fun getPlayMode(): String = synchronized(lock) { playMode }
 
     fun getQuality(): String = synchronized(lock) { quality }
+
+    fun getContextVersion(): Long = synchronized(lock) { contextVersion }
 
     fun getCookie(platform: String): String? = synchronized(lock) { cookies[platform] }
 
@@ -312,7 +336,12 @@ object NativePlaybackQueueStore {
         }
     }
 
-    fun commitActiveTrack(index: Int, resolvedUrl: String?, resolvedHeaders: Map<String, String>?) {
+    fun commitActiveTrack(
+        index: Int,
+        resolvedUrl: String?,
+        resolvedHeaders: Map<String, String>?,
+        resolvedExpiresAtMs: Long = 0L,
+    ) {
         var committedTrack: NativeQueueTrack? = null
         var snapshotListeners: List<Listener> = emptyList()
         synchronized(lock) {
@@ -323,6 +352,7 @@ object NativePlaybackQueueStore {
                 existing.copy(
                     directUrl = resolvedUrl,
                     headers = if (!resolvedHeaders.isNullOrEmpty()) resolvedHeaders else existing.headers,
+                    directUrlExpiresAtMs = resolvedExpiresAtMs,
                 )
             } else {
                 existing

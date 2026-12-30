@@ -36,6 +36,13 @@ export function getPlatformMeta(platform?: string): PlatformBadgeMeta {
       className: 'border-white/20 bg-white/12 text-white/85',
     };
   }
+  if (key.includes('commons') || key.includes('wikimedia') || key.includes('开放曲库')) {
+    return {
+      label: '开放曲库',
+      shortLabel: '开放',
+      className: 'border-teal-300/25 bg-teal-500/16 text-teal-100',
+    };
+  }
   if (key === 'demo') {
     return {
       label: '演示专辑',

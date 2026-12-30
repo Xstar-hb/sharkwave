@@ -24,6 +24,26 @@ class NativePlaybackQueueStoreTest {
 
     private fun tracks(vararg ids: String) = ids.map { track(it) }
 
+    private fun cloudTrack(
+        id: String,
+        platform: String,
+        directUrl: String = "",
+        expiresAtMs: Long = 0L,
+    ) = NativeQueueTrack(
+        id = id,
+        title = id,
+        artist = "Artist",
+        album = "Album",
+        artwork = "",
+        durationSec = 180.0,
+        platform = platform,
+        directUrl = directUrl,
+        songmid = if (platform == "qq") "mid-$id" else "",
+        hash = if (platform == "kugou") "hash-$id" else "",
+        headers = emptyMap(),
+        directUrlExpiresAtMs = expiresAtMs,
+    )
+
     @Before
     fun resetState() {
         NativePlaybackQueueStore.updateContext(emptyList(), -1, "sequence", "high", emptyMap())
@@ -296,5 +316,118 @@ class NativePlaybackQueueStoreTest {
         }
         NativePlaybackQueueStore.notifySleepTimerEnded("end-of-album", 0L)
         assertEquals(1, events.size)
+    }
+
+    @Test
+    fun accountSwitchDropsCarriedForwardCloudDirectUrls() {
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("netease:1001", "netease", directUrl = "https://old.example.com/a.mp3")),
+            0,
+            "sequence",
+            "high",
+            mapOf("netease" to "cookie-old"),
+        )
+        assertEquals("https://old.example.com/a.mp3", NativePlaybackQueueStore.trackAt(0)?.directUrl)
+
+        // Re-sync the same track without a fresh directUrl under a NEW account:
+        // the stale account-bound URL must not survive the switch.
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("netease:1001", "netease")),
+            0,
+            "sequence",
+            "high",
+            mapOf("netease" to "cookie-new"),
+        )
+        assertEquals("", NativePlaybackQueueStore.trackAt(0)?.directUrl)
+    }
+
+    @Test
+    fun accountSwitchKeepsCarriedForwardNonCloudDirectUrls() {
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("plugin:a", "customsource", directUrl = "https://old.example.com/a.mp3")),
+            0,
+            "sequence",
+            "high",
+            emptyMap(),
+        )
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("plugin:a", "customsource")),
+            0,
+            "sequence",
+            "high",
+            mapOf("netease" to "cookie-new"),
+        )
+        assertEquals("https://old.example.com/a.mp3", NativePlaybackQueueStore.trackAt(0)?.directUrl)
+    }
+
+    @Test
+    fun temporaryDirectUrlsAreNeverCarriedForwardAcrossResync() {
+        // A temporary (expiring) URL must be re-sent fresh by JS each sync; an old
+        // quality/source/expiry chain is never reused by id.
+        NativePlaybackQueueStore.updateContext(
+            listOf(
+                cloudTrack(
+                    "plugin:a",
+                    "customsource",
+                    directUrl = "https://old.example.com/a.mp3",
+                    expiresAtMs = System.currentTimeMillis() + 60_000L,
+                ),
+            ),
+            0,
+            "sequence",
+            "high",
+            emptyMap(),
+        )
+        assertEquals("https://old.example.com/a.mp3", NativePlaybackQueueStore.trackAt(0)?.directUrl)
+
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("plugin:a", "customsource")),
+            0,
+            "sequence",
+            "high",
+            emptyMap(),
+        )
+        assertEquals("", NativePlaybackQueueStore.trackAt(0)?.directUrl)
+    }
+
+    @Test
+    fun stableLocalDirectUrlsAreCarriedForwardAcrossResync() {
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("local:1", "local", directUrl = "content://media/external/1")),
+            0,
+            "sequence",
+            "high",
+            emptyMap(),
+        )
+        NativePlaybackQueueStore.updateContext(
+            listOf(cloudTrack("local:1", "local")),
+            0,
+            "sequence",
+            "high",
+            mapOf("netease" to "cookie-new"),
+        )
+        assertEquals("content://media/external/1", NativePlaybackQueueStore.trackAt(0)?.directUrl)
+    }
+
+    @Test
+    fun contextVersionIncrementsOnEveryContextUpdate() {
+        val v0 = NativePlaybackQueueStore.getContextVersion()
+        NativePlaybackQueueStore.updateContext(tracks("a"), 0, "sequence", "high", emptyMap())
+        val v1 = NativePlaybackQueueStore.getContextVersion()
+        assertTrue(v1 > v0)
+
+        // Same queue but changed quality still bumps the version.
+        NativePlaybackQueueStore.updateContext(tracks("a"), 0, "sequence", "super", emptyMap())
+        assertTrue(NativePlaybackQueueStore.getContextVersion() > v1)
+
+        // Account change bumps it again.
+        NativePlaybackQueueStore.updateContext(
+            tracks("a"),
+            0,
+            "sequence",
+            "super",
+            mapOf("netease" to "cookie"),
+        )
+        assertTrue(NativePlaybackQueueStore.getContextVersion() > v1)
     }
 }

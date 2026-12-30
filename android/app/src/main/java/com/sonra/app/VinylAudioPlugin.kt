@@ -696,6 +696,9 @@ class VinylAudioPlugin : Plugin() {
                         songmid = obj.optString("songmid", ""),
                         hash = obj.optString("hash", ""),
                         headers = headersMap,
+                        directUrlExpiresAtMs = obj.optDouble("directUrlExpiresAt", 0.0).toLong(),
+                        directUrlQuality = obj.optString("directUrlQuality", ""),
+                        directUrlSource = obj.optString("directUrlSource", ""),
                     ),
                 )
             }
@@ -831,6 +834,10 @@ class VinylAudioPlugin : Plugin() {
     }
 
     private fun trackToJsObject(track: NativeQueueTrack): JSObject {
+        val headersObj = JSObject()
+        for ((k, v) in track.headers) {
+            headersObj.put(k, v)
+        }
         return JSObject()
             .put("id", track.id)
             .put("title", track.title)
@@ -839,8 +846,13 @@ class VinylAudioPlugin : Plugin() {
             .put("artwork", track.artwork)
             .put("duration", track.durationSec)
             .put("platform", track.platform)
+            .put("directUrl", track.directUrl)
             .put("songmid", track.songmid)
             .put("hash", track.hash)
+            .put("headers", headersObj)
+            .put("directUrlExpiresAt", track.directUrlExpiresAtMs)
+            .put("directUrlQuality", track.directUrlQuality)
+            .put("directUrlSource", track.directUrlSource)
     }
 
     override fun handleOnDestroy() {

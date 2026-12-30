@@ -12,6 +12,8 @@ export interface ResolvedMediaSource {
   headers?: Record<string, string>;
   quality: AudioQuality;
   userAgent?: string;
+  /** Id of the plugin that produced this source (undefined for direct platform resolution). */
+  source?: string;
 }
 
 export interface MusicFreeSearchResult {

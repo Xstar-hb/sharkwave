@@ -999,7 +999,17 @@ export class AudioEngine {
     playMode: PlayMode;
     quality: AudioQuality;
     cookies: Record<string, string>;
-    resolvedMedia?: ReadonlyMap<string, { url: string; headers?: Record<string, string> }>;
+    resolvedMedia?: ReadonlyMap<
+      string,
+      {
+        url: string;
+        headers?: Record<string, string>;
+        quality?: AudioQuality;
+        resolvedQuality?: AudioQuality;
+        source?: string;
+        expiresAt?: number;
+      }
+    >;
   }): Promise<void> {
     if (!this.checkNative() || typeof this.vinylAudio.syncPlaybackContext !== 'function') {
       return;
@@ -1009,6 +1019,7 @@ export class AudioEngine {
       const rawItem = t.rawPluginItem as
         | { songmid?: string; mid?: string; hash?: string }
         | undefined;
+      const cachedExpiresAt = cached?.expiresAt;
       return {
         id: t.id,
         title: t.title,
@@ -1021,6 +1032,12 @@ export class AudioEngine {
         songmid: String(rawItem?.songmid || rawItem?.mid || ''),
         hash: String(rawItem?.hash || ''),
         headers: cached?.headers ?? t.headers,
+        directUrlQuality: cached?.resolvedQuality ?? cached?.quality,
+        directUrlSource: cached?.source,
+        directUrlExpiresAt:
+          typeof cachedExpiresAt === 'number' && Number.isFinite(cachedExpiresAt)
+            ? cachedExpiresAt
+            : 0,
       };
     });
     const clampedIndex =
