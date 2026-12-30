@@ -46,6 +46,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Verify release knowledge
+        run: node scripts/knowledge.mjs --check
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -169,6 +171,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify release knowledge
+        run: node scripts/knowledge.mjs --check
       - name: Promote only the exact verified draft
         env:
           GH_TOKEN: ${{ github.token }}

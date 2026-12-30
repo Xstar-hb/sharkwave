@@ -48,6 +48,8 @@
 
 <br />
 
+[项目状态](docs/PROJECT_STATUS.md) · [更新日志](CHANGELOG.md) · [功能清单](docs/FEATURES.md) · [技术架构](docs/ARCHITECTURE.md) · [设计规范](docs/DESIGN.md) · [维护说明](docs/knowledge/README.md)
+
 ## 一块屏，四个空间
 
 每一处视图只保留音乐与光线本身，没有多余的卡片边框与信息堆砌。
