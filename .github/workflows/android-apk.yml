@@ -51,14 +51,15 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
       - name: Prepare Android 34 and validate version
         id: meta
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p logs release
-          sdkmanager "platforms;android-34" "build-tools;$SDK_BUILD_TOOLS" "platform-tools"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" || ! -x "$ANDROID_HOME/build-tools/$SDK_BUILD_TOOLS/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;$SDK_BUILD_TOOLS"
+          fi
           tag="v$(node -p "require('./package.json').version")"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "$tag" ]]; fi
