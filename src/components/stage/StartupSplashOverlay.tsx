@@ -3,13 +3,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../../audio/audioEngine';
 import {
   CELESTIAL_STARDUST_DOTS,
-  DISC_CIRCLE_RY_PCT,
+  DISC_RY_PCT,
   DISC_CY_PCT,
   DISC_CUT_LEFT_PCT,
   DISC_MASK_RX_PCT,
   DISC_MASK_RY_PCT,
   DISC_VIDEO_ASPECT_Y,
-  DISC_VIDEO_RX_PCT,
+  DISC_CIRCLE_RX_PCT,
   paintHalfVinylRotor,
 } from '../../lib/splashRotorPainter';
 
@@ -34,7 +34,6 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   const rotorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const enterBtnRef = useRef<HTMLButtonElement | null>(null);
   const dismissTimerRef = useRef<number | null>(null);
-  const settleTimerRef = useRef<number | null>(null);
   const exitingRef = useRef(false);
   const rotorPaintedRef = useRef(false);
   const rotorSampledFromVideoRef = useRef(false);
@@ -44,7 +43,6 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
 
   const [videoReady, setVideoReady] = useState(false);
   const [rotorActive, setRotorActive] = useState(false);
-  const [rotorSettled, setRotorSettled] = useState(false);
   const [buttonVisible, setButtonVisible] = useState(false);
   const [exiting, setExiting] = useState(false);
 
@@ -65,13 +63,6 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     }
     setRotorActive(true);
     setButtonVisible(true);
-    // Start aligned pixel-for-pixel with the 4K video ellipse, then smoothly relax to a 1:1 true circle
-    if (settleTimerRef.current === null) {
-      settleTimerRef.current = window.setTimeout(() => {
-        settleTimerRef.current = null;
-        setRotorSettled(true);
-      }, 240);
-    }
   }, []);
 
   const triggerStartupHapticsOnce = useCallback(() => {
@@ -106,10 +97,6 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
         window.clearTimeout(dismissTimerRef.current);
         dismissTimerRef.current = null;
       }
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-      }
       return;
     }
 
@@ -120,16 +107,17 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     setExiting(false);
     setVideoReady(false);
     setRotorActive(false);
-    setRotorSettled(false);
     setButtonVisible(false);
 
-    // Activate continuous vinyl spin & CTA automatically at ~2.6s even if autoplay stalls
+    const video = videoRef.current;
+    // Keep the entry button available on slow decoders without painting a second disc
+    // on top of a partially expanded video frame.
     const revealTimer = window.setTimeout(() => {
       setVideoReady(true);
-      activateRotorAndCta();
+      setButtonVisible(true);
+      if (!video || video.ended || video.error || video.currentTime >= 2.18) activateRotorAndCta();
     }, 2600);
 
-    const video = videoRef.current;
     if (video && typeof video.play === 'function') {
       void Promise.resolve(video.play()).catch(() => {
         setVideoReady(true);
@@ -153,10 +141,6 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
         window.clearTimeout(dismissTimerRef.current);
         dismissTimerRef.current = null;
       }
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-      }
     };
   }, [activateRotorAndCta, handleEnter, open]);
 
@@ -169,8 +153,8 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   if (!open) return null;
 
   const clipRemainW = 100 - DISC_CUT_LEFT_PCT; // 47.417%
-  const rotorWidthInClipPct = ((DISC_VIDEO_RX_PCT * 2) / clipRemainW) * 100;
-  const maskWidthInClipPct = ((DISC_MASK_RX_PCT * 2) / clipRemainW) * 100;
+  const rotorWidthInClipPct = ((DISC_CIRCLE_RX_PCT * 2) / clipRemainW) * 100;
+  const maskWidthInClipPct = ((DISC_MASK_RX_PCT * DISC_VIDEO_ASPECT_Y * 2) / clipRemainW) * 100;
 
   const orbitRings = [
     {
@@ -218,6 +202,8 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           src="./assets/sharkwave-startup-4k.mp4"
           poster={BLACK_POSTER_DATA_URI}
           autoPlay
+          // Correct the encoded ellipse about the seam before the first frame.
+          style={{ transformOrigin: `${DISC_CUT_LEFT_PCT}% 50%`, transform: `scaleX(${DISC_VIDEO_ASPECT_Y})` }}
           muted
           playsInline
           preload="auto"
@@ -347,17 +333,14 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           />
           <div
             data-testid="startup-vinyl-rotor-frame"
-            data-rotor-settled={rotorSettled ? 'true' : 'false'}
             className="absolute overflow-hidden rounded-full bg-black"
             style={{
               left: '0%',
               top: `${DISC_CY_PCT}%`,
               width: `${rotorWidthInClipPct.toFixed(3)}%`,
-              height: `${(DISC_CIRCLE_RY_PCT * 2).toFixed(3)}%`,
+              height: `${(DISC_RY_PCT * 2).toFixed(3)}%`,
               isolation: 'isolate',
-              transform: `translate(-50%, -50%) scaleY(${rotorSettled ? '1' : DISC_VIDEO_ASPECT_Y.toFixed(4)})`,
-              transition: 'transform 700ms cubic-bezier(0.22, 1, 0.36, 1)',
-              willChange: 'transform',
+              transform: 'translate(-50%, -50%)',
             }}
           >
             <canvas

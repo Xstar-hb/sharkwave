@@ -38,7 +38,6 @@ import java.lang.reflect.Proxy
 import java.util.IdentityHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Fixed terminal stall prefix the foreground recognizes; never echoes a raw URL. */
@@ -80,7 +79,6 @@ class VinylMediaService : MediaSessionService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val resolverExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val transitionEpoch = AtomicLong(0L)
-    private val consecutiveErrors = AtomicInteger(0)
     private val retriedTrackIds = LinkedHashSet<String>()
     @Volatile
     private var serviceDestroyed = false
@@ -193,7 +191,6 @@ class VinylMediaService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
-                consecutiveErrors.set(0)
                 player?.let { maybeBeginPendingFadeIn(it) }
                 ensureFadeTickerState()
             } else {
@@ -247,12 +244,19 @@ class VinylMediaService : MediaSessionService() {
             if (serviceDestroyed || !NativePlaybackQueueStore.hasQueue()) return
 
             val current = NativePlaybackQueueStore.currentTrack()
-            // Only recoverable (network/HTTP/timeout) errors are retried; decode and
-            // format errors are permanent for a stream and go straight to the bounded
-            // skip path. The retry is also limited to natively re-resolvable (cloud)
-            // tracks and to a single attempt per track.
+            if (current == null || player?.currentMediaItem?.localConfiguration?.customCacheKey != "sw:${current.id}") return
+            val recoverable = isRecoverablePlaybackError(error)
+            if (NativePlaybackQueueStore.appInForeground) {
+                player?.playWhenReady = false
+                NativePlaybackQueueStore.notifyQueueStalled(
+                    if (recoverable) "当前曲目播放失败，网络或音源暂不可用"
+                    else "当前曲目播放失败，音频格式或解码异常"
+                )
+                return
+            }
+            // While the web view is suspended, only the native cloud resolver can refresh a stream.
             if (
-                current != null &&
+                current.allowPlatformResolve &&
                 isRecoverablePlaybackError(error) &&
                 isNativelyReResolvable(current) &&
                 markRetried(current.id)
@@ -261,12 +265,8 @@ class VinylMediaService : MediaSessionService() {
                 return
             }
 
-            if (consecutiveErrors.incrementAndGet() <= MAX_BG_ERROR_SKIPS) {
-                advanceAndPlayNative(direction = 1, autoEnded = true)
-            } else {
-                player?.playWhenReady = false
-                NativePlaybackQueueStore.notifyQueueStalled(CONSECUTIVE_STALL_MESSAGE)
-            }
+            player?.playWhenReady = false
+            NativePlaybackQueueStore.notifyQueueStalled(CONSECUTIVE_STALL_MESSAGE)
         }
     }
 
@@ -650,7 +650,6 @@ class VinylMediaService : MediaSessionService() {
         val rawUrl = args.getString(EXTRA_URL)?.trim().orEmpty()
         if (rawUrl.isEmpty()) return false
         transitionEpoch.incrementAndGet()
-        consecutiveErrors.set(0)
         // A fresh foreground play resets the one-shot retry budget for all tracks.
         retriedTrackIds.clear()
 
@@ -862,7 +861,8 @@ class VinylMediaService : MediaSessionService() {
                         if (NativePlaybackQueueStore.getContextVersion() != contextVersion) return@post
                         if (NativePlaybackQueueStore.currentTrack()?.id != track.id) return@post
                         if (player?.playWhenReady != true) return@post
-                        advanceAndPlayNative(direction = 1, autoEnded = true)
+                        player?.playWhenReady = false
+                        NativePlaybackQueueStore.notifyQueueStalled(CONSECUTIVE_STALL_MESSAGE)
                     }
                 }
             } finally {
@@ -876,7 +876,7 @@ class VinylMediaService : MediaSessionService() {
         val candidates = NativePlaybackQueueStore.computeTargetIndices(
             direction = direction,
             autoEnded = autoEnded,
-            maxCandidates = 3,
+            maxCandidates = 1,
         )
         if (candidates.isEmpty()) return false
 
@@ -1052,7 +1052,6 @@ class VinylMediaService : MediaSessionService() {
         private const val PREV_RESTART_THRESHOLD_MS = 3_500L
         private const val BG_ADVANCE_WAKELOCK_MS = 20_000L
         private const val BG_RESOLVE_BUDGET_MS = 18_000L
-        private const val MAX_BG_ERROR_SKIPS = 5
         private const val MAX_RETRY_TRACKS = 64
         private const val FADE_TICK_MS = 64L
         private const val DEFAULT_USER_AGENT = "SharkWave/1.0 Android"

@@ -1,3 +1,4 @@
+import { useListEntrance } from '../../lib/useListEntrance';
 import {
   ChevronLeft,
   Disc3,
@@ -70,6 +71,7 @@ export function AlbumDetailView({
   onCyclePlayMode,
   onOpenQueue,
 }: AlbumDetailViewProps) {
+  const albumEntrance = useListEntrance('AlbumDetailView-album');
   const liveTime = usePlayerStore((s) => (obscuredByStage ? 0 : s.currentTime));
   const liveDuration = usePlayerStore((s) => (obscuredByStage ? 0 : s.duration));
   const resolvedTime = typeof currentTime === 'number' ? currentTime : liveTime;
@@ -211,7 +213,7 @@ export function AlbumDetailView({
           </div>
 
           {/* Airy numbered tracklist directly over the visible flowing backdrop */}
-          <div className="glass-scroll mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-1">
+          <div ref={tracks.length ? albumEntrance : undefined} className="glass-scroll mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-1">
             {tracks.length === 0 ? (
               <p className="py-6 text-center text-[11px] text-white/55">该专辑暂无可播放曲目</p>
             ) : (

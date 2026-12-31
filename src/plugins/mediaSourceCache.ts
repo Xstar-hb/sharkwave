@@ -76,22 +76,25 @@ function hashString(input: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export interface AccountFingerprintInput {
-  netease?: { cookie?: string; token?: string } | undefined;
-  qq?: { cookie?: string; token?: string } | undefined;
-  kugou?: { cookie?: string; token?: string } | undefined;
-}
+type AccountFingerprintEntry = {
+  cookie?: string;
+  token?: string;
+  authStatus?: string;
+  canPlayFormalTracks?: boolean;
+};
+
+export type AccountFingerprintInput = Partial<Record<'netease' | 'qq' | 'kugou', AccountFingerprintEntry>>;
 
 /**
  * Stable fingerprint of the cloud-account session. It changes when any platform
- * credential changes, which invalidates account-bound resolved media without
+ * credential or playback permission changes, invalidating account-bound media without
  * ever storing the raw credential itself.
  */
 export function accountFingerprint(accounts: AccountFingerprintInput): string {
   const parts = ['netease', 'qq', 'kugou'].map((platform) => {
     const acc = accounts[platform as 'netease' | 'qq' | 'kugou'];
     const credential = acc?.cookie || acc?.token || '';
-    return `${platform}=${credential}`;
+    return JSON.stringify([platform, credential, acc?.authStatus, acc?.canPlayFormalTracks]);
   });
   return hashString(parts.join('|'));
 }

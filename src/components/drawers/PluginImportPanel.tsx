@@ -88,7 +88,7 @@ export function PluginImportPanel({
     <div className="flex flex-col gap-2 rounded-2xl border border-white/12 bg-white/[0.04] p-3">
       <div className="flex items-center gap-2 rounded-xl border border-amber-300/18 bg-amber-500/8 px-2.5 py-1.5 text-[10.5px] text-amber-100/85">
         <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
-        <span>仅导入你信任的开源插件源（兼容 MusicFree JS 插件规范）。</span>
+        <span>仅导入可信且有权使用的脚本。支持 MusicFree 和 LX 的 musicUrl 播放解析。</span>
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2">

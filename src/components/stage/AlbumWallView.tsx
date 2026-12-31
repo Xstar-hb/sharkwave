@@ -1,3 +1,4 @@
+import { useListEntrance } from '../../lib/useListEntrance';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
@@ -147,6 +148,7 @@ export function AlbumWallView({
   onBookmarkTrack,
   onExpandLyrics,
 }: AlbumWallViewProps) {
+  const wallTracksEntrance = useListEntrance('AlbumWallView-wallTracks');
   const [showOverlayLyrics, setShowOverlayLyrics] = useState(false);
   const [centerTracklistOpen, setCenterTracklistOpen] = useState(false);
   const liveTime = usePlayerStore((s) => s.currentTime);
@@ -457,7 +459,7 @@ export function AlbumWallView({
               </div>
             </button>
 
-            <div className="glass-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+            <div ref={effectiveAlbumTracks.length ? wallTracksEntrance : undefined} className="glass-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
               {effectiveAlbumTracks.length === 0 ? (
                 <p className="py-5 text-center text-[11px] text-white/50">暂无可播放曲目</p>
               ) : (

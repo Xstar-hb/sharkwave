@@ -217,7 +217,13 @@ export async function kugouGatewayRequest<T = Record<string, unknown>>(options: 
     timeout: 15_000,
   }).catch(() => null);
 
-  return res?.data ?? null;
+  const result = res?.data;
+  // Some gateway responses are JSON strings (text/plain) on Android.
+  if (typeof result === 'string') {
+    try { return JSON.parse(stripKuGouTaggedJson(result.trim())) as T; }
+    catch { return null; }
+  }
+  return result ?? null;
 }
 
 export function normalizeKuGouPlaylistListId(rawId: string): string {
@@ -240,7 +246,7 @@ export function mapRawKuGouSongToTrack(
   fallbackCover: string,
 ): Track | null {
   const hash = String(
-    raw.FileHash || raw.hash || raw.filehash || raw.HQFileHash || raw.SQFileHash || '',
+    raw.FileHash || raw.hash || raw.file_hash || raw.filehash || raw.HQFileHash || raw.SQFileHash || '',
   ).trim();
   const audioId = String(
     raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.Audioid || '',
@@ -252,7 +258,7 @@ export function mapRawKuGouSongToTrack(
     : [];
   let artist = String(
     raw.SingerName ||
-      raw.singername ||
+      raw.singername || raw.singer_name ||
       raw.author_name ||
       raw.singer ||
       singerInfo
@@ -263,7 +269,7 @@ export function mapRawKuGouSongToTrack(
   ).trim();
 
   const rawName = String(
-    raw.SongName || raw.songname || raw.songName || raw.name || raw.filename || raw.fileName || '',
+    raw.SongName || raw.songname || raw.song_name || raw.songName || raw.name || raw.filename || raw.fileName || '',
   )
     .replace(/\.(mp3|flac|m4a|ape|wav)$/i, '')
     .trim();

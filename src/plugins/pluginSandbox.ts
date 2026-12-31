@@ -1,3 +1,4 @@
+import { createMusicUrlHost } from './sourceRoutes';
 import bigInt from 'big-integer';
 import * as cheerio from 'cheerio';
 import CryptoJS from 'crypto-js';
@@ -12,6 +13,7 @@ export interface ResolvedMediaSource {
   headers?: Record<string, string>;
   quality: AudioQuality;
   userAgent?: string;
+  expiresAt?: number;
   /** Id of the plugin that produced this source (undefined for direct platform resolution). */
   source?: string;
 }
@@ -22,6 +24,9 @@ export interface MusicFreeSearchResult {
 }
 
 export interface MusicFreeMediaSourceResult {
+  isTrial?: boolean;
+  isPreview?: boolean;
+  expiresAt?: number;
   url?: string;
   headers?: Record<string, string>;
   userAgent?: string;
@@ -46,6 +51,7 @@ export interface MusicFreeAlbumInfoResult {
 }
 
 export interface MusicFreePluginModule {
+  musicUrlSources?: string[];
   platform: string;
   version: string;
   author?: string;
@@ -241,14 +247,16 @@ export function loadMusicFreePlugin(
 
   let rawExports: unknown;
   try {
-    const factory = new Function('require', 'module', 'exports', 'env', code) as (
+    const host = /\bglobalThis\.lx\b/.test(code) ? createMusicUrlHost(requester) : null;
+    const factory = new Function('require', 'module', 'exports', 'env', 'globalThis', code) as (
       req: typeof sandboxRequire,
       mod: typeof moduleObj,
       exp: unknown,
       pluginEnv: typeof env,
+      globals: unknown,
     ) => unknown;
-    factory(sandboxRequire, moduleObj, moduleObj.exports, env);
-    rawExports = moduleObj.exports;
+    factory(sandboxRequire, moduleObj, moduleObj.exports, env, host ? { lx: host.lx } : globalThis);
+    rawExports = host ? host.asModule() : moduleObj.exports;
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(`Failed to evaluate MusicFree plugin: ${detail}`, { cause: err });
@@ -261,6 +269,7 @@ export function loadMusicFreePlugin(
     name: instance.platform,
     version: instance.version,
     platform: instance.platform,
+    musicUrlSources: instance.musicUrlSources,
     enabled: options?.enabled ?? true,
     sourceUrl,
     code,

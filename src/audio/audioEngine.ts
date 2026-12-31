@@ -2,6 +2,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { DEFAULT_AUDIO_EFFECTS, EQ_BAND_FREQUENCIES } from '../lib/audioEffects';
 import { MEDIA_ALLOWED_HEADER_NAMES, sanitizeHeaders } from '../lib/proxyUtils';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
+import { isFullStream, streamExpiry } from '../plugins/streamAvailability';
 import type { AudioEffectsConfig, AudioQuality, PlayMode, Track } from '../types/music';
 import {
   LocalAudio,
@@ -732,8 +733,8 @@ export class AudioEngine {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
         navigator.vibrate([
-          16, 120, 14, 140, 20, 110, 14, 150, 14, 150, 16, 155, 16, 155, 18, 160, 18, 180, 65, 140,
-          18,
+          35, 145, 32, 148, 36, 144, 40, 140, 44, 136, 48, 132, 52, 128, 56, 124,
+          60, 120, 64, 116, 70, 110, 90, 60, 50,
         ]);
       } catch {
         // Ignore browser vibration permissions
@@ -999,6 +1000,7 @@ export class AudioEngine {
     playMode: PlayMode;
     quality: AudioQuality;
     cookies: Record<string, string>;
+    isSourceEnabled?: (source: string) => boolean;
     resolvedMedia?: ReadonlyMap<
       string,
       {
@@ -1015,11 +1017,16 @@ export class AudioEngine {
       return;
     }
     const items = params.queue.slice(0, 500).map((t) => {
-      const cached = params.resolvedMedia?.get(t.id);
+      const stream = params.resolvedMedia?.get(t.id);
+      const cached = stream?.source && params.isSourceEnabled?.(stream.source) === false ? undefined : stream;
+      const platformEnabled = params.isSourceEnabled?.(t.platform) !== false;
       const rawItem = t.rawPluginItem as
-        | { songmid?: string; mid?: string; hash?: string }
+        | { songmid?: string; mid?: string; hash?: string; isTrial?: boolean; isPreview?: boolean; expiresAt?: number }
         | undefined;
-      const cachedExpiresAt = cached?.expiresAt;
+      const original = { ...rawItem, url: t.url };
+      const directUrl = cached?.url || t.localUri ||
+        (platformEnabled && (t.platform === 'local' || t.platform === 'demo' || isFullStream(original)) ? t.url : '');
+      const expiresAt = cached?.expiresAt ?? (directUrl ? streamExpiry(original) : undefined);
       return {
         id: t.id,
         title: t.title,
@@ -1028,15 +1035,16 @@ export class AudioEngine {
         artwork: t.artwork || '',
         duration: Number.isFinite(t.duration) ? t.duration : 0,
         platform: t.platform,
-        directUrl: (cached?.url || t.url || t.localUri || '').trim(),
+        directUrl: (directUrl || '').trim(),
+        ...(!platformEnabled ? { allowPlatformResolve: false } : {}),
         songmid: String(rawItem?.songmid || rawItem?.mid || ''),
         hash: String(rawItem?.hash || ''),
         headers: cached?.headers ?? t.headers,
         directUrlQuality: cached?.resolvedQuality ?? cached?.quality,
         directUrlSource: cached?.source,
         directUrlExpiresAt:
-          typeof cachedExpiresAt === 'number' && Number.isFinite(cachedExpiresAt)
-            ? cachedExpiresAt
+          typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+            ? expiresAt
             : 0,
       };
     });

@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -32,8 +33,20 @@ object NativeTrackResolver {
     private fun isPastDeadline(deadlineMs: Long): Boolean =
         deadlineMs > 0L && System.currentTimeMillis() > deadlineMs
 
-    private fun isDirectUrlExpired(track: NativeQueueTrack): Boolean =
-        track.directUrlExpiresAtMs > 0L && System.currentTimeMillis() > track.directUrlExpiresAtMs
+    private val expiryQuery = Regex("(?:^|&)(?:exp|expires)=(\\d{10}|\\d{13})(?=&|$)", RegexOption.IGNORE_CASE)
+
+    private fun urlExpiry(url: String): Long? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase() !in listOf("http", "https")) return null
+        val query = uri.rawQuery ?: return null
+        return expiryQuery.findAll(query).map { match ->
+            val value = match.groupValues[1]
+            value.toLong() * if (value.length == 10) 1000 else 1
+        }.minOrNull()
+    }
+
+    private fun JSONObject.isTrialStream(): Boolean =
+        !isNull("freeTrialInfo") || optBoolean("isTrial") || optBoolean("isPreview")
 
     fun resolve(
         track: NativeQueueTrack,
@@ -43,7 +56,8 @@ object NativeTrackResolver {
     ): ResolvedNativeStream? {
         if (isPastDeadline(deadlineMs)) return null
         val existingUrl = track.directUrl.trim()
-        val expired = isDirectUrlExpired(track)
+        val expiry = listOfNotNull(track.directUrlExpiresAtMs.takeIf { it > 0 }, urlExpiry(existingUrl)).minOrNull()
+        val expired = expiry != null && System.currentTimeMillis() >= expiry
         val isCloud = track.platform == "netease" || track.platform == "qq" || track.platform == "kugou"
         val canUseExisting = allowDirectUrlFallback && existingUrl.isNotEmpty() && !expired
 
@@ -64,6 +78,8 @@ object NativeTrackResolver {
         } else {
             null
         }
+        if (!track.allowPlatformResolve) return fallback
+        if (fallback != null && track.directUrlSource.isNotBlank() && track.directUrlSource != track.platform) return fallback
         return when (track.platform.lowercase()) {
             "netease" -> resolveNetease(track, quality, deadlineMs)?.withCloudTtl() ?: fallback
             "qq" -> resolveQq(track, quality, deadlineMs)?.withCloudTtl() ?: fallback
@@ -72,8 +88,11 @@ object NativeTrackResolver {
         }
     }
 
-    private fun ResolvedNativeStream.withCloudTtl(): ResolvedNativeStream =
-        if (expiresAtMs > 0L) this else copy(expiresAtMs = System.currentTimeMillis() + CLOUD_URL_TTL_MS)
+    private fun ResolvedNativeStream.withCloudTtl(): ResolvedNativeStream? {
+        val now = System.currentTimeMillis()
+        val expiry = listOfNotNull(expiresAtMs.takeIf { it > 0 }, urlExpiry(url), now + CLOUD_URL_TTL_MS).minOrNull()
+        return if (expiry != null && expiry > now) copy(expiresAtMs = expiry) else null
+    }
 
     private fun resolveNetease(track: NativeQueueTrack, quality: String, deadlineMs: Long): ResolvedNativeStream? {
         if (isPastDeadline(deadlineMs)) return null
@@ -119,7 +138,9 @@ object NativeTrackResolver {
                     body = body,
                 ) ?: continue
                 val json = JSONObject(respText)
-                val url = json.optJSONArray("data")?.optJSONObject(0)?.optString("url", "")?.trim().orEmpty()
+                val entry = json.optJSONArray("data")?.optJSONObject(0) ?: continue
+                if (entry.isTrialStream()) continue
+                val url = entry.optString("url", "").trim()
                 if (url.startsWith("http")) {
                     return ResolvedNativeStream(toHttps(url), mediaHeaders)
                 }
@@ -199,7 +220,9 @@ object NativeTrackResolver {
                 var purl = ""
                 if (infos != null) {
                     for (i in 0 until infos.length()) {
-                        val candidatePurl = infos.optJSONObject(i)?.optString("purl", "")?.trim().orEmpty()
+                        val candidate = infos.optJSONObject(i) ?: continue
+                        if (candidate.isTrialStream()) continue
+                        val candidatePurl = candidate.optString("purl", "").trim()
                         if (candidatePurl.isNotEmpty()) {
                             purl = candidatePurl
                             break
@@ -250,6 +273,7 @@ object NativeTrackResolver {
             )
             if (respText != null) {
                 val json = JSONObject(respText)
+                if (json.isTrialStream()) return null
                 val rawUrl = json.optString("url", "").ifBlank {
                     json.optJSONArray("backup_url")?.optString(0, "").orEmpty()
                 }.trim()
@@ -298,6 +322,7 @@ object NativeTrackResolver {
                 )
                 if (h5Text != null) {
                     val data = JSONObject(h5Text).optJSONObject("data")
+                    if (data?.isTrialStream() == true) return null
                     val rawUrl = data?.optString("play_url", "").orEmpty().ifBlank {
                         data?.optString("play_backup_url", "").orEmpty()
                     }.trim()
@@ -353,6 +378,7 @@ object NativeTrackResolver {
                     .removeSuffix("<!--KG_TAG_RES_END-->")
                     .trim()
                 val json = JSONObject(cleaned)
+                if (json.isTrialStream()) return null
                 val urlArr = json.optJSONArray("url")
                 val candidate = (if (urlArr != null && urlArr.length() > 0) urlArr.optString(0, "") else json.optString("url", ""))
                     .ifBlank { json.optString("play_url", "") }

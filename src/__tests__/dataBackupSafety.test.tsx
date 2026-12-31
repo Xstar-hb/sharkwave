@@ -979,6 +979,7 @@ describe('data backup safety and durability', () => {
 
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /备份恢复/ }));
     const invalidFile = { text: vi.fn(async () => 'not-json') } as unknown as File;
     Object.defineProperty(input, 'files', {
       value: [invalidFile],

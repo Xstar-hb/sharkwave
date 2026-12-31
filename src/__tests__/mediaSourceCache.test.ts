@@ -55,6 +55,13 @@ describe('accountFingerprint', () => {
     const without = accountFingerprint({ kugou: {} });
     expect(withToken).not.toBe(without);
   });
+
+  it('invalidates cached account media if playback permission changes while the cookie stays the same', () => {
+    const qq = { cookie: 'fixture', authStatus: 'authenticated', canPlayFormalTracks: true };
+    const original = accountFingerprint({ qq });
+    expect(accountFingerprint({ qq: { ...qq, canPlayFormalTracks: false } })).not.toBe(original);
+    expect(accountFingerprint({ qq: { ...qq, authStatus: 'expired' } })).not.toBe(original);
+  });
 });
 
 describe('ResolvedMediaCache', () => {

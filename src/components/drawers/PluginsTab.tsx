@@ -1,3 +1,5 @@
+import { playbackRoutes, localLxRoute, onlineLxRoute, availableRoutes, sourceEnabled, toggleSource } from '../../plugins/sourceRoutes';
+import { useListEntrance } from '../../lib/useListEntrance';
 import { useState } from 'react';
 import {
   BarChart3,
@@ -46,12 +48,16 @@ export function PluginsTab({
   onSetPlugins,
   onStatusMessage,
 }: PluginsTabProps) {
-  const [importOpen, setImportOpen] = useState(plugins.length === 0);
+  const pluginsEntrance = useListEntrance('PluginsTab-plugins');
+  const [importOpen, setImportOpen] = useState(false);
+  const routesEntrance = useListEntrance("source-routes");
+  const routes = availableRoutes(plugins);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [draftVars, setDraftVars] = useState<Record<string, Record<string, string>>>({});
 
-  const enabledPlugins = plugins.filter((p) => p.enabled);
+  const enabledPlugins = plugins.filter((p) => p.enabled && !p.musicUrlSources);
+  const activeCount = routes.filter(route => sourceEnabled(route.id)).length + enabledPlugins.length;
 
   const toggleEnabled = (plugin: PluginMeta) => {
     const nextEnabled = !plugin.enabled;
@@ -107,12 +113,12 @@ export function PluginsTab({
           <div>
             <div className="flex items-baseline gap-1.5">
               <span className="text-[26px] leading-none font-bold tracking-tight text-white tabular-nums">
-                {enabledPlugins.length}
+                {activeCount}
               </span>
               <span className="text-[12.5px] font-medium text-white/82">个播放源在用</span>
             </div>
             <p className="mt-1 text-[10.5px] text-white/48 tabular-nums">
-              共安装 {plugins.length} 个音源插件
+              {routes.length} 个可用来源 · 已安装 {plugins.length} 个插件
             </p>
           </div>
           <button
@@ -136,7 +142,7 @@ export function PluginsTab({
         </div>
       </div>
 
-      {/* Collapsible import drawer (expanded by default when empty) */}
+      {/* Only expand the import drawer on request */}
       {importOpen && (
         <PluginImportPanel
           plugins={plugins}
@@ -145,6 +151,58 @@ export function PluginsTab({
           onDone={() => setImportOpen(false)}
         />
       )}
+
+      <section aria-label="平台播放源">
+        <div className="mb-2 flex items-baseline justify-between px-1">
+          <h3 className="text-xs font-semibold text-white/80">播放源</h3>
+          <span className="text-[11px] text-white/55">内置源随应用更新</span>
+        </div>
+        <ul ref={routesEntrance} className="divide-y divide-white/10 overflow-hidden rounded-[19px] border border-white/10 bg-white/[0.055]">
+          {playbackRoutes.map(route => {
+            const routeDescription = route.id === onlineLxRoute.id ? '使用已登录平台账号查找同一录音'
+              : route.id === localLxRoute.id ? '匹配已导入的本地歌曲 · 播放' : null;
+            const available = routes.some(item => item.id === route.id);
+            const enabled = available && sourceEnabled(route.id);
+            const resolver = plugins.find(p => p.enabled && p.musicUrlSources?.includes(route.code));
+            return (
+              <li key={route.code} className="flex min-h-[56px] items-center gap-3 px-3 py-1.5">
+                <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[17px] font-bold"
+                  style={{ backgroundColor: route.color + '22', color: route.color }}>{route.icon}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-semibold text-white">{route.label}
+                    <span className="ml-2 text-[10px] font-normal text-white/55">{route.builtin ? '内置' : resolver ? 'LX' : '待接入'}</span>
+                  </p>
+                  <p className="truncate text-[11px] text-white/65">
+                    {routeDescription ?? (route.builtin ? '搜索 · 播放 · 歌词 · 歌单' : resolver ? '播放地址解析' : '需导入支持此平台的解析插件')}
+                    {route.builtin && resolver ? ' · LX' : ''}
+                  </p>
+                </div>
+                {available ? (
+                  <button type="button" role="switch" aria-label={'启用或停用 ' + route.label}
+                    aria-checked={enabled} className="flex h-11 w-12 shrink-0 items-center justify-center"
+                    onClick={() => {
+                      if (!toggleSource(route.id)) { onStatusMessage('未能保存音源设置'); return; }
+                      onSetPlugins([...plugins]);
+                      onStatusMessage(route.label + (enabled ? ' 已停用' : ' 已启用'));
+                    }}>
+                    <span className={'flex h-[25px] w-[43px] items-center rounded-full p-[3px] transition-colors ' +
+                      (enabled ? 'bg-white' : 'bg-white/25')}>
+                      <span className={'h-[19px] w-[19px] rounded-full transition-transform motion-reduce:transition-none ' +
+                        (enabled ? 'translate-x-[18px] bg-black' : 'bg-white')} />
+                    </span>
+                  </button>
+                ) : (
+                  <button type="button" className="h-11 px-2 text-xs font-medium text-sky-200"
+                    aria-label={'添加' + route.label + '解析插件'} onClick={event => {
+                      setImportOpen(true);
+                      event.currentTarget.closest('.glass-scroll')?.scrollTo({ top: 0 });
+                    }}>添加</button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
 
       {/* Active source scope filter pills */}
       <div className="flex flex-wrap items-center gap-1.5 px-0.5">
@@ -182,10 +240,10 @@ export function PluginsTab({
 
         {plugins.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.03] px-4 py-5 text-center text-[11.5px] text-white/48">
-            尚未导入第三方音源插件，可粘贴订阅链接或上传本地 .js 插件
+            可添加 MusicFree 插件或支持 LX musicUrl 的授权脚本。
           </div>
         ) : (
-          <ul className="divide-y divide-white/[0.07] overflow-hidden rounded-[20px] border border-white/10 bg-white/[0.04]">
+          <ul ref={pluginsEntrance} className="divide-y divide-white/[0.07] overflow-hidden rounded-[20px] border border-white/10 bg-white/[0.04]">
             {plugins.map((plugin) => {
               const hasVars = Boolean(plugin.userVariablesSpec?.length);
               const isExpanded = expandedId === plugin.id;
@@ -214,7 +272,7 @@ export function PluginsTab({
                           </span>
                         </div>
                         <p className="truncate text-[10px] text-white/50">
-                          搜索 · 歌词 · 排行榜 · 歌单 · {plugin.platform}
+                          {plugin.musicUrlSources ? '播放地址解析 · ' + plugin.musicUrlSources.join(' / ') : plugin.platform}
                         </p>
                       </div>
                     </div>

@@ -64,6 +64,19 @@ function selectVisibleCards(state: FilterSlice): AlbumCard[] {
     case 'albums':
     default:
       cards = state.albums;
+      // The chart is a temporary starter library. Never persist it as a personal import.
+      if (cards === DEMO_ALBUMS || !cards.length) {
+        const chart = state.exploreCards.find(card => card.id === 'explore:netease:hot');
+        if (chart?.tracks.length) {
+          cards = chart.tracks.map(track => ({
+            ...chart, id: 'explore:single:' + track.id, kind: 'single',
+            title: track.title, subtitle: track.artist, artwork: track.artwork,
+            dominantColor: track.dominantColor || chart.dominantColor,
+            colorBucket: classifyColorBucket(track.dominantColor || chart.dominantColor),
+            tracks: [track],
+          }));
+        }
+      }
       break;
   }
 
@@ -117,7 +130,7 @@ export interface LibraryState {
   setActiveIndex: (index: number) => void;
   pickRandomCard: () => number;
   addOrUpdatePlaylist: (card: AlbumCard) => void;
-  syncPlatformLibrary: (platform: string, playlists: AlbumCard[], albums: AlbumCard[]) => void;
+  syncPlatformLibrary: (platform: string, playlists: AlbumCard[], albums: AlbumCard[], partial?: boolean) => void;
   removePlatformLibrary: (platform: string) => void;
   bookmarkTrack: (track: Track) => void;
   toggleFavoriteTrack: (track: Track) => boolean;
@@ -221,13 +234,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       };
     }),
 
-  syncPlatformLibrary: (platform, newPlaylists, newAlbums) =>
+  syncPlatformLibrary: (platform, newPlaylists, newAlbums, partial = false) =>
     set((state) => {
       // Never wipe previously synced valid playlists/albums when a sync returns empty
       if (newPlaylists.length === 0 && newAlbums.length === 0) {
         return state;
       }
 
+      if (partial) {
+        const keepMissing = (old: AlbumCard[], updated: AlbumCard[], prefix: string) => {
+          const ids = new Set(updated.map(item => item.id));
+          return [...updated, ...old.filter(item => item.platform === platform &&
+            item.id.startsWith(prefix) && !ids.has(item.id))];
+        };
+        newPlaylists = keepMissing(state.playlists, newPlaylists, 'synced:' + platform + ':');
+        newAlbums = keepMissing(state.albums, newAlbums, 'synced-album:' + platform + ':');
+      }
       const retainedPlaylists =
         newPlaylists.length > 0
           ? state.playlists.filter(

@@ -1,3 +1,4 @@
+import { useListEntrance } from '../../lib/useListEntrance';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -55,12 +56,12 @@ type SearchFilterTab =
 
 const SEARCH_FILTER_TABS: ReadonlyArray<{ id: SearchFilterTab; label: string }> = [
   { id: 'all', label: '全部' },
-  { id: 'commons', label: '开放曲库' },
   { id: 'local', label: '本地' },
   { id: 'netease', label: '网易云' },
   { id: 'qq', label: 'QQ' },
   { id: 'kugou', label: '酷狗' },
-  { id: 'plugin', label: '插件' },
+  { id: 'plugin', label: '自定义' },
+  { id: 'commons', label: '开放曲库' },
 ];
 
 export const SEARCH_SOURCE_DEADLINE_MS = 6000;
@@ -455,6 +456,9 @@ export function SearchOverlay({
   onAddToQueue,
   onBookmarkTrack,
 }: SearchOverlayProps) {
+  const openResultsEntrance = useListEntrance('SearchOverlay-openResults');
+  const localResultsEntrance = useListEntrance('SearchOverlay-localResults');
+  const onlineResultsEntrance = useListEntrance('SearchOverlay-onlineResults');
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const submittedQueryRef = useRef('');
@@ -639,9 +643,15 @@ export function SearchOverlay({
       generationRef.current === generation &&
       requestIdsRef.current[source] === reqId &&
       !controller.signal.aborted;
+    const received: Track[] = [];
+    const onResult = (tracks: Track[]) => {
+      if (!isCurrent() || controllersRef.current[source] !== controller) return;
+      received.push(...tracks);
+      setDirectState(previous => ({ ...previous, tracks: [...received] }));
+    };
     void (async () => {
       try {
-        const request = searchDirectPlatforms(queryForSearch, accountsRef.current, platform);
+        const request = searchDirectPlatforms(queryForSearch, accountsRef.current, platform, undefined, onResult);
         const tracks = await withDeadline(
           request,
           SEARCH_SOURCE_DEADLINE_MS,
@@ -662,7 +672,7 @@ export function SearchOverlay({
             query: queryForSearch,
             status: 'error',
             platform,
-            tracks: [],
+            tracks: received,
             error: '平台音源搜索超时，请稍后重试',
           });
         } else {
@@ -670,7 +680,7 @@ export function SearchOverlay({
             query: queryForSearch,
             status: 'error',
             platform,
-            tracks: [],
+            tracks: received,
             error: '平台音源搜索失败，请检查网络连接',
           });
           noteAuthSignal(error);
@@ -693,9 +703,15 @@ export function SearchOverlay({
       generationRef.current === generation &&
       requestIdsRef.current[source] === reqId &&
       !controller.signal.aborted;
+    const received: Track[] = [];
+    const onResult = (tracks: Track[]) => {
+      if (!isCurrent() || controllersRef.current[source] !== controller) return;
+      received.push(...tracks);
+      setPluginState(previous => ({ ...previous, tracks: [...received] }));
+    };
     void (async () => {
       try {
-        const request = sharedPluginManager.searchAll(queryForSearch, 'music', scope);
+        const request = sharedPluginManager.searchAll(queryForSearch, 'music', scope, 1, onResult);
         const pluginItems = await withDeadline(
           request,
           SEARCH_SOURCE_DEADLINE_MS,
@@ -718,14 +734,14 @@ export function SearchOverlay({
           setPluginState({
             query: queryForSearch,
             status: 'error',
-            tracks: [],
+            tracks: received,
             error: '插件音源搜索超时，请稍后重试',
           });
         } else {
           setPluginState({
             query: queryForSearch,
             status: 'error',
-            tracks: [],
+            tracks: received,
             error: '插件音源搜索失败，请检查插件配置或网络连接',
           });
           noteAuthSignal(error);
@@ -880,9 +896,22 @@ export function SearchOverlay({
     }
     if (effectiveFilterTab === 'all') {
       const seen = new Set<string>();
-      return [...displayDirect.tracks, ...displayPlugin.tracks].filter((track) => {
-        if (seen.has(track.id)) return false;
-        seen.add(track.id);
+      const grouped = new Map<string, Track[]>();
+      for (const track of [...displayDirect.tracks, ...displayPlugin.tracks]) {
+        const group = grouped.get(track.platform) ?? [];
+        group.push(track);
+        grouped.set(track.platform, group);
+      }
+      // Alternate sources so custom results aren't buried after dozens of cloud tracks.
+      const rows: Track[] = [];
+      const buckets = [...grouped.values()];
+      for (let i = 0; i < Math.max(0, ...buckets.map(bucket => bucket.length)); i++) {
+        for (const bucket of buckets) if (bucket[i]) rows.push(bucket[i]);
+      }
+      return rows.filter((track) => {
+        const key = track.platform + ':' + track.id;
+        if (seen.has(key)) return false;
+        seen.add(key);
         return true;
       });
     }
@@ -894,7 +923,7 @@ export function SearchOverlay({
     const liked = likedTrackIds.has(track.id);
     return (
       <li
-        key={track.id}
+        key={track.platform + ':' + track.id}
         className="group flex items-center justify-between gap-2.5 rounded-2xl border border-white/8 bg-white/[0.04] px-3 py-2 transition-colors hover:border-white/20 hover:bg-white/[0.08]"
       >
         <button
@@ -1106,7 +1135,7 @@ export function SearchOverlay({
                 resetAllSearch();
               }
             }}
-            placeholder="搜索开放曲库、本地曲库与在线音源…"
+            placeholder="搜索歌曲、歌手或专辑…"
             className="min-w-0 flex-1 bg-transparent text-[13.5px] text-white placeholder:text-white/40 focus:outline-none"
           />
           {searching && (
@@ -1172,7 +1201,7 @@ export function SearchOverlay({
         <div className="glass-scroll flex min-h-0 flex-1 flex-col gap-3 overscroll-contain overflow-y-auto px-4 py-3">
           {!hasKeyword && (
             <p className="py-6 text-center text-[12px] text-white/45">
-              输入关键词后按 Enter，可同时检索开放曲库、本地曲库与在线音源
+              搜索歌曲或歌手，查看各平台和自定义音源的结果
             </p>
           )}
 
@@ -1184,6 +1213,74 @@ export function SearchOverlay({
             >
               {effectiveAuthNotice}
             </p>
+          )}
+
+          {showOnlineSection && (
+            <section className="flex flex-col gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
+                <h3 className="min-w-0 text-[11px] font-medium tracking-wide text-white/52">
+                  {effectiveFilterTab === 'plugin' ? '插件音源结果' : '在线与自定义音源'} (
+                  {filteredOnlineTracks.length})
+                </h3>
+                {onlineLoading && (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-white/45">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    检索中
+                  </span>
+                )}
+              </div>
+
+              {onlineLoading && filteredOnlineTracks.length === 0 && (
+                <p
+                  role="status"
+                  className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-center text-[11.5px] text-white/50"
+                >
+                  {effectiveFilterTab === 'plugin'
+                    ? '正在检索插件音源…'
+                    : '正在检索在线音源…'}
+                </p>
+              )}
+
+              {onlineErrorText && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-amber-300/25 bg-amber-500/10 px-3 py-1.5 text-[11.5px] leading-relaxed text-amber-50 break-words"
+                >
+                  {onlineErrorText}
+                </p>
+              )}
+
+              {filteredOnlineTracks.length > 0 && (
+                <ul ref={onlineResultsEntrance} className="flex flex-col gap-1.5">
+                  {filteredOnlineTracks.map((track) => renderTrackRow(track, filteredOnlineTracks))}
+                </ul>
+              )}
+
+              {!onlineLoading && !onlineErrorText && filteredOnlineTracks.length === 0 && (
+                <p className="py-3 text-center text-[11.5px] text-white/44 break-words">
+                  当前平台暂无结果，可切换上方标签查看其他平台
+                </p>
+              )}
+            </section>
+          )}
+
+          {showLocalSection && (
+            <section className="flex flex-col gap-1.5">
+              <h3 className="px-1 text-[11px] font-medium tracking-wide text-white/52">
+                本地与已同步曲库 ({localResults.length})
+              </h3>
+              {localResults.length > 0 ? (
+                <ul ref={localResultsEntrance} className="flex flex-col gap-1.5">
+                  {localResults.map((track) => renderTrackRow(track, localResults))}
+                </ul>
+              ) : (
+                hasKeyword && (
+                  <p className="py-3 text-center text-[11.5px] text-white/44">
+                    本地与已同步曲库暂无匹配曲目
+                  </p>
+                )
+              )}
+            </section>
           )}
 
           {showOpenSection && (
@@ -1243,7 +1340,7 @@ export function SearchOverlay({
               )}
 
               {displayCommons.status === 'success' && displayCommons.tracks.length > 0 && (
-                <ul className="flex flex-col gap-1.5">
+                <ul ref={openResultsEntrance} className="flex flex-col gap-1.5">
                   {displayCommons.tracks.map((track) =>
                     renderTrackRow(track, displayCommons.tracks),
                   )}
@@ -1258,74 +1355,6 @@ export function SearchOverlay({
                   {displayCommons.filteredCount > 0
                     ? `开放曲库未找到符合条件的录音（已过滤 ${displayCommons.filteredCount} 条许可不明确、冲突或来源不可信的结果）`
                     : '开放曲库未找到匹配的 CC0 / 公有领域录音'}
-                </p>
-              )}
-            </section>
-          )}
-
-          {showLocalSection && (
-            <section className="flex flex-col gap-1.5">
-              <h3 className="px-1 text-[11px] font-medium tracking-wide text-white/52">
-                本地与已同步曲库 ({localResults.length})
-              </h3>
-              {localResults.length > 0 ? (
-                <ul className="flex flex-col gap-1.5">
-                  {localResults.map((track) => renderTrackRow(track, localResults))}
-                </ul>
-              ) : (
-                hasKeyword && (
-                  <p className="py-3 text-center text-[11.5px] text-white/44">
-                    本地与已同步曲库暂无匹配曲目
-                  </p>
-                )
-              )}
-            </section>
-          )}
-
-          {showOnlineSection && (
-            <section className="flex flex-col gap-1.5">
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-1">
-                <h3 className="min-w-0 text-[11px] font-medium tracking-wide text-white/52">
-                  {effectiveFilterTab === 'plugin' ? '插件音源结果' : '全网三平台聚合结果'} (
-                  {filteredOnlineTracks.length})
-                </h3>
-                {onlineLoading && (
-                  <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-white/45">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    检索中
-                  </span>
-                )}
-              </div>
-
-              {onlineLoading && filteredOnlineTracks.length === 0 && (
-                <p
-                  role="status"
-                  className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-center text-[11.5px] text-white/50"
-                >
-                  {effectiveFilterTab === 'plugin'
-                    ? '正在检索插件音源…'
-                    : '正在检索在线音源…'}
-                </p>
-              )}
-
-              {onlineErrorText && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-amber-300/25 bg-amber-500/10 px-3 py-1.5 text-[11.5px] leading-relaxed text-amber-50 break-words"
-                >
-                  {onlineErrorText}
-                </p>
-              )}
-
-              {filteredOnlineTracks.length > 0 && (
-                <ul className="flex flex-col gap-1.5">
-                  {filteredOnlineTracks.map((track) => renderTrackRow(track, filteredOnlineTracks))}
-                </ul>
-              )}
-
-              {!onlineLoading && !onlineErrorText && filteredOnlineTracks.length === 0 && (
-                <p className="py-3 text-center text-[11.5px] text-white/44 break-words">
-                  当前平台暂无结果，可切换上方标签查看其他平台
                 </p>
               )}
             </section>

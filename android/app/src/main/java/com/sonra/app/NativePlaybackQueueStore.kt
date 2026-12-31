@@ -20,6 +20,7 @@ data class NativeQueueTrack(
     val directUrlQuality: String = "",
     /** Source (plugin id or platform) that produced the direct URL ('' when unknown/stable). */
     val directUrlSource: String = "",
+    val allowPlatformResolve: Boolean = true,
 )
 
 data class NativeQueueSnapshot(
@@ -35,6 +36,8 @@ object NativePlaybackQueueStore {
     const val MAX_PLAY_HISTORY = 50
 
     private val CLOUD_PLATFORMS = setOf("netease", "qq", "kugou")
+
+    @Volatile var appInForeground: Boolean = false
 
     interface Listener {
         fun onTrackChanged(track: NativeQueueTrack, index: Int)
@@ -145,7 +148,7 @@ object NativePlaybackQueueStore {
                     // Account-bound cloud URLs also never survive an account switch.
                     if (
                         prev != null &&
-                        prev.directUrlExpiresAtMs == 0L &&
+                        prev.directUrlExpiresAtMs == 0L && incoming.allowPlatformResolve &&
                         !(accountChanged && incoming.platform.lowercase() in CLOUD_PLATFORMS)
                     ) {
                         incoming.copy(

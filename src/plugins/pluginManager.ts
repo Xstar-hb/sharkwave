@@ -1,3 +1,6 @@
+import { isSameRecording } from '../lib/trackMatch';
+import { isFullStream } from './streamAvailability';
+import { routeFor, sourceEnabled } from './sourceRoutes';
 import { classifyColorBucket } from '../lib/colorPalette';
 import { isValidHttpUrl, sanitizeHeaders } from '../lib/proxyUtils';
 import type { AlbumCard, AudioQuality, PluginMeta, Track } from '../types/music';
@@ -26,6 +29,8 @@ export interface ResolveOptions {
   timeoutMs?: number;
   /** Cooperative cancellation: aborting discards any in-flight/queued result. */
   signal?: AbortSignal;
+  excludeSource?: string;
+  onlySource?: string;
 }
 
 type ResolveCancelReason = 'timeout' | 'abort';
@@ -404,7 +409,7 @@ export class PluginManager {
   }
 
   private getActivePlugins(scope?: string): LoadedPlugin[] {
-    const enabled = Array.from(this.loaded.values()).filter((p) => p.meta.enabled);
+    const enabled = Array.from(this.loaded.values()).filter((p) => p.meta.enabled && sourceEnabled(p.meta.platform));
     if (!scope || scope === 'all') {
       return enabled;
     }
@@ -417,7 +422,7 @@ export class PluginManager {
   }
 
   private findPluginForTrack(platform: string): LoadedPlugin | undefined {
-    const enabled = Array.from(this.loaded.values()).filter((p) => p.meta.enabled);
+    const enabled = Array.from(this.loaded.values()).filter((p) => p.meta.enabled && sourceEnabled(p.meta.platform));
     return (
       enabled.find((p) => p.meta.platform === platform || p.meta.id === platform) ??
       enabled.find((p) => pluginMatchesPlatform(p, platform))
@@ -429,6 +434,7 @@ export class PluginManager {
     type: 'music' | 'album' | 'sheet' = 'music',
     scope?: string,
     page = 1,
+    onResult?: (tracks: Track[]) => void,
   ): Promise<Track[] | AlbumCard[]> {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -446,23 +452,19 @@ export class PluginManager {
       targets.map(async (plugin) => {
         const res = await plugin.instance.search!(trimmed, page, type);
         const rows = Array.isArray(res?.data) ? res.data : [];
-        return { platform: plugin.meta.platform, rows };
+        const tracks: Track[] = [];
+        if (type === 'music') {
+          for (const row of rows) {
+            if (row && typeof row === 'object') tracks.push(normalizePluginTrack(row, plugin.meta.platform));
+          }
+          if (tracks.length) onResult?.(tracks);
+        }
+        return { platform: plugin.meta.platform, rows, tracks };
       }),
     );
 
     if (type === 'music') {
-      const tracks: Track[] = [];
-      for (const result of settled) {
-        if (result.status !== 'fulfilled') {
-          continue;
-        }
-        for (const row of result.value.rows) {
-          if (row && typeof row === 'object') {
-            tracks.push(normalizePluginTrack(row, result.value.platform));
-          }
-        }
-      }
-      return tracks;
+      return settled.flatMap(result => result.status === 'fulfilled' ? result.value.tracks : []);
     }
 
     const kind: AlbumCard['kind'] = type === 'album' ? 'album' : 'playlist';
@@ -485,12 +487,64 @@ export class PluginManager {
     preferredQuality: AudioQuality = 'super',
     options: ResolveOptions = {},
   ): Promise<ResolvedMediaSource | null> {
-    const plugin = this.findPluginForTrack(track.platform);
-    if (!plugin || typeof plugin.instance.getMediaSource !== 'function') {
-      return null;
-    }
+    if (!sourceEnabled(track.platform) || options.signal?.aborted) return null;
+    const route = routeFor(track.platform);
+    const plugins = this.getActivePlugins().filter(plugin =>
+      plugin.meta.id !== options.excludeSource &&
+      (!options.onlySource || plugin.meta.id === options.onlySource) && plugin.instance.getMediaSource &&
+      (pluginMatchesPlatform(plugin, track.platform) ||
+        (route && plugin.instance.musicUrlSources?.includes(route.code))),
+    );
+    return Promise.any(plugins.map(async plugin => {
+      const result = await this.resolveWithPlugin(plugin, track, preferredQuality, options);
+      if (result) return result;
+      throw new Error('No playable plugin stream');
+    })).catch(() => null);
+  }
 
-    const rawItem = toRawPluginItem(track);
+  async rescueTrack(track: Track, quality: AudioQuality, options: ResolveOptions) {
+    if (options.signal?.aborted) return null;
+    const query = `${track.title} ${track.artist}`.trim();
+    if (!query) return null;
+    const plugins = this.getActivePlugins().filter(plugin =>
+      plugin.meta.id !== options.excludeSource && plugin.instance.search && plugin.instance.getMediaSource &&
+      !pluginMatchesPlatform(plugin, track.platform),
+    );
+    return Promise.any(plugins.map(async plugin => {
+      const results = await withResolveBudget(
+        () => plugin.instance.search!(query, 1, 'music'),
+        { ...options, timeoutMs: 3500 },
+      );
+      for (const row of (results?.data ?? []).slice(0, 6)) {
+        if (options.signal?.aborted || !this.isCurrentPlugin(plugin)) break;
+        if (!row || typeof row !== 'object') continue;
+        const candidate = normalizePluginTrack(row, plugin.meta.platform);
+        if (!isSameRecording(track, candidate)) continue;
+        const stream = isFullStream({ url: candidate.url, isTrial: Boolean(row.isTrial),
+          isPreview: Boolean(row.isPreview), expiresAt: row.expiresAt as number | undefined })
+          ? { url: candidate.url!, headers: candidate.headers, quality, source: plugin.meta.id,
+              expiresAt: row.expiresAt as number | undefined }
+          : await this.resolveWithPlugin(plugin, candidate, quality, { ...options, timeoutMs: 3000 });
+        if (stream) return { ...stream, label: plugin.meta.name };
+      }
+      throw new Error('No playable plugin match');
+    })).catch(() => null);
+  }
+
+  private isCurrentPlugin(plugin: LoadedPlugin) {
+    const current = this.loaded.get(plugin.meta.id);
+    return current === plugin && current.meta.enabled && sourceEnabled(current.meta.platform);
+  }
+
+  private async resolveWithPlugin(
+    plugin: LoadedPlugin,
+    track: Track,
+    preferredQuality: AudioQuality,
+    options: ResolveOptions,
+  ): Promise<ResolvedMediaSource | null> {
+    const rawItem = plugin.instance.musicUrlSources
+      ? { ...toRawPluginItem(track), platform: track.platform }
+      : toRawPluginItem(track);
     const qualities = buildQualityOrder(preferredQuality);
     const deadlineMs =
       typeof options.timeoutMs === 'number' && options.timeoutMs > 0
@@ -498,7 +552,7 @@ export class PluginManager {
         : undefined;
 
     for (const quality of qualities) {
-      if (options.signal?.aborted) {
+      if (options.signal?.aborted || !this.isCurrentPlugin(plugin) || !sourceEnabled(track.platform)) {
         return null;
       }
       if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
@@ -513,8 +567,7 @@ export class PluginManager {
           remainingMs,
           options.signal,
         );
-        const url = typeof result?.url === 'string' ? result.url.trim() : '';
-        if (!url || !isValidHttpUrl(url)) {
+        if (!this.isCurrentPlugin(plugin) || !sourceEnabled(track.platform) || options.signal?.aborted || !isFullStream(result)) {
           continue;
         }
 
@@ -530,8 +583,9 @@ export class PluginManager {
           (key) => key.toLowerCase() === 'user-agent',
         );
         return {
-          url,
+          url: result.url.trim(),
           quality,
+          expiresAt: result.expiresAt,
           source: plugin.meta.id,
           headers: Object.keys(cleanHeaders).length > 0 ? cleanHeaders : undefined,
           userAgent: userAgentKey ? cleanHeaders[userAgentKey] : undefined,

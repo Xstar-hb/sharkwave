@@ -325,16 +325,16 @@ class VinylAudioPlugin : Plugin() {
                 val vibrator = resolveDefaultVibrator()
                 if (vibrator != null && vibrator.hasVibrator()) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        // Pulse onsets follow the wave expansion; finish at the 2.18 s rotor handoff.
                         val timings = longArrayOf(
-                            0L, 18L, 120L, 16L, 140L, 22L, 104L,
-                            15L, 150L, 16L, 150L, 16L, 155L, 17L, 155L, 18L, 160L, 18L, 180L,
-                            85L, 140L, 18L,
+                            0L, 35L, 145L, 32L, 148L, 36L, 144L, 40L, 140L, 44L,
+                            136L, 48L, 132L, 52L, 128L, 56L, 124L, 60L, 120L, 64L,
+                            116L, 70L, 110L, 90L, 60L, 50L,
                         )
                         if (vibrator.hasAmplitudeControl()) {
                             val amplitudes = intArrayOf(
-                                0, 32, 0, 42, 0, 52, 0,
-                                64, 0, 78, 0, 94, 0, 110, 0, 126, 0, 142, 0,
-                                92, 0, 165,
+                                0, 135, 0, 110, 0, 125, 0, 140, 0, 155, 0, 170, 0,
+                                185, 0, 195, 0, 205, 0, 220, 0, 230, 0, 245, 0, 180,
                             )
                             vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
                         } else {
@@ -428,7 +428,24 @@ class VinylAudioPlugin : Plugin() {
             }
 
             resolver.openOutputStream(uri)?.use { stream ->
-                stream.write(bytes)
+                // QQ returns a small monochrome code. Use integer pixels so gallery previews
+                // do not blur the boundaries between QR modules.
+                val smallQr = if (fileName.startsWith("sharkwave-qq-qr-")) {
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                } else null
+                if (smallQr != null && smallQr.width == smallQr.height && smallQr.width in 64..255) {
+                    val size = smallQr.width * (768 / smallQr.width)
+                    val enlarged = android.graphics.Bitmap.createScaledBitmap(smallQr, size, size, false)
+                    try {
+                        check(enlarged.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream))
+                    } finally {
+                        enlarged.recycle()
+                        smallQr.recycle()
+                    }
+                } else {
+                    smallQr?.recycle()
+                    stream.write(bytes)
+                }
                 stream.flush()
             } ?: run {
                 resolver.delete(uri, null, null)
@@ -549,6 +566,7 @@ class VinylAudioPlugin : Plugin() {
     }
 
     override fun handleOnPause() {
+        NativePlaybackQueueStore.appInForeground = false
         try {
             resolveDefaultVibrator()?.cancel()
         } catch (_: Exception) {
@@ -559,6 +577,7 @@ class VinylAudioPlugin : Plugin() {
     }
 
     override fun handleOnResume() {
+        NativePlaybackQueueStore.appInForeground = true
         super.handleOnResume()
         if (keepScreenOnRequested && !destroyed) {
             applyKeepScreenOn(true)
@@ -699,6 +718,7 @@ class VinylAudioPlugin : Plugin() {
                         directUrlExpiresAtMs = obj.optDouble("directUrlExpiresAt", 0.0).toLong(),
                         directUrlQuality = obj.optString("directUrlQuality", ""),
                         directUrlSource = obj.optString("directUrlSource", ""),
+                        allowPlatformResolve = obj.optBoolean("allowPlatformResolve", true),
                     ),
                 )
             }

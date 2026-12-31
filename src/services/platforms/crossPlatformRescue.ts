@@ -1,4 +1,8 @@
-import type { HttpRequester } from '../../plugins/httpBridge';
+import { withResolveBudget, type ResolveOptions } from '../../plugins/pluginManager';
+import { isFullStream } from '../../plugins/streamAvailability';
+import { isSameRecording } from '../../lib/trackMatch';
+import { createLxProtocol, lxQualities, onlineLxRoute, sourceEnabled } from '../../plugins/sourceRoutes';
+import { httpRequest, type HttpRequestConfig, type HttpRequester } from '../../plugins/httpBridge';
 import type { AudioQuality, Track } from '../../types/music';
 import { searchKuGouTracks, fetchKuGouSongUrl } from './kugouService';
 import { searchNeteaseTracks, fetchNeteaseSongUrl } from './neteaseService';
@@ -11,6 +15,8 @@ export interface RescueResult {
   matchedPlatform: CloudPlatformId;
   matchedPlatformLabel: string;
   matchedTitle: string;
+  source: string;
+  expiresAt?: number;
 }
 
 const PLATFORM_LABELS: Record<CloudPlatformId, string> = {
@@ -93,76 +99,132 @@ export function scoreTrackMatch(target: Track, candidate: Track): number {
 
 async function resolveCandidateUrl(
   candidate: Track,
-  accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
+  cookie: string,
   quality: AudioQuality,
   requester?: HttpRequester,
-): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean } | null> {
+): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean; expiresAt?: number } | null> {
   if (candidate.platform === 'netease') {
-    return fetchNeteaseSongUrl(candidate.id, accounts.netease?.cookie, quality, requester);
+    return fetchNeteaseSongUrl(candidate.id, cookie, quality, requester, { webOnly: true });
   }
   if (candidate.platform === 'qq') {
-    const raw = candidate.rawPluginItem as { songmid?: string; mid?: string } | undefined;
+    const raw = candidate.rawPluginItem as { songmid?: string; mid?: string; mediaMid?: string } | undefined;
     const mid = raw?.songmid || raw?.mid || candidate.id.replace(/^qq:/, '');
-    return fetchQQSongUrl(mid, accounts.qq?.cookie, requester, quality);
+    return fetchQQSongUrl(mid, cookie, requester, quality, raw?.mediaMid);
   }
   if (candidate.platform === 'kugou') {
     const raw = candidate.rawPluginItem as { hash?: string } | undefined;
     const hash = raw?.hash || candidate.id.replace(/^kugou:/, '');
-    return fetchKuGouSongUrl(hash, accounts.kugou?.cookie, requester);
+    return fetchKuGouSongUrl(hash, cookie, requester, undefined, { mobileOnly: true });
   }
   return null;
+}
+
+// Route through the platform's own hosts. Never send cookies to imported scripts,
+// follow redirects, or use geographic overrides or client-specific alternate gateways.
+const ONLINE_PLATFORMS = {
+  netease: {
+    code: 'wy', search: searchNeteaseTracks,
+    endpoints: ['music.163.com/weapi/cloudsearch/get/web', 'music.163.com/weapi/song/enhance/player/url/v1'],
+    mediaDomains: ['music.126.net', 'music.163.com'],
+  },
+  qq: {
+    code: 'tx', search: searchQQTracks,
+    endpoints: ['u.y.qq.com/cgi-bin/musicu.fcg', 'c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg'],
+    mediaDomains: ['qq.com', 'gtimg.cn'],
+  },
+  kugou: {
+    code: 'kg', search: searchKuGouTracks,
+    endpoints: ['mobilecdn.kugou.com/api/v3/search/song', 'songsearch.kugou.com/song_search_v2', 'm.kugou.com/app/i/getSongInfo.php'],
+    mediaDomains: ['kugou.com', 'kgimg.com'],
+  },
+} satisfies Record<CloudPlatformId, { code: string; search: typeof searchQQTracks; endpoints: string[]; mediaDomains: string[] }>;
+
+function accountCanResolve(account: PlatformAccount | undefined): account is PlatformAccount & { cookie: string } {
+  return Boolean(account?.cookie?.trim() && account.authStatus === 'authenticated' && account.canPlayFormalTracks);
 }
 
 export async function rescueTrackAcrossPlatforms(
   track: Track,
   accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
   quality: AudioQuality = 'high',
-  requester?: HttpRequester,
+  requester: HttpRequester = httpRequest,
+  options: ResolveOptions = {},
 ): Promise<RescueResult | null> {
-  const otherPlatforms = (['netease', 'qq', 'kugou'] as CloudPlatformId[]).filter(
-    (p) => p !== track.platform,
-  );
-  const query = `${track.title} ${track.artist.split('/')[0]?.trim() || ''}`.trim();
-  if (!query) return null;
+  const platforms = Object.keys(ONLINE_PLATFORMS) as CloudPlatformId[];
+  const query = `${track.title} ${track.artist}`.trim();
+  if (!query || options.signal?.aborted || !sourceEnabled(onlineLxRoute.id)) return null;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const signal = controller.signal;
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  const deadline = Date.now() + (options.timeoutMs ?? 8000);
 
-  const searchSettled = await Promise.allSettled(
-    otherPlatforms.map((platform) => {
-      if (platform === 'netease') {
-        return searchNeteaseTracks(query, accounts.netease?.cookie, 6, requester);
-      }
-      if (platform === 'qq') {
-        return searchQQTracks(query, accounts.qq?.cookie, 6, requester);
-      }
-      return searchKuGouTracks(query, accounts.kugou?.cookie, 6, requester);
-    }),
-  );
-
-  const scored: Array<{ track: Track; score: number }> = [];
-  for (const res of searchSettled) {
-    if (res.status !== 'fulfilled') continue;
-    for (const candidate of res.value) {
-      const score = scoreTrackMatch(track, candidate);
-      if (score >= 0.72) {
-        scored.push({ track: candidate, score });
-      }
-    }
-  }
-  scored.sort((a, b) => b.score - a.score);
-
-  for (const item of scored.slice(0, 4)) {
-    const resolved = await resolveCandidateUrl(item.track, accounts, quality, requester).catch(
-      () => null,
+  const attempts = platforms.map(async platform => {
+    const source = `${onlineLxRoute.id}:${platform}`;
+    let authorizationDenied = false;
+    const available = () => !authorizationDenied && !signal.aborted &&
+      Date.now() < deadline && sourceEnabled(source);
+    const account = accounts[platform];
+    if (platform === track.platform || platform === options.excludeSource || source === options.excludeSource ||
+        !available() || !accountCanResolve(account)) throw new Error('Online source unavailable');
+    const { search, code, endpoints, mediaDomains } = ONLINE_PLATFORMS[platform];
+    const request: HttpRequester = async <T,>(config: HttpRequestConfig) => {
+      const url = new URL(config.url);
+      if (!available() || url.protocol !== 'https:' || url.username || url.password ||
+          !endpoints.includes(url.host + url.pathname)) throw new Error('Online request unavailable');
+      const headers = Object.fromEntries(Object.entries(config.headers ?? {}).filter(
+        ([name]) => !/^(x-real-ip|x-forwarded-for|forwarded)$/i.test(name),
+      ));
+      const timeout = Math.min(config.timeout ?? 3000, 3000, deadline - Date.now());
+      const response = await withResolveBudget(
+        () => requester<T>({ ...config, headers, timeout, followRedirects: false }),
+        { signal, timeoutMs: Math.max(1, timeout) },
+      );
+      if (response.status === 401 || response.status === 403) authorizationDenied = true;
+      if (!available() || response.status < 200 || response.status >= 300) throw new Error('Online request rejected');
+      return response;
+    };
+    const candidates = await withResolveBudget(
+      () => search(query, account.cookie, 6, request),
+      { signal, timeoutMs: Math.max(1, Math.min(deadline - Date.now(), 3500)) },
     );
-    if (resolved?.url && !resolved.isTrial) {
-      const p = item.track.platform as CloudPlatformId;
-      return {
-        url: resolved.url,
-        headers: resolved.headers,
-        matchedPlatform: p,
-        matchedPlatformLabel: PLATFORM_LABELS[p] || p,
-        matchedTitle: item.track.title,
-      };
+    const protocol = createLxProtocol<Awaited<ReturnType<typeof resolveCandidateUrl>>, Track>();
+    const { on, send, EVENT_NAMES } = protocol.lx;
+    on(EVENT_NAMES.request, async ({ info }) => {
+      const selectedQuality = (Object.keys(lxQualities) as AudioQuality[]).find(key => lxQualities[key] === info.type);
+      return selectedQuality ? resolveCandidateUrl(info.musicInfo, account.cookie, selectedQuality, request) : null;
+    });
+    send(EVENT_NAMES.inited, { sources: { [code]: { actions: ['musicUrl'] } } });
+    for (const candidate of candidates.slice(0, 6)) {
+      if (!available()) break;
+      if (candidate.platform !== platform || !isSameRecording(track, candidate)) continue;
+      const type = lxQualities[quality];
+      if (!protocol.supports(code, type)) break;
+      const result = await withResolveBudget(async () => protocol.dispatch({
+        source: code, action: 'musicUrl', info: { type, musicInfo: candidate },
+      }),
+        { signal, timeoutMs: Math.max(1, deadline - Date.now()) },
+      ).catch(() => null);
+      if (available() && isFullStream(result)) {
+        const url = new URL(result.url);
+        if (url.protocol !== 'https:' || url.username || url.password || !mediaDomains.some(
+          domain => url.hostname === domain || url.hostname.endsWith(`.${domain}`),
+        )) continue;
+        return {
+          ...result,
+          source,
+          matchedPlatform: platform,
+          matchedPlatformLabel: PLATFORM_LABELS[platform],
+          matchedTitle: candidate.title,
+        };
+      }
     }
+    throw new Error('No playable match');
+  });
+  try {
+    return await Promise.any(attempts).catch(() => null);
+  } finally {
+    cancel();
+    options.signal?.removeEventListener('abort', cancel);
   }
-  return null;
 }

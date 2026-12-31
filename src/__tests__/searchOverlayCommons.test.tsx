@@ -252,10 +252,11 @@ describe('SearchOverlay open library (Wikimedia Commons CC0 / Public Domain)', (
     const headings = screen.getAllByRole('heading').map((heading) => heading.textContent ?? '');
     const openHeadingIndex = headings.findIndex((text) => text.includes('开放曲库 · 仅 CC0'));
     const localHeadingIndex = headings.findIndex((text) => text.includes('本地与已同步曲库'));
-    const onlineHeadingIndex = headings.findIndex((text) => text.includes('全网三平台聚合结果'));
+    const onlineHeadingIndex = headings.findIndex((text) => text.includes('在线与自定义音源'));
     expect(openHeadingIndex).toBeGreaterThanOrEqual(0);
-    expect(localHeadingIndex).toBeGreaterThan(openHeadingIndex);
-    expect(onlineHeadingIndex).toBeGreaterThan(localHeadingIndex);
+    expect(openHeadingIndex).toBeGreaterThan(localHeadingIndex);
+    expect(onlineHeadingIndex).toBeGreaterThanOrEqual(0);
+    expect(localHeadingIndex).toBeGreaterThan(onlineHeadingIndex);
 
     const commonsConfigs = capturedConfigs.filter(
       (config) => config.url === COMMONS_API_ENDPOINT,
@@ -308,7 +309,7 @@ describe('SearchOverlay open library (Wikimedia Commons CC0 / Public Domain)', (
     expect(screen.queryByText('Night Local')).not.toBeInTheDocument();
     expect(screen.queryByText('Night Plugin')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: '插件' }));
+    fireEvent.click(screen.getByRole('tab', { name: '自定义' }));
     expect(screen.getByText('Night Plugin')).toBeInTheDocument();
     expect(screen.queryByText('Open Night')).not.toBeInTheDocument();
     expect(screen.queryByText('Night Local')).not.toBeInTheDocument();
@@ -877,7 +878,7 @@ describe('SearchOverlay source scoping, isolation and deadlines', () => {
     expect(pluginCalls).toHaveLength(1);
     expect(directConfigs()).toHaveLength(directCountBefore);
 
-    fireEvent.click(screen.getByRole('tab', { name: '插件' }));
+    fireEvent.click(screen.getByRole('tab', { name: '自定义' }));
     expect(screen.getByText('Night Plugin')).toBeInTheDocument();
     expect(screen.queryByText('Open Retry')).not.toBeInTheDocument();
     expect(pluginCalls).toHaveLength(1);
@@ -902,7 +903,7 @@ describe('SearchOverlay source scoping, isolation and deadlines', () => {
     expect(commonsConfigs()).toHaveLength(1);
     expect(screen.queryByText('Night Local')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: '插件' }));
+    fireEvent.click(screen.getByRole('tab', { name: '自定义' }));
     expect(await screen.findByText('Night Plugin')).toBeInTheDocument();
     expect(pluginCalls).toHaveLength(1);
     expect(pluginCalls[0]).toMatchObject({ query: 'night', type: 'music', scope: 'all' });
@@ -1112,6 +1113,26 @@ describe('SearchOverlay source scoping, isolation and deadlines', () => {
     });
     expect(screen.queryByText('Night Plugin')).not.toBeInTheDocument();
     cancelView.unmount();
+  });
+
+  it('retains a fast platform and custom result when another platform hangs', async () => {
+    vi.useFakeTimers();
+    httpOverride = config => {
+      if (config.url.includes('mobilecdn.kugou.com')) {
+        return okResponse({ data: { info: [{ hash: 'aaaa', filename: 'Singer - Fast Result' }] } });
+      }
+      if (config.url === COMMONS_API_ENDPOINT) return okResponse(commonsApiResponse([]));
+      return new Promise<HttpResponse<unknown>>(() => {});
+    };
+    pluginResponder = async () => [PLUGIN_TRACK];
+    const view = render(<SearchOverlay {...makeOverlayProps()} />);
+    submitSearch('night');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByText(/Fast Result/)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(SEARCH_SOURCE_DEADLINE_MS); });
+    expect(screen.getByText(/Fast Result/)).toBeInTheDocument();
+    expect(screen.getByText('Night Plugin')).toBeInTheDocument();
+    view.unmount();
   });
 
   it('bounds slow platform search with a deadline and stops loading', async () => {

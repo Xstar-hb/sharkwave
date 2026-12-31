@@ -1,3 +1,4 @@
+import { localLxRoute, onlineLxRoute, sourceEnabled, sourceRoutesChangedEvent } from './plugins/sourceRoutes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import {
@@ -57,8 +58,12 @@ import {
   accountFingerprint,
   stripCredentialHeaders,
 } from './plugins/mediaSourceCache';
-import { RecoverableRetryGuard, isReResolvableTrack, isRecoverablePlaybackError, isNativeStallMessage } from './plugins/recoverablePlayback';
+import { RecoverableRetryGuard, isRecoverablePlaybackError, isNativeRecoveryMessage, isNativeStallMessage } from './plugins/recoverablePlayback';
 import { withResolveBudget } from './plugins/pluginManager';
+import { resolveLocalLx } from './plugins/localLxSource';
+import { isFullStream, streamExpiry } from './plugins/streamAvailability';
+import type { ResolvedMediaSource } from './plugins/pluginSandbox';
+import { fetchPublicChart } from './services/platforms/neteaseService';
 import { sharedPluginManager } from './plugins/runtime';
 import {
   cancelAutoUpdate,
@@ -236,8 +241,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const playRequestIdRef = useRef(0);
   const hydrateRequestIdRef = useRef(0);
+  const loadedSourceRef = useRef<string | undefined>(undefined);
   const loadedTrackIdRef = useRef<string | null>(null);
-  const loadedExploreKeyRef = useRef<string | null>(null);
+  const exploreRequestRef = useRef(0);
   const spinTimerRef = useRef<number | null>(null);
   const resolvedMediaRef = useRef(new ResolvedMediaCache());
   const resolvingPluginIdsRef = useRef(new Map<string, number>());
@@ -247,14 +253,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const resolveAbortRef = useRef<AbortController | null>(null);
   const playIntentRef = useRef(false);
   const syncQueueActiveRef = useRef(false);
-  const failedTrackIdsInSweepRef = useRef(new Set<string>());
-  const consecutiveFailureCountRef = useRef(0);
-  const autoSkipTimerRef = useRef<number | null>(null);
   const hydratingAlbumIdsRef = useRef(new Set<string>());
-  const visibleCardsRef = useRef<AlbumCard[]>([]);
   const hydratedAlbumsRef = useRef<Record<string, HydratedAlbumInfo>>({});
   hydratedAlbumsRef.current = hydratedAlbums;
-  const resolveAndPlayTrackRef = useRef<((track: Track) => Promise<void>) | null>(null);
   const gravityVelocityRef = useRef(0);
   const gravityCalibratorRef = useRef(createGravityCalibrator());
   const detailAlbumRef = useRef<AlbumCard | null>(null);
@@ -267,12 +268,21 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     // Recompute whenever library slices or active filters change.
     [albums, playlists, exploreCards, plugins, activeTab, sourceScope, colorFilter, getVisibleCards],
   );
-  visibleCardsRef.current = visibleCards;
 
   const safeIndex =
     visibleCards.length > 0
       ? Math.min(Math.max(0, activeIndex), visibleCards.length - 1)
       : 0;
+  // A playing playlist keeps its identity and queue, but shows the playing song's sleeve.
+  // Do not move the user's browsing position or change the library artwork.
+  const stageCards = useMemo(() => {
+    if (!currentTrack?.artwork || !currentCardId) return visibleCards;
+    const index = visibleCards.findIndex(card => card.id === currentCardId);
+    if (index < 0 || visibleCards[index].artwork === currentTrack.artwork) return visibleCards;
+    const cards = visibleCards.slice();
+    cards[index] = { ...cards[index], artwork: currentTrack.artwork };
+    return cards;
+  }, [visibleCards, currentCardId, currentTrack?.artwork]);
   const activeCard = visibleCards[safeIndex] ?? null;
 
   const currentCard = useMemo(() => {
@@ -526,7 +536,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     () => plugins.filter((p) => p.enabled).map((p) => p.id).sort().join(','),
     [plugins],
   );
-  const exploreFetchKey = `${sourceScope}::${enabledPluginKey}`;
 
   // Keep shared plugin manager synchronized with persisted plugin list.
   useEffect(() => {
@@ -538,9 +547,22 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     preResolveEpochRef.current += 1;
     preResolveAbortRef.current?.abort();
     preResolveAbortRef.current = null;
-    resolveAbortRef.current?.abort();
-    resolveAbortRef.current = null;
   }, [plugins]);
+
+  const cancelPendingPlaybackResolution = useCallback(() => {
+    const pending = resolveAbortRef.current;
+    if (!pending || pending.signal.aborted) return;
+    pending.abort();
+    resolveAbortRef.current = null;
+    playIntentRef.current = false;
+    const store = usePlayerStore.getState();
+    store.setIsPlaying(false);
+    store.setStatusMessage('播放设置已更新，请点击播放重试。');
+  }, []);
+
+  useEffect(() => {
+    cancelPendingPlaybackResolution();
+  }, [accounts, quality, plugins, cancelPendingPlaybackResolution]);
 
   // Permanently enforce sensorLandscape orientation & default mechanical wheel feedback.
   useEffect(() => {
@@ -587,6 +609,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       quality: playerState.quality,
       cookies,
       resolvedMedia,
+      isSourceEnabled: sourceEnabled,
     });
   }, []);
 
@@ -596,6 +619,17 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     preResolveEpochRef.current += 1;
     resolvingPluginIdsRef.current.clear();
   }, []);
+
+  useEffect(() => {
+    const onSourceRoutesChanged = () => {
+      cancelPendingPlaybackResolution();
+      cancelPreResolve();
+      resolvedMediaRef.current.clear();
+      syncNativeQueueContext();
+    };
+    window.addEventListener(sourceRoutesChangedEvent, onSourceRoutesChanged);
+    return () => window.removeEventListener(sourceRoutesChangedEvent, onSourceRoutesChanged);
+  }, [cancelPendingPlaybackResolution, cancelPreResolve, syncNativeQueueContext]);
 
   const preResolveUpcomingPluginTrack = useCallback(
     (activeId: string, q: AudioQuality) => {
@@ -723,20 +757,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         source: opts.source,
         accountKey: opts.accountKey,
         acquiredAt: now,
-        expiresAt: opts.expiresAt ?? now + RESOLVED_MEDIA_TTL_MS,
+        expiresAt: streamExpiry(opts) ?? now + RESOLVED_MEDIA_TTL_MS,
       });
     },
     [],
   );
 
-  const clearAutoSkipState = useCallback(() => {
-    failedTrackIdsInSweepRef.current.clear();
-    consecutiveFailureCountRef.current = 0;
+  const clearPlaybackRetry = useCallback(() => {
     recoverRetryGuardRef.current.clear();
-    if (autoSkipTimerRef.current !== null) {
-      window.clearTimeout(autoSkipTimerRef.current);
-      autoSkipTimerRef.current = null;
-    }
   }, []);
 
   const isNonPlaybackPolicyError = useCallback((msg: string): boolean => {
@@ -754,97 +782,18 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     );
   }, []);
 
-  const handleUnplayableTrackAutoSkip = useCallback(
-    (failedTrack: Track, reason?: string) => {
-      if (autoSkipTimerRef.current !== null) {
-        window.clearTimeout(autoSkipTimerRef.current);
-        autoSkipTimerRef.current = null;
-      }
-      const store = usePlayerStore.getState();
-      failedTrackIdsInSweepRef.current.add(failedTrack.id);
-      consecutiveFailureCountRef.current += 1;
-
-      const maxAttempts = Math.min(8, Math.max(store.queue.length, 4));
-      if (consecutiveFailureCountRef.current >= maxAttempts) {
-        audioEngine.stopForSwitch();
-        playIntentRef.current = false;
-        store.setIsPlaying(false);
-        store.setProgress(0, failedTrack.duration || 0);
-        store.setStatusMessage(
-          reason || `连续 ${consecutiveFailureCountRef.current} 首无法播放，请检查登录状态或音源插件`,
-        );
-        return;
-      }
-
-      // 1) Try next untried track in current queue (bypassing loop-one for unplayable tracks)
-      const qLen = store.queue.length;
-      if (qLen > 1) {
-        const startIdx = store.queueIndex >= 0 ? store.queueIndex : 0;
-        for (let offset = 1; offset < qLen; offset += 1) {
-          const idx = (startIdx + offset) % qLen;
-          const candidate = store.queue[idx];
-          if (candidate && !failedTrackIdsInSweepRef.current.has(candidate.id)) {
-            store.playTrack(candidate, store.queue, store.currentCardId, store.playbackSource);
-            store.setStatusMessage(`「${failedTrack.title}」无法播放，已自动切换下一首`);
-            autoSkipTimerRef.current = window.setTimeout(() => {
-              autoSkipTimerRef.current = null;
-              void resolveAndPlayTrackRef.current?.(candidate);
-            }, 320);
-            return;
-          }
-        }
-      }
-
-      // 2) Fallback: jump to next adjacent card in visibleCards or library
-      const lib = useLibraryStore.getState();
-      const pool =
-        visibleCardsRef.current.length > 0
-          ? visibleCardsRef.current
-          : store.playbackSource === 'playlist'
-            ? lib.playlists
-            : lib.albums;
-      const curCardIdx = store.currentCardId
-        ? pool.findIndex((c) => c.id === store.currentCardId)
-        : lib.activeIndex;
-      for (let offset = 1; offset < pool.length; offset += 1) {
-        const nextCardIdx = (Math.max(0, curCardIdx) + offset) % pool.length;
-        const nextCard = pool[nextCardIdx];
-        if (!nextCard || nextCard.tracks.length === 0) continue;
-        const nextCandidate = nextCard.tracks.find(
-          (t) => !failedTrackIdsInSweepRef.current.has(t.id),
-        );
-        if (nextCandidate) {
-          if (pool === visibleCardsRef.current) {
-            setActiveIndex(nextCardIdx);
-          }
-          store.playTrack(
-            nextCandidate,
-            nextCard.tracks,
-            nextCard.id,
-            nextCard.kind === 'playlist' ? 'playlist' : 'album',
-          );
-          store.setStatusMessage(`「${failedTrack.title}」无法播放，已切换至「${nextCard.title}」`);
-          autoSkipTimerRef.current = window.setTimeout(() => {
-            autoSkipTimerRef.current = null;
-            void resolveAndPlayTrackRef.current?.(nextCandidate);
-          }, 320);
-          return;
-        }
-      }
-
-      audioEngine.stopForSwitch();
-      playIntentRef.current = false;
-      store.setIsPlaying(false);
-      store.setProgress(0, failedTrack.duration || 0);
-      store.setStatusMessage(
-        reason || `「${failedTrack.title}」无法播放，请登录对应平台或启用音源插件`,
-      );
-    },
-    [setActiveIndex],
-  );
+  const reportUnavailableTrack = useCallback((track: Track) => {
+    const store = usePlayerStore.getState();
+    if (store.currentTrack?.id !== track.id) return;
+    audioEngine.stopForSwitch();
+    loadedTrackIdRef.current = null;
+    playIntentRef.current = false;
+    store.setIsPlaying(false);
+    store.setStatusMessage(`已启用的音源未提供「${track.title}」的可播放完整版。请检查登录、网络或本地曲库，再点击播放重试。`);
+  }, []);
 
   const resolveAndPlayTrack = useCallback(
-    async (track: Track, resumeAtSec?: number) => {
+    async (track: Track, resumeAtSec?: number, failedSource?: string, refreshFailedSource = false) => {
       const requestId = playRequestIdRef.current + 1;
       playRequestIdRef.current = requestId;
       loadedTrackIdRef.current = null;
@@ -863,7 +812,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const remainingMs = () => Math.max(1, deadline - Date.now());
 
       const resumeIfNeeded = () => {
-        if (resumeAtSec && resumeAtSec > 0 && playRequestIdRef.current === requestId) {
+        if (resumeAtSec && resumeAtSec > 0 && stillCurrent() && playIntentRef.current) {
           void audioEngine.seek(resumeAtSec);
         }
       };
@@ -886,7 +835,15 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         return true;
       };
 
-      if (track.url || track.localUri) {
+      const rawAvailability = track.rawPluginItem as
+        | { isTrial?: boolean; isPreview?: boolean; expiresAt?: number }
+        | undefined;
+      if (!failedSource && (track.localUri || (track.url && (
+        track.platform === 'local' || track.platform === 'demo' ||
+        (sourceEnabled(track.platform) && isFullStream({ ...rawAvailability, url: track.url }))
+      )))) {
+        resolveAbortRef.current = null;
+        loadedSourceRef.current = track.localUri ? 'local' : track.platform;
         loadedTrackIdRef.current = track.id;
         setTopPlayed(recordTrackPlay(track));
         syncNativeQueueContext();
@@ -907,130 +864,102 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         (track.platform === 'kugou' &&
           (Boolean(rawItem?.hash) || /^kugou:[A-Fa-f0-9]{16,}$/.test(track.id)));
 
-      if (canResolveDirect) {
-        const currentAccounts = useAccountStore.getState().accounts;
-        const accountKey = accountFingerprint(currentAccounts);
+      const accounts = useAccountStore.getState().accounts;
+      const accountKey = accountFingerprint(accounts);
+      usePlayerStore.getState().setStatusMessage(`正在为「${track.title}」查找可播放音源…`);
+      const playResolved = async (stream: ResolvedMediaSource, label?: string, accountBound = false) => {
+        if (!stillCurrent(accountKey)) return;
+        resolveAbortRef.current = null;
+        loadedTrackIdRef.current = track.id;
+        loadedSourceRef.current = stream.source ?? track.platform;
+        storeResolvedMedia(track.id, {
+          ...stream, quality, resolvedQuality: stream.quality, source: loadedSourceRef.current,
+          accountKey: accountBound ? accountKey : undefined,
+        });
+        setTopPlayed(recordTrackPlay(track));
+        usePlayerStore.getState().setStatusMessage(label ? `「${track.title}」· ${label}` : null);
+        syncNativeQueueContext();
+        preResolveUpcomingPluginTrack(track.id, quality);
+        await audioEngine.loadAndPlay(track, stream);
+        resumeIfNeeded();
+      };
+
+      if (canResolveDirect && sourceEnabled(track.platform) && failedSource !== track.platform) {
         const direct = await withResolveBudget(
-          () => resolveDirectPlatformTrack(track, currentAccounts, quality),
-          { timeoutMs: remainingMs(), signal },
+          () => resolveDirectPlatformTrack(track, accounts, quality),
+          { timeoutMs: Math.min(6000, remainingMs()), signal },
         ).catch(() => null);
-        if (!stillCurrent(accountKey)) {
-          return;
-        }
-        if (direct?.url && !direct.isTrial) {
-          loadedTrackIdRef.current = track.id;
-          storeResolvedMedia(track.id, {
-            url: direct.url,
-            headers: direct.headers,
-            quality,
-            source: track.platform,
-            accountKey,
-          });
-          setTopPlayed(recordTrackPlay(track));
-          syncNativeQueueContext();
-          await audioEngine.loadAndPlay(track, {
-            url: direct.url,
-            headers: direct.headers,
-            quality,
-          });
-          resumeIfNeeded();
-          return;
-        }
-
-        // Cross-platform silent rescue for unplayable/grey/trial tracks
-        const rescued = await withResolveBudget(
-          () => rescueTrackAcrossPlatforms(track, currentAccounts, quality),
-          { timeoutMs: remainingMs(), signal },
-        ).catch(() => null);
-        if (!stillCurrent(accountKey)) {
-          return;
-        }
-        if (rescued?.url) {
-          loadedTrackIdRef.current = track.id;
-          storeResolvedMedia(track.id, {
-            url: rescued.url,
-            headers: rescued.headers,
-            quality,
-            source: track.platform,
-            accountKey,
-          });
-          setTopPlayed(recordTrackPlay(track));
-          usePlayerStore
-            .getState()
-            .setStatusMessage(`已从${rescued.matchedPlatformLabel}自动补全「${track.title}」`);
-          syncNativeQueueContext();
-          await audioEngine.loadAndPlay(track, {
-            url: rescued.url,
-            headers: rescued.headers,
-            quality,
-          });
-          resumeIfNeeded();
-          return;
-        }
-
-        if (direct?.url) {
-          loadedTrackIdRef.current = track.id;
-          storeResolvedMedia(track.id, {
-            url: direct.url,
-            headers: direct.headers,
-            quality,
-            source: track.platform,
-            accountKey,
-          });
-          setTopPlayed(recordTrackPlay(track));
-          if (direct.isTrial) {
-            usePlayerStore
-              .getState()
-              .setStatusMessage('当前为试听片段，登录 VIP 账号可畅听完整版');
-          }
-          syncNativeQueueContext();
-          await audioEngine.loadAndPlay(track, {
-            url: direct.url,
-            headers: direct.headers,
-            quality,
-          });
-          resumeIfNeeded();
+        if (!stillCurrent(accountKey)) return;
+        if (sourceEnabled(track.platform) && isFullStream(direct)) {
+          await playResolved({ ...direct, quality, source: track.platform }, undefined, true);
           return;
         }
       }
 
-      const resolved = await sharedPluginManager.resolveMediaSourceWithFallback(
-        track,
-        quality,
-        { timeoutMs: remainingMs(), signal },
+      // Give every eligible lane a chance within the switch budget; cancel the others when one wins.
+      const fallback = new AbortController();
+      const cancelFallback = () => fallback.abort();
+      signal.addEventListener('abort', cancelFallback, { once: true });
+      const options = { timeoutMs: remainingMs(), signal: fallback.signal, excludeSource: failedSource };
+      const requireStream = async <T,>(pending: Promise<T | null>): Promise<T> => {
+        const stream = await pending;
+        if (!stream) throw new Error('No playable fallback');
+        return stream;
+      };
+      let resolved: (ResolvedMediaSource & { label?: string; accountBound?: boolean }) | null;
+      try {
+        resolved = await withResolveBudget(() => Promise.any([
+          requireStream(sharedPluginManager.resolveMediaSourceWithFallback(track, quality, options)),
+          requireStream(sharedPluginManager.rescueTrack(track, quality, options)),
+          requireStream(rescueTrackAcrossPlatforms(track, accounts, quality, undefined, options)).then(stream => ({
+            ...stream, quality, label: `${onlineLxRoute.label} · ${stream.matchedPlatformLabel}`, accountBound: true,
+          })),
+        ]), { timeoutMs: remainingMs(), signal }).catch(() => null);
+      } finally {
+        fallback.abort();
+        signal.removeEventListener('abort', cancelFallback);
+      }
+      if (!stillCurrent(accountKey)) return;
+      if (resolved) {
+        await playResolved(resolved, resolved.label, resolved.accountBound);
+        return;
+      }
+
+      const library = useLibraryStore.getState();
+      const local = failedSource === localLxRoute.id ? null : await resolveLocalLx(
+        track, library.albums.concat(library.playlists).flatMap(card => card.tracks), quality,
       );
-      if (!stillCurrent()) {
+      if (!stillCurrent(accountKey)) return;
+      if (local) {
+        await playResolved(local, localLxRoute.label);
         return;
       }
-
-      if (!resolved) {
-        handleUnplayableTrackAutoSkip(track);
-        return;
+      if (refreshFailedSource && remainingMs() > 1 && failedSource !== localLxRoute.id) {
+        const retry = await withResolveBudget(
+          () => canResolveDirect && failedSource === track.platform && sourceEnabled(track.platform)
+            ? resolveDirectPlatformTrack(track, accounts, quality).then(stream =>
+                stream ? { ...stream, quality, source: track.platform } : null)
+            : sharedPluginManager.resolveMediaSourceWithFallback(track, quality, {
+                signal, timeoutMs: remainingMs(), onlySource: failedSource,
+              }),
+          { timeoutMs: remainingMs(), signal },
+        ).catch(() => null);
+        if (!stillCurrent(accountKey)) return;
+        if (isFullStream(retry) && retry.source === failedSource) {
+          await playResolved(retry, undefined, failedSource === track.platform);
+          return;
+        }
       }
-
-      loadedTrackIdRef.current = track.id;
-      storeResolvedMedia(track.id, {
-        url: resolved.url,
-        headers: resolved.headers,
-        quality,
-        resolvedQuality: resolved.quality,
-        source: resolved.source ?? track.platform,
-        accountKey: undefined,
-      });
-      setTopPlayed(recordTrackPlay(track));
-      syncNativeQueueContext();
-      preResolveUpcomingPluginTrack(track.id, quality);
-      await audioEngine.loadAndPlay(track, resolved);
-      resumeIfNeeded();
+      resolveAbortRef.current = null;
+      reportUnavailableTrack(track);
     },
     [
-      handleUnplayableTrackAutoSkip,
+      reportUnavailableTrack,
       preResolveUpcomingPluginTrack,
       storeResolvedMedia,
       syncNativeQueueContext,
     ],
   );
-  resolveAndPlayTrackRef.current = resolveAndPlayTrack;
 
   const hydrateAndReplaceAlbumQueue = useCallback(
     (card: AlbumCard) => {
@@ -1062,7 +991,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         playCardInPlace(card, 0, { openStage: false });
         return;
       }
-      clearAutoSkipState();
+      clearPlaybackRetry();
       const source: PlaybackSource = card.kind === 'playlist' ? 'playlist' : 'album';
       const hydrated = source === 'album' ? hydratedAlbumsRef.current[card.id] : undefined;
       const effectiveCard =
@@ -1082,7 +1011,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         hydrateAndReplaceAlbumQueue(card);
       }
     },
-    [clearAutoSkipState, hydrateAndReplaceAlbumQueue, playCardInPlace, resolveAndPlayTrack],
+    [clearPlaybackRetry, hydrateAndReplaceAlbumQueue, playCardInPlace, resolveAndPlayTrack],
   );
 
   // Automatic playback on CoverFlow swipe/gravity settle MUST keep user in CoverFlow (openStage: false)
@@ -1116,14 +1045,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         setStatusMessage('当前色调下暂无可播放曲目');
         return;
       }
-      clearAutoSkipState();
+      clearPlaybackRetry();
       setStageInitialTracklistOpen(false);
       playTrack(combined[0], combined, cardsToPlay[0]?.id ?? null, 'playlist');
       setLyricsOpen(true);
       void resolveAndPlayTrack(combined[0]);
       setStatusMessage(`正在连播同色系电台（共 ${combined.length} 首）`);
     },
-    [clearAutoSkipState, playTrack, resolveAndPlayTrack, setLyricsOpen, setStatusMessage],
+    [clearPlaybackRetry, playTrack, resolveAndPlayTrack, setLyricsOpen, setStatusMessage],
   );
 
   const handlePlayCard = useCallback(
@@ -1162,7 +1091,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         const willPlay = !player.isPlaying;
         togglePlay();
         if (willPlay) {
-          clearAutoSkipState();
+          clearPlaybackRetry();
           if (shouldOpenStage) {
             setStageInitialTracklistOpen(false);
             setLyricsOpen(true);
@@ -1174,8 +1103,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           }
         } else {
           playRequestIdRef.current += 1;
+          resolveAbortRef.current?.abort();
           playIntentRef.current = false;
-          clearAutoSkipState();
+          clearPlaybackRetry();
           void audioEngine.pause();
         }
         return;
@@ -1184,7 +1114,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       startAlbumCardPlayback(card, { openStage: shouldOpenStage });
     },
     [
-      clearAutoSkipState,
+      clearPlaybackRetry,
       playCardInPlace,
       resolveAndPlayTrack,
       setExploreCards,
@@ -1206,7 +1136,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     const willPlay = !player.isPlaying;
     togglePlay();
     if (willPlay) {
-      clearAutoSkipState();
+      clearPlaybackRetry();
       if (loadedTrackIdRef.current === player.currentTrack.id) {
         void audioEngine.play();
       } else {
@@ -1214,29 +1144,30 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
     } else {
       playRequestIdRef.current += 1;
+      resolveAbortRef.current?.abort();
       playIntentRef.current = false;
-      clearAutoSkipState();
+      clearPlaybackRetry();
       void audioEngine.pause();
     }
-  }, [activeCard, clearAutoSkipState, handlePlayCard, resolveAndPlayTrack, togglePlay]);
+  }, [activeCard, clearPlaybackRetry, handlePlayCard, resolveAndPlayTrack, togglePlay]);
 
   const handleNext = useCallback(() => {
-    clearAutoSkipState();
+    clearPlaybackRetry();
     nextTrack();
     const track = usePlayerStore.getState().currentTrack;
     if (track) {
       void resolveAndPlayTrack(track);
     }
-  }, [clearAutoSkipState, nextTrack, resolveAndPlayTrack]);
+  }, [clearPlaybackRetry, nextTrack, resolveAndPlayTrack]);
 
   const handlePrev = useCallback(() => {
-    clearAutoSkipState();
+    clearPlaybackRetry();
     prevTrack();
     const track = usePlayerStore.getState().currentTrack;
     if (track) {
       void resolveAndPlayTrack(track);
     }
-  }, [clearAutoSkipState, prevTrack, resolveAndPlayTrack]);
+  }, [clearPlaybackRetry, prevTrack, resolveAndPlayTrack]);
 
   const handleRandomPick = useCallback(() => {
     if (visibleCards.length === 0) {
@@ -1282,21 +1213,39 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     tick();
   }, [handlePlayCard, playCardInPlace, safeIndex, setActiveIndex, startAlbumCardPlayback, visibleCards]);
 
-  const handleRefresh = useCallback(() => {
-    if (activeTab === 'explore') {
-      loadedExploreKeyRef.current = exploreFetchKey;
-      void sharedPluginManager.getExploreSheets(sourceScope).then((cards) => {
-        setExploreCards(cards);
-        if (cards.length > 0) {
-          setStatusMessage(`已更新 ${cards.length} 个探索歌单`);
-        } else {
-          setStatusMessage('当前无可用探索数据，请检查插件配置');
-        }
-      });
-    } else {
-      setStatusMessage('已同步当前曲库视图');
+  const loadExplore = useCallback((manual: boolean) => {
+    const request = ++exploreRequestRef.current;
+    const showChart = sourceScope === 'all' || sourceScope === 'netease';
+    const chartId = 'explore:netease:hot';
+    let pending = Number(showChart) + Number(Boolean(enabledPluginKey));
+    let refreshed = 0;
+    const publish = (cards: AlbumCard[], chart: boolean) => {
+      if (request !== exploreRequestRef.current) return;
+      const previous = useLibraryStore.getState().exploreCards;
+      const other = previous.filter(card => (card.id === chartId) !== chart);
+      const next = chart ? [...cards, ...other] : [...other, ...cards];
+      refreshed += cards.length;
+      if (cards.length || !manual) setExploreCards(next);
+      if (--pending === 0 && manual) {
+        const count = useLibraryStore.getState().exploreCards.length;
+        setStatusMessage(refreshed ? '探索歌单已加载 · ' + count : '未获取到新歌单，请检查网络或音源');
+      }
+    };
+    if (!manual) setExploreCards([]);
+    if (showChart) {
+      void fetchPublicChart().then(card => publish([card], true), () => publish([], true));
     }
-  }, [activeTab, exploreFetchKey, setExploreCards, setStatusMessage, sourceScope]);
+    if (enabledPluginKey) {
+      void sharedPluginManager.getExploreSheets(sourceScope)
+        .then(cards => publish(cards, false), () => publish([], false));
+    }
+    if (!pending && manual) setStatusMessage('当前来源暂无探索歌单');
+  }, [enabledPluginKey, sourceScope, setExploreCards, setStatusMessage]);
+
+  const handleRefresh = useCallback(() => {
+    if (activeTab === 'explore') loadExplore(true);
+    else setStatusMessage('已同步当前曲库视图');
+  }, [activeTab, loadExplore, setStatusMessage]);
 
   const handleSeek = useCallback(
     (timeSec: number) => {
@@ -1317,7 +1266,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       cardId?: string | null,
       openStage = true,
     ) => {
-      clearAutoSkipState();
+      clearPlaybackRetry();
       setStageInitialTracklistOpen(false);
       const lib = useLibraryStore.getState();
       const matchedCard = cardId
@@ -1333,7 +1282,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
       void resolveAndPlayTrack(track);
     },
-    [clearAutoSkipState, playTrack, resolveAndPlayTrack, setLyricsOpen],
+    [clearPlaybackRetry, playTrack, resolveAndPlayTrack, setLyricsOpen],
   );
 
   const handleAddToQueue = useCallback(
@@ -1367,7 +1316,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handlePlayAlbumTrackAndOpenStage = useCallback(
     (track: Track, list: Track[], cardId?: string | null) => {
-      clearAutoSkipState();
+      clearPlaybackRetry();
       setStageInitialTracklistOpen(false);
       const targetId = cardId ?? detailAlbumRef.current?.id ?? null;
       const source: PlaybackSource =
@@ -1376,13 +1325,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       void resolveAndPlayTrack(track);
       setLyricsOpen(true);
     },
-    [clearAutoSkipState, playTrack, resolveAndPlayTrack, setLyricsOpen],
+    [clearPlaybackRetry, playTrack, resolveAndPlayTrack, setLyricsOpen],
   );
 
   const handleShuffleAlbumAndOpenStage = useCallback(
     (list: Track[], cardId?: string | null) => {
       if (list.length === 0) return;
-      clearAutoSkipState();
+      clearPlaybackRetry();
       setStageInitialTracklistOpen(false);
       const shuffled = [...list];
       for (let i = shuffled.length - 1; i > 0; i -= 1) {
@@ -1396,7 +1345,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       void resolveAndPlayTrack(shuffled[0]);
       setLyricsOpen(true);
     },
-    [clearAutoSkipState, playTrack, resolveAndPlayTrack, setLyricsOpen],
+    [clearPlaybackRetry, playTrack, resolveAndPlayTrack, setLyricsOpen],
   );
 
   const handleBookmarkTrack = useCallback(
@@ -1515,6 +1464,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       if (syncResult) {
         if (usePlayerStore.getState().currentTrack?.platform === 'demo') {
           playRequestIdRef.current += 1;
+          resolveAbortRef.current?.abort();
           loadedTrackIdRef.current = null;
           void audioEngine.stopForSwitch();
           usePlayerStore.setState({
@@ -1528,10 +1478,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           });
           syncNativeQueueContext(true);
         }
-        syncPlatformLibrary(acceptedAccount.platform, syncResult.playlists, syncResult.albums);
+        syncPlatformLibrary(acceptedAccount.platform, syncResult.playlists, syncResult.albums, Boolean(liveAccount && syncResult.account.syncWarning));
         setActiveTab('albums');
         setStatusMessage(
-          `已同步 ${acceptedAccount.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+          syncResult.account.syncWarning || `已同步 ${acceptedAccount.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
         );
       } else {
         setStatusMessage(`已连接 ${acceptedAccount.nickname}`);
@@ -1556,6 +1506,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       setAccount(syncResult.account);
       if (usePlayerStore.getState().currentTrack?.platform === 'demo') {
         playRequestIdRef.current += 1;
+        resolveAbortRef.current?.abort();
         loadedTrackIdRef.current = null;
         void audioEngine.stopForSwitch();
         usePlayerStore.setState({
@@ -1573,9 +1524,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         syncResult.account.platform,
         syncResult.playlists,
         syncResult.albums,
+        Boolean(syncResult.account.syncWarning),
       );
       setStatusMessage(
-        `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
+        syncResult.account.syncWarning || `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
       );
     },
     [setAccount, setStatusMessage, syncNativeQueueContext, syncPlatformLibrary],
@@ -1613,30 +1565,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     [toggleVinylMode],
   );
 
-  // Hydrate or refresh Explore cards when entering Explore or changing sourceScope.
+  // Defer until the plugin list is loaded, skipping StrictMode's discarded mount.
   useEffect(() => {
-    if (activeTab !== 'explore' || !enabledPluginKey) {
-      return;
-    }
-    if (loadedExploreKeyRef.current === exploreFetchKey) {
-      return;
-    }
-    let cancelled = false;
-    let completed = false;
-    loadedExploreKeyRef.current = exploreFetchKey;
-    void sharedPluginManager.getExploreSheets(sourceScope).then((cards) => {
-      completed = true;
-      if (!cancelled) {
-        setExploreCards(cards);
-      }
-    });
+    const timer = window.setTimeout(() => loadExplore(false), 0);
     return () => {
-      cancelled = true;
-      if (!completed && loadedExploreKeyRef.current === exploreFetchKey) {
-        loadedExploreKeyRef.current = null;
-      }
+      window.clearTimeout(timer);
+      exploreRequestRef.current++;
     };
-  }, [activeTab, enabledPluginKey, exploreFetchKey, setExploreCards, sourceScope]);
+  }, [loadExplore]);
 
   // Hydrate remote track lyrics when full-screen lyrics, Album Wall, or StandBy mode opens on a track lacking rawLrc.
   useEffect(() => {
@@ -1680,7 +1616,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     // so old results can never be handed to native as a fresh direct URL.
     cancelPreResolve();
     syncNativeQueueContext();
-  }, [accounts, cancelPreResolve, playMode, quality, queue, queueIndex, syncNativeQueueContext]);
+  }, [accounts, cancelPreResolve, playMode, quality, queue, queueIndex, plugins, syncNativeQueueContext]);
 
   // Sync audioEngine events into Zustand player store + recover state when returning or recreating from background.
   useEffect(() => {
@@ -1783,6 +1719,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           : store.queue.findIndex((item) => item.id === trackId);
       const nextItem = idx >= 0 ? store.queue[idx] : store.queue.find((item) => item.id === trackId);
       if (!nextItem) return;
+      if (loadedTrackIdRef.current !== nextItem.id) loadedSourceRef.current = nextItem.platform;
       loadedTrackIdRef.current = nextItem.id;
       const resolvedPlaying =
         typeof playingOverride === 'boolean' ? playingOverride : true;
@@ -1876,12 +1813,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     });
 
     const offTime = audioEngine.onTimeUpdate(({ currentTime: t, duration: d }) => {
-      if (t >= 0.4) {
-        consecutiveFailureCountRef.current = 0;
-      }
-      if (t >= 1.5 && failedTrackIdsInSweepRef.current.size > 0) {
-        failedTrackIdsInSweepRef.current.clear();
-      }
       usePlayerStore.getState().setProgress(t, d);
     });
     const offState = audioEngine.onStateChange((playing) => {
@@ -1926,34 +1857,21 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         return;
       }
 
-      // On Android the native service owns playback-error recovery (its own
-      // one-shot retry + bounded skip). The foreground must not double-retry or
-      // double-skip; it only surfaces the terminal stall so recovery is not stolen.
-      if (isNativeAndroid()) {
-        if (isNativeStallMessage(msg)) {
-          store.setStatusMessage(msg);
-        }
-        return;
-      }
+      const native = isNativeAndroid();
+      if (native && !isNativeStallMessage(msg)) return;
 
       const activeTrack = store.currentTrack;
       const isLoaded = activeTrack != null && loadedTrackIdRef.current === activeTrack.id;
-      // The audio engine emits stateChange(false) before the error, so use the
-      // playback intent (not store.isPlaying) to decide whether a retry is legal.
-      if (isLoaded && playIntentRef.current && isRecoverablePlaybackError(msg)) {
-        // Recoverable stream/expiry error: re-resolve the current track once and
-        // resume real progress, guarded by the request id so a newer switch/pause wins.
-        if (
-          isReResolvableTrack(activeTrack) &&
-          recoverRetryGuardRef.current.canRetry(activeTrack.id)
-        ) {
+      if (isLoaded && playIntentRef.current) {
+        if ((!native || (document.visibilityState === 'visible' && isNativeRecoveryMessage(msg))) &&
+          !activeTrack.localUri && activeTrack.platform !== 'local' && activeTrack.platform !== 'demo' &&
+          recoverRetryGuardRef.current.canRetry(activeTrack.id)) {
           recoverRetryGuardRef.current.markRetried(activeTrack.id);
-          void resolveAndPlayTrack(activeTrack, store.currentTime);
+          void resolveAndPlayTrack(activeTrack, store.currentTime, loadedSourceRef.current,
+            isRecoverablePlaybackError(msg));
           return;
         }
-      }
-      if (isLoaded && playIntentRef.current) {
-        handleUnplayableTrackAutoSkip(activeTrack, `「${activeTrack.title}」无法播放，已自动切换下一首`);
+        reportUnavailableTrack(activeTrack);
         return;
       }
       store.setStatusMessage(msg);
@@ -1979,13 +1897,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       if (spinTimerRef.current !== null) {
         window.clearTimeout(spinTimerRef.current);
       }
-      if (autoSkipTimerRef.current !== null) {
-        window.clearTimeout(autoSkipTimerRef.current);
-        autoSkipTimerRef.current = null;
-      }
     };
   }, [
-    handleUnplayableTrackAutoSkip,
+    reportUnavailableTrack,
     isNonPlaybackPolicyError,
     preResolveUpcomingPluginTrack,
     resolveAndPlayTrack,
@@ -2431,10 +2345,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
                 if (result.playlists.length > 0 || result.albums.length > 0) {
                   useLibraryStore
                     .getState()
-                    .syncPlatformLibrary(acc.platform, result.playlists, result.albums);
+                    .syncPlatformLibrary(acc.platform, result.playlists, result.albums, Boolean(result.account.syncWarning));
                   useAccountStore.getState().setAccount(result.account);
                 }
-                recordAutoSyncSuccess(result.account);
+                if (!result.account.syncWarning) recordAutoSyncSuccess(result.account);
               } catch {
                 // Auto-sync failures must not start the per-account cooldown.
               }
@@ -2460,6 +2374,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       if (event.mode === 'end-of-album') {
         if (store.sleepTimerMode !== 'end-of-album') return;
         playRequestIdRef.current += 1;
+        resolveAbortRef.current?.abort();
         playIntentRef.current = false;
         store.clearSleepTimer();
         store.setIsPlaying(false);
@@ -2477,6 +2392,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         return;
       }
       playRequestIdRef.current += 1;
+      resolveAbortRef.current?.abort();
       playIntentRef.current = false;
       store.clearSleepTimer();
       store.setIsPlaying(false);
@@ -2530,6 +2446,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const remainMs = sleepTimerEndAt - Date.now();
       if (remainMs <= 0) {
         playRequestIdRef.current += 1;
+        resolveAbortRef.current?.abort();
         playIntentRef.current = false;
         clearSleepTimer();
         setSleepTimerRemainLabel(null);
@@ -2776,7 +2693,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         />
       ) : (
         <CoverFlowStage
-          cards={visibleCards}
+          cards={stageCards}
           activeIndex={safeIndex}
           currentCardId={currentCardId}
           isPlaying={isPlaying}
@@ -2805,7 +2722,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           sourceLabel={sourceInfo.label}
           sourceSublabel={sourceInfo.sublabel}
           sourceAvatarUrl={sourceInfo.avatarUrl}
-          activeCard={activeCard}
+          activeCard={currentTrack ? currentCard : activeCard}
           currentTrack={currentTrack}
           isPlaying={isPlaying}
           playMode={playMode}
@@ -2940,7 +2857,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         albums={albums}
         playlists={playlists}
         exploreCards={exploreCards}
-        sourceScope={sourceScope}
+        sourceScope="all"
         accounts={accounts}
         likedTrackIds={likedTrackIds}
         onClose={() => setSearchOpen(false)}

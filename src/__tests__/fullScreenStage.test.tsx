@@ -240,7 +240,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     fireEvent.submit(input.closest('form')!);
 
     await waitFor(() => {
-      expect(searchSpy).toHaveBeenCalledWith('霓虹', 'music', 'all');
+      expect(searchSpy).toHaveBeenCalledWith('霓虹', 'music', 'all', 1, expect.any(Function));
     });
 
     // Both local demo match ("失焦霓虹") and remote plugin match ("霓虹潮汐") appear

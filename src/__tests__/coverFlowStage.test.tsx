@@ -60,6 +60,32 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     resetStores();
   });
 
+  it('uses a startup chart only in place of the demo deck, never over user albums', () => {
+    const chart = { ...DEMO_ALBUMS[0], id: 'explore:netease:hot', platform: 'netease' };
+    useLibraryStore.getState().setExploreCards([chart]);
+    const visible = () => useLibraryStore.getState().getVisibleCards();
+    expect(visible()[0].id).toBe('explore:single:' + chart.tracks[0].id);
+    expect(useLibraryStore.getState().albums).toBe(DEMO_ALBUMS);
+    const personal = { ...DEMO_ALBUMS[1], id: 'personal', platform: 'qq' };
+    useLibraryStore.setState({ albums: [personal] });
+    expect(visible().map(card => card.id)).toEqual(['personal']);
+  });
+
+  it('keeps the playing sleeve and its reflection in sync with the dock without changing the playlist', () => {
+    const list: AlbumCard = { ...DEMO_ALBUMS[0], kind: 'playlist' };
+    useLibraryStore.setState({ playlists: [list], activeTab: 'playlists' });
+    const { container } = render(<App />);
+    for (const next of DEMO_ALBUMS.slice(1, 3)) {
+      const track = { ...next.tracks[0], artwork: next.artwork };
+      act(() => usePlayerStore.setState({ currentTrack: track, currentCardId: list.id }));
+      const dock = screen.getByTestId('dock-expand-trigger').querySelector('img');
+      expect(dock?.getAttribute('src') === track.artwork).toBe(true);
+      expect(Array.from(container.querySelectorAll('img')).filter(img =>
+        img.getAttribute('src') === track.artwork).length).toBeGreaterThanOrEqual(3);
+      expect(useLibraryStore.getState().playlists[0].artwork === list.artwork).toBe(true);
+    }
+  });
+
   it('clicking the centered 3D card starts and pauses playback in place without opening FullScreenStage', () => {
     render(<App />);
 
@@ -253,7 +279,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
 
     // Start playing remote track -> enters async plugin resolution
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
-    expect(resolveSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(resolveSpy).toHaveBeenCalledTimes(1));
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
     // Pause before resolution completes
@@ -269,7 +295,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
 
     // Resume via dock Play button -> must re-resolve & loadAndPlay rather than calling audioEngine.play()
     fireEvent.click(screen.getByRole('button', { name: '播放' }));
-    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(resolveSpy).toHaveBeenCalledTimes(2));
     expect(audioEngine.play).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -432,7 +458,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     });
   });
 
-  it('silences previous audio via stopForSwitch and auto-skips unresolvable track to adjacent playable album', async () => {
+  it('silences previous audio and keeps an unresolvable track selected', async () => {
     const stopSpy = vi.spyOn(audioEngine, 'stopForSwitch');
     vi.spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback').mockResolvedValue(null);
 
@@ -466,15 +492,18 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
-    // Switch to the second (unresolvable) card and attempt playback -> auto-skips back to playable DEMO_ALBUMS[0]
+    // Switch to the second card and keep that selection if no authorized stream is available.
     fireEvent.keyDown(window, { key: 'ArrowRight' });
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
 
     await waitFor(() => {
-      expect(usePlayerStore.getState().statusMessage).toContain('无法播放');
+      expect(usePlayerStore.getState().statusMessage).toContain('未提供「缺失曲目」的可播放完整版');
     });
     expect(stopSpy).toHaveBeenCalled();
-    expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[0].id);
+    expect(usePlayerStore.getState().currentCardId).toBe(brokenRemote.id);
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(brokenRemote.tracks[0].id);
+    expect(usePlayerStore.getState().isPlaying).toBe(false);
+    expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
 
     // When the entire library has only unplayable tracks, playback stops cleanly at 0
     act(() => {

@@ -484,6 +484,7 @@ describe('v0.9.9 Platform Providers, StandBy Upgrades & Tactile Controls', () =>
         usePlayerStore.setState({ currentTime: 16 });
       });
       expect(screen.getByTestId('standby-active-lyric')).toHaveTextContent('童年的荡秋千');
+      expect(screen.getByTestId('standby-live-lyrics').querySelectorAll('p').length).toBeLessThanOrEqual(2);
 
       // Exit capsule starts visible, auto-hides after 5000ms and becomes non-interactive
       const exitBtn = screen.getByTestId('exit-standby-btn');

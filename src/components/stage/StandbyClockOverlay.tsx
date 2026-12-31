@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Disc3, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
 import {
@@ -95,7 +96,6 @@ const LockscreenLiveLyrics = memo(function LockscreenLiveLyrics({
   }
 
   const effectiveIdx = activeIndex >= 0 ? activeIndex : 0;
-  const prevLine = effectiveIdx > 0 ? lyricLines[effectiveIdx - 1] : null;
   const activeLine = lyricLines[effectiveIdx] ?? null;
   const nextLine =
     effectiveIdx + 1 < lyricLines.length ? lyricLines[effectiveIdx + 1] : null;
@@ -107,13 +107,8 @@ const LockscreenLiveLyrics = memo(function LockscreenLiveLyrics({
   return (
     <div
       data-testid="standby-live-lyrics"
-      className="flex min-h-[40px] flex-col justify-center gap-0.5 py-0.5 text-left"
+      className="flex h-[42px] flex-col justify-center gap-0.5 py-0.5 text-left"
     >
-      {prevLine && (
-        <p className="truncate text-[10px] leading-snug tracking-[0.02em] text-white/32">
-          {prevLine.text}
-        </p>
-      )}
       {activeLine && (
         <p
           key={activeLine.time}
@@ -294,36 +289,27 @@ export function StandbyClockOverlay({
 }: StandbyClockOverlayProps) {
   const [now, setNow] = useState(() => new Date());
   const [exitVisible, setExitVisible] = useState(true);
-  const [drift, setDrift] = useState({ x: 0, y: 0 });
   const hideTimerRef = useRef<number | null>(null);
 
   const rawArtwork = track?.artwork?.trim() || '';
-  const artworkHero = useDecodedArtwork(rawArtwork, true);
-  const artworkThumb = useDecodedArtwork(rawArtwork, false);
-
-  const [coverLayers, setCoverLayers] = useState<[string, string]>([artworkHero, artworkHero]);
-  const [activeCoverIdx, setActiveCoverIdx] = useState<0 | 1>(0);
-  const lastCoverRef = useRef<string>(artworkHero);
+  const artworkThumb = useDecodedArtwork(open ? rawArtwork : '', false, true);
+  const artworkHero = useDecodedArtwork(open ? rawArtwork : '', true, true);
+  const [cover, setCover] = useState({ active: 0, layers: ['', ''] });
 
   useEffect(() => {
-    if (!artworkHero || artworkHero === lastCoverRef.current) return;
-    const prevWasEmpty = !lastCoverRef.current;
-    lastCoverRef.current = artworkHero;
-    if (prevWasEmpty) {
-      setCoverLayers([artworkHero, artworkHero]);
-      setActiveCoverIdx(0);
+    if (!open || !rawArtwork) {
+      setCover(previous => previous.layers.some(Boolean) ? { active: 0, layers: ['', ''] } : previous);
       return;
     }
-    setActiveCoverIdx((prev) => {
-      const next: 0 | 1 = prev === 0 ? 1 : 0;
-      setCoverLayers((layers) => {
-        const copy: [string, string] = [layers[0], layers[1]];
-        copy[next] = artworkHero;
-        return copy;
-      });
-      return next;
+    if (!artworkHero) return;
+    setCover(previous => {
+      if (previous.layers[previous.active] === artworkHero) return previous;
+      const active = 1 - previous.active;
+      const layers = [...previous.layers];
+      layers[active] = artworkHero;
+      return { active, layers };
     });
-  }, [artworkHero]);
+  }, [artworkHero, open, rawArtwork]);
 
   const resolveInitialAtmosphere = (): AlbumAtmosphere => {
     if (!open) return DEFAULT_ATMOSPHERE;
@@ -394,11 +380,7 @@ export function StandbyClockOverlay({
       if (key !== lastMinuteKey) {
         lastMinuteKey = key;
         setNow(next);
-        const mins = next.getMinutes();
-        setDrift({
-          x: Math.round(Math.sin(mins * 0.65) * 2),
-          y: Math.round(Math.cos(mins * 0.5) * 2),
-        });
+
       }
     }, 1000);
 
@@ -425,7 +407,7 @@ export function StandbyClockOverlay({
     '--lock-accent-glow': hexWithAlpha(atmosphere.accent, 0.45),
   } as CSSProperties;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -435,7 +417,7 @@ export function StandbyClockOverlay({
       onPointerDownCapture={wakeExitButton}
       onClick={wakeExitButton}
       style={lockVars}
-      className="fixed inset-0 z-[92] overflow-hidden bg-[#040406] text-[#f5f5f7] select-none"
+      className="lockscreen-viewport fixed inset-0 z-[92] overflow-hidden bg-[#040406] text-[#f5f5f7] select-none"
     >
       {/* Layer 1: Album-colored ambient aura across both the artwork side and vinyl horizon */}
       <div
@@ -453,12 +435,12 @@ export function StandbyClockOverlay({
       {/* Left Album Artwork overlapping deep under the vinyl */}
       <div aria-hidden="true" className="lockscreen-art-wrap pointer-events-none z-[2] overflow-hidden">
         {[0, 1].map((idx) => {
-          const src = coverLayers[idx];
-          const isActive = activeCoverIdx === idx;
+          const src = cover.layers[idx];
+          const isActive = cover.active === idx;
           return (
             <div
               key={idx}
-              className="absolute inset-0 transition-opacity duration-[950ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+              className="absolute inset-0 transition-opacity duration-[650ms] motion-reduce:transition-none"
               style={{ opacity: isActive ? 1 : 0 }}
             >
               {src ? (
@@ -466,7 +448,7 @@ export function StandbyClockOverlay({
                   src={src}
                   alt=""
                   draggable={false}
-                  className="h-full w-full object-cover object-center opacity-[0.88] contrast-[1.04]"
+                  className="block h-full w-full object-cover object-center"
                 />
               ) : (
                 <div className="h-full w-full bg-[radial-gradient(circle_at_35%_55%,rgba(255,255,255,0.06)_0%,rgba(4,4,6,0)_70%)]" />
@@ -487,13 +469,9 @@ export function StandbyClockOverlay({
       </div>
 
       {/* Layer 2.5: Cloud-shaped album & vapour wisps clinging OVER the vinyl's overlapping grooves */}
-      <LockscreenAlbumCloudBridge artworkUrl={rawArtwork} atmosphere={atmosphere} />
+      <LockscreenAlbumCloudBridge artworkUrl={artworkThumb} atmosphere={atmosphere} />
 
-      {/* Layer 3: Single GPU-isolated Editorial Foreground (zero duplicate player blocks, zero flicker) */}
-      <div
-        className="lockscreen-layout"
-        style={{ transform: 'translate3d(0, 0, 0)', backfaceVisibility: 'hidden' }}
-      >
+      <div className="lockscreen-layout">
         <div className="relative z-30 flex shrink-0 items-center justify-between gap-4">
           <SharkWaveWordmark />
           <button
@@ -521,14 +499,11 @@ export function StandbyClockOverlay({
         </div>
 
         {/* Unified responsive editorial stage: single Clock + single Player block (with live lyrics) */}
-        <div
-          className="lockscreen-stage-body"
-          style={{ transform: `translate3d(${drift.x}px, ${drift.y}px, 0)` }}
-        >
+        <div className="lockscreen-stage-body">
           <div className="lockscreen-clock-block">
             <div
               data-testid="standby-clock-time"
-              className="lockscreen-editorial-serif lockscreen-clock-digits text-white/95 tabular-nums drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]"
+              className="lockscreen-editorial-serif lockscreen-clock-digits text-white/95 tabular-nums [text-shadow:0_4px_24px_rgba(0,0,0,0.65)]"
             >
               {hh}
               <span className="mx-[0.04em] opacity-72">:</span>
@@ -631,6 +606,7 @@ export function StandbyClockOverlay({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

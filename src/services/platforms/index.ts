@@ -1,3 +1,4 @@
+import { sourceEnabled } from '../../plugins/sourceRoutes';
 import type { HttpRequester } from '../../plugins/httpBridge';
 import type { AudioQuality, Track } from '../../types/music';
 import {
@@ -95,6 +96,7 @@ export async function searchDirectPlatforms(
   accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
   platformFilter?: CloudPlatformId | 'all',
   requester?: HttpRequester,
+  onResult?: (tracks: Track[]) => void,
 ): Promise<Track[]> {
   const q = keyword.trim();
   if (!q) return [];
@@ -104,11 +106,14 @@ export async function searchDirectPlatforms(
       : ['netease', 'qq', 'kugou'];
 
   const settled = await Promise.allSettled(
-    targets.map((p) => {
+    targets.filter(sourceEnabled).map((p) => {
       if (p === 'netease') return searchNeteaseTracks(q, accounts.netease?.cookie, 12, requester);
       if (p === 'qq') return searchQQTracks(q, accounts.qq?.cookie, 12, requester);
       return searchKuGouTracks(q, accounts.kugou?.cookie, 12, requester);
-    }),
+    }).map(request => request.then(tracks => {
+      if (tracks.length) onResult?.(tracks);
+      return tracks;
+    })),
   );
 
   const buckets = settled.map((s) => (s.status === 'fulfilled' ? s.value : []));

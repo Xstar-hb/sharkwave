@@ -57,6 +57,10 @@ export function isRecoverablePlaybackError(message: string): boolean {
   return RECOVERABLE_MARKERS.some((m) => lower.includes(m));
 }
 
+export function isNativeRecoveryMessage(message: string): boolean {
+  return message.startsWith('当前曲目播放失败');
+}
+
 const NATIVE_STALL_MARKERS = [
   '后台未能获取到可播放音频流',
   '后台解析超时',
@@ -69,7 +73,7 @@ const NATIVE_STALL_MARKERS = [
  * recovering from. Only terminal stalls should be surfaced to the user.
  */
 export function isNativeStallMessage(message: string): boolean {
-  return NATIVE_STALL_MARKERS.some((m) => message.includes(m));
+  return isNativeRecoveryMessage(message) || NATIVE_STALL_MARKERS.some((m) => message.includes(m));
 }
 
 /**

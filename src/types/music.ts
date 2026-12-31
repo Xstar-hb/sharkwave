@@ -90,6 +90,7 @@ export interface PluginUserVariable {
 }
 
 export interface PluginMeta {
+  musicUrlSources?: string[];
   id: string;
   name: string;
   version: string;

@@ -1,3 +1,4 @@
+import { useListEntrance } from '../../lib/useListEntrance';
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Disc3, Loader2, RefreshCw } from 'lucide-react';
 import { formatSyncedAt, getPlatformMeta } from '../../lib/platformMeta';
@@ -22,6 +23,7 @@ export function PlaylistSyncTab({
   onResyncedPlaylist,
   onStatusMessage,
 }: PlaylistSyncTabProps) {
+  const syncedEntrance = useListEntrance('PlaylistSyncTab-synced');
   const [input, setInput] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [resyncingId, setResyncingId] = useState<string | null>(null);
@@ -157,7 +159,7 @@ export function PlaylistSyncTab({
             暂无外部同步歌单，粘贴上方分享链接即可一键导入
           </div>
         ) : (
-          <ul className="flex flex-col gap-1.5">
+          <ul ref={syncedEntrance} className="flex flex-col gap-1.5">
             {syncedPlaylists.map((card) => {
               const meta = getPlatformMeta(card.platform);
               const isBusy = resyncingId === card.id;

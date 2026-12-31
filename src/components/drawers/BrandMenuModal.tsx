@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  ChevronRight,
   Download,
   HardDrive,
   RefreshCw,
@@ -68,6 +69,8 @@ export function BrandMenuModal({
   onStatusMessage,
 }: BrandMenuModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const spatial = useSpatialTransition(open, '[data-testid="brand-menu-trigger"]', 'tl');
 
@@ -106,7 +109,7 @@ export function BrandMenuModal({
 
   return (
     <div
-      className="brand-menu-backdrop fixed inset-0 z-[90] flex items-start justify-start bg-black/45"
+      className="brand-menu-backdrop fixed inset-0 z-[90] flex items-start justify-start bg-black/15"
       style={spatial.backdropStyle}
       onClick={onClose}
     >
@@ -118,24 +121,24 @@ export function BrandMenuModal({
         ref={spatial.panelRef as React.RefObject<HTMLDivElement>}
         style={spatial.panelStyle}
         onClick={(e) => e.stopPropagation()}
-        className="apple-glass-panel brand-menu-panel flex w-[min(86vw,372px)] flex-col overflow-hidden rounded-[18px] text-[#f5f5f7]"
+        className="apple-glass-panel brand-menu-panel flex w-[min(82vw,284px)] flex-col overflow-hidden rounded-[23px] text-[#f5f5f7]"
       >
         {/* Header: version, build and connected library stats */}
-        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-white/10 px-3.5 py-2">
+        <div className="flex shrink-0 items-start justify-between gap-2 px-3.5 pt-2 pb-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-[13px] font-bold tracking-[0.18em] text-white">
-                SHARKWAVE
+              <h2 className="text-[15px] font-semibold tracking-[-0.025em] text-white">
+                SharkWave
               </h2>
-              <span className="rounded-full border border-white/18 bg-white/10 px-2 py-0.5 text-[9.5px] font-medium text-white/84 tabular-nums">
+              <span className="rounded-full border border-white/18 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white/84 tabular-nums">
                 v{currentVersion}
               </span>
             </div>
             <p
               data-testid="brand-menu-stats"
-              className="mt-0.5 text-[9.5px] leading-snug text-white/50 tabular-nums"
+              className="mt-0.5 text-[11px] leading-snug text-white/50 tabular-nums"
             >
-              Build #{APP_BUILD_CODE} · 已连 {accountCount} 平台 · {syncedAlbumCount} 专辑 · {playlistCount} 歌单
+              <span className="sr-only">Build #{APP_BUILD_CODE} · </span>已连 {accountCount} 平台 · {syncedAlbumCount} 专辑 · {playlistCount} 歌单
             </p>
           </div>
           <button
@@ -166,10 +169,10 @@ export function BrandMenuModal({
                 <Clock className="h-3.5 w-3.5" strokeWidth={1.8} aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <p className="text-[11.5px] font-medium text-white/92">桌面摆件</p>
+                <p className="text-[13px] font-medium text-white/92">桌面摆件</p>
               </div>
             </div>
-            <span className="shrink-0 text-[10px] text-white/45">开启</span>
+            <ChevronRight className="h-4 w-4 text-white/50" aria-hidden="true" />
           </button>
 
           {/* 2. Backup & restore */}
@@ -179,27 +182,30 @@ export function BrandMenuModal({
             aria-labelledby="brand-menu-backup-title"
             className="rounded-2xl border border-white/10 bg-white/[0.04] p-2.5"
           >
-            <div className="flex items-center justify-between gap-2">
+            <button type="button" className="flex min-h-11 w-full items-center gap-2"
+              aria-expanded={backupOpen} onClick={() => setBackupOpen(value => !value)}>
               <span
                 id="brand-menu-backup-title"
-                className="flex items-center gap-1.5 text-[11.5px] font-semibold text-white/92"
+                className="flex items-center gap-1.5 text-[13px] font-semibold text-white/92"
               >
-                <HardDrive className="h-3.5 w-3.5 text-sky-200" strokeWidth={1.8} aria-hidden="true" />
+                <HardDrive className="brand-symbol h-3.5 w-3.5 text-sky-200" strokeWidth={1.8} aria-hidden="true" />
                 <span>备份恢复</span>
               </span>
               {cacheSummary && (
-                <span className="shrink-0 text-[9.5px] text-white/50 tabular-nums">
+                <span className="ml-auto shrink-0 text-[11px] text-white/50 tabular-nums">
                   {cacheSummary}
                 </span>
               )}
-            </div>
-            <p className="mt-0.5 text-[9.5px] leading-snug text-white/52">
-              导出三平台账号、歌单、专辑与偏好；不含登录凭据与私密会话，恢复保留本地登录。
+              <ChevronRight className={backupOpen ? 'h-4 w-4 rotate-90' : 'h-4 w-4'} aria-hidden="true" />
+            </button>
+            <div hidden={!backupOpen}>
+            <p className="mt-1 text-[11px] leading-snug text-white/65">
+              <span className="sr-only">导出三平台账号、歌单、专辑与偏好。</span>不含登录凭据与私密会话，恢复保留本地登录。
             </p>
             {vaultError && (
               <p
                 role="alert"
-                className="mt-1 rounded-lg border border-rose-400/25 bg-rose-500/12 px-2 py-0.5 text-[9.5px] text-rose-100"
+                className="mt-1 rounded-lg border border-rose-400/25 bg-rose-500/12 px-2 py-0.5 text-[11px] text-rose-100"
               >
                 {vaultError}
               </p>
@@ -209,7 +215,7 @@ export function BrandMenuModal({
                 type="button"
                 data-testid="backup-export-btn"
                 onClick={handleExport}
-                className="apple-glass-chip brand-menu-action inline-flex h-7 items-center justify-center gap-1.5 rounded-full text-[10.5px] font-medium text-white/88"
+                className="apple-glass-chip brand-menu-action inline-flex h-7 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium text-white/88"
               >
                 <Download className="h-3 w-3" aria-hidden="true" />
                 <span>导出备份</span>
@@ -218,7 +224,7 @@ export function BrandMenuModal({
                 type="button"
                 data-testid="backup-import-btn"
                 onClick={() => fileInputRef.current?.click()}
-                className="apple-glass-chip brand-menu-action inline-flex h-7 items-center justify-center gap-1.5 rounded-full text-[10.5px] font-medium text-white/88"
+                className="apple-glass-chip brand-menu-action inline-flex h-7 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium text-white/88"
               >
                 <Upload className="h-3 w-3" aria-hidden="true" />
                 <span>恢复备份</span>
@@ -231,6 +237,7 @@ export function BrandMenuModal({
               className="hidden"
               onChange={(e) => void handleImportFile(e)}
             />
+            </div>
           </section>
 
           {/* 3. Version & update */}
@@ -241,18 +248,19 @@ export function BrandMenuModal({
             className="rounded-2xl border border-white/10 bg-white/[0.04] p-2.5"
           >
             <div className="flex items-center justify-between gap-2">
-              <span
+              <button type="button" aria-expanded={updatesOpen} onClick={() => setUpdatesOpen(v => !v)}
                 id="brand-menu-update-title"
-                className="flex items-center gap-1.5 text-[12px] font-semibold text-white/92"
+                className="flex items-center gap-1.5 text-[13px] font-semibold text-white/92"
               >
-                <Sparkles className="h-3.5 w-3.5 text-amber-300" strokeWidth={1.8} aria-hidden="true" />
+                <Sparkles className="brand-symbol h-3.5 w-3.5 text-amber-300" strokeWidth={1.8} aria-hidden="true" />
                 <span>版本与更新</span>
-              </span>
+                <ChevronRight className={updatesOpen ? 'h-3 w-3 rotate-90' : 'h-3 w-3'} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 disabled={checkingUpdate || isDownloading}
-                onClick={onCheckUpdate}
-                className="apple-glass-chip brand-menu-action inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[10.5px] text-white/85 disabled:opacity-45"
+                onClick={() => { setUpdatesOpen(true); onCheckUpdate(); }}
+                className="apple-glass-chip brand-menu-action inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] text-white/85 disabled:opacity-45"
               >
                 <RefreshCw
                   className={['h-3 w-3', checkingUpdate ? 'animate-spin' : ''].join(' ')}
@@ -262,10 +270,11 @@ export function BrandMenuModal({
               </button>
             </div>
 
+            <div hidden={!updatesOpen && !hasUpdate && !updateError && !downloadState && !checkingUpdate}>
             {updateError && (
               <p
                 role="alert"
-                className="mt-2 rounded-lg border border-rose-400/25 bg-rose-500/12 px-2.5 py-1 text-[10.5px] text-rose-100"
+                className="mt-2 rounded-lg border border-rose-400/25 bg-rose-500/12 px-2.5 py-1 text-[12px] text-rose-100"
               >
                 {updateError}
               </p>
@@ -276,7 +285,7 @@ export function BrandMenuModal({
                 {hasUpdate ? (
                   <>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11.5px] font-semibold text-amber-200">
+                      <span className="text-[13px] font-semibold text-amber-200">
                         发现新版本 v{releaseInfo.latestVersion}
                       </span>
                       {releaseInfo.apkAsset?.size ? (
@@ -321,7 +330,7 @@ export function BrandMenuModal({
                         <button
                           type="button"
                           onClick={onCancelDownload}
-                          className="apple-glass-pill brand-menu-action h-7 flex-1 rounded-full text-[10.5px] font-medium text-white/85"
+                          className="apple-glass-pill brand-menu-action h-7 flex-1 rounded-full text-[12px] font-medium text-white/85"
                         >
                           取消下载
                         </button>
@@ -329,7 +338,7 @@ export function BrandMenuModal({
                         <button
                           type="button"
                           onClick={onResumeInstall}
-                          className="brand-menu-action h-7 flex-1 rounded-full bg-amber-300 text-[10.5px] font-semibold text-[#111115]"
+                          className="brand-menu-action h-7 flex-1 rounded-full bg-amber-300 text-[12px] font-semibold text-[#111115]"
                         >
                           授权完成后继续安装
                         </button>
@@ -337,7 +346,7 @@ export function BrandMenuModal({
                         <button
                           type="button"
                           onClick={onStartUpdate}
-                          className="brand-menu-action inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-full bg-white text-[10.5px] font-semibold text-[#111115] active:scale-96"
+                          className="brand-menu-action inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-full bg-white text-[12px] font-semibold text-[#111115] active:scale-96"
                         >
                           <Download className="h-3 w-3" aria-hidden="true" />
                           <span>立即自动更新</span>
@@ -355,7 +364,7 @@ export function BrandMenuModal({
             )}
 
             <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/8 pt-2">
-              <span className="text-[11px] text-white/76">启动时自动检查更新</span>
+              <span className="text-[12px] text-white/80">启动时自动检查更新</span>
               <button
                 type="button"
                 role="switch"
@@ -376,6 +385,7 @@ export function BrandMenuModal({
                   ].join(' ')}
                 />
               </button>
+            </div>
             </div>
           </section>
         </div>

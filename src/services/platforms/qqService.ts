@@ -4,6 +4,7 @@ import {
   mergeCookieHeader,
   type HttpRequester,
 } from '../../plugins/httpBridge';
+import { isFullStream } from '../../plugins/streamAvailability';
 import { classifyColorBucket } from '../../lib/colorPalette';
 import { buildAlbumsFromPlaylists, pickColorForSeed } from '../../lib/neteaseWeapi';
 import type { AlbumCard, AudioQuality, Track } from '../../types/music';
@@ -87,12 +88,14 @@ export async function pollQQQr(
   });
 
   const text = typeof res.data === 'string' ? res.data : String(res.data ?? '');
-  const match = /ptuiCB\('(\d+)','[^']*','([^']*)','[^']*','([^']*)','([^']*)'\)/.exec(text);
-  const code = match?.[1] ?? '';
-  const redirectUrl = match?.[2] ?? '';
-  const msg = match?.[3] ?? '等待扫码...';
-  const nickname = match?.[4] ?? '';
-
+  // QQ can return whitespace, optional trailing fields and escaped callback URLs.
+  const payload = /ptuiCB\s*\(([\s\S]*?)\)\s*;?\s*$/.exec(text)?.[1] ?? '';
+  const fields = Array.from(payload.matchAll(/'((?:\\.|[^'\\])*)'/g), m =>
+    m[1].replace(/\\x([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/\\(['\\/])/g, '$1'));
+  const [code, , redirectUrl, , msg, nickname] = fields;
+  if (!code) throw new Error('QQ 授权响应异常，请刷新二维码或改用直接登录');
+  if (code === '68') return { status: 'expired', message: '已取消 QQ 授权，请刷新二维码' };
   if (code === '65') return { status: 'expired', message: '二维码已过期，请点击刷新' };
   if (code === '66') return { status: 'waiting', message: '请使用手机 QQ 扫码登录 QQ 音乐' };
   if (code === '67') return { status: 'scanned', message: '已扫码，请在手机 QQ 上确认授权' };
@@ -100,8 +103,10 @@ export async function pollQQQr(
     let cookieJar = mergeCookieHeader('', extractCookiesFromResponse(res));
     let nextUrl = redirectUrl;
     for (let hop = 0; hop < 3 && nextUrl; hop += 1) {
+      const target = new URL(nextUrl, 'https://graph.qq.com/');
+      if (target.protocol !== 'https:' || !/(^|\.)qq\.com$/i.test(target.hostname)) break;
       const follow = await requester<string>({
-        url: nextUrl,
+        url: target.href,
         method: 'GET',
         headers: { Cookie: cookieJar, Referer: 'https://y.qq.com/', 'User-Agent': QQ_UA },
         followRedirects: false,
@@ -111,14 +116,17 @@ export async function pollQQQr(
       if (!follow) break;
       cookieJar = mergeCookieHeader(cookieJar, extractCookiesFromResponse(follow));
       const loc = follow.headers?.location || '';
-      nextUrl = loc && /^https?:\/\//i.test(loc) ? loc : '';
+      nextUrl = loc ? new URL(loc, target).href : '';
     }
     const creds = inspectQQCookieCredentials(cookieJar);
     const uin = creds.uin;
+    if (!uin || !creds.musicKey) {
+      return { status: 'expired', message: 'QQ 未返回完整登录信息，请切换「直接登录」完成授权' };
+    }
     const resolvedNick = nickname || creds.cookieNickname || (uin ? `QQ用户 ${uin}` : 'QQ音乐用户');
     const baseAcc: PlatformAccount = {
       platform: 'qq',
-      uid: uin || String(Date.now()),
+      uid: uin,
       nickname: resolvedNick,
       avatarUrl: creds.cookieAvatar || (uin ? `https://q1.qlogo.cn/g?b=qq&nk=${uin}&s=140` : undefined),
       cookie: creds.normalizedCookie || cookieJar,
@@ -138,7 +146,7 @@ export async function pollQQQr(
       account: enriched,
     };
   }
-  return { status: 'waiting', message: msg || '等待扫码...' };
+  return { status: 'expired', message: msg || 'QQ 授权失败，请刷新二维码后重试' };
 }
 
 interface QQHomepageResponse {
@@ -834,7 +842,7 @@ export async function fetchQQSongUrl(
     req_0?: {
       data?: {
         sip?: string[];
-        midurlinfo?: Array<{ purl?: string; filename?: string }>;
+        midurlinfo?: Array<{ purl?: string; isTrial?: boolean; isPreview?: boolean; freeTrialInfo?: unknown }>;
       };
     };
   }>({
@@ -862,16 +870,16 @@ export async function fetchQQSongUrl(
   }).catch(() => null);
 
   const data = batchedRes?.data?.req_0?.data;
-  const hit = (data?.midurlinfo ?? []).find((item) => Boolean(item?.purl?.trim()));
-  const purl = hit?.purl?.trim();
-  if (purl) {
-    const host = toHttps(
-      data?.sip?.find((s) => s.startsWith('http')) || 'https://ws.stream.qqmusic.qq.com/',
-    );
-    return {
-      url: `${host}${purl}`,
-      headers: { Referer: 'https://y.qq.com/', 'User-Agent': QQ_UA },
-    };
+  const host = toHttps(
+    data?.sip?.find((s) => s.startsWith('http')) || 'https://ws.stream.qqmusic.qq.com/',
+  );
+  for (const item of data?.midurlinfo ?? []) {
+    const purl = item?.purl?.trim();
+    if (!purl || item.freeTrialInfo) continue;
+    const stream = { url: `${host}${purl}`, isTrial: item.isTrial, isPreview: item.isPreview };
+    if (isFullStream(stream)) {
+      return { url: stream.url, headers: { Referer: 'https://y.qq.com/', 'User-Agent': QQ_UA } };
+    }
   }
 
   return null;

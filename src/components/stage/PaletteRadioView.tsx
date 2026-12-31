@@ -1,3 +1,4 @@
+import { useListEntrance } from '../../lib/useListEntrance';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Disc3, Play, Shuffle } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
@@ -94,6 +95,7 @@ export function PaletteRadioView({
   onPlayAllColorCards,
   onHapticTick,
 }: PaletteRadioViewProps) {
+  const paletteEntrance = useListEntrance('PaletteRadioView-palette');
   const meta = BUCKET_META[activeColor] ?? BUCKET_META.all;
   const densitySource = allCards ?? cards;
   const { markers: ringMarkers, bucketCounts } = useMemo(
@@ -436,7 +438,7 @@ export function PaletteRadioView({
               该色系下暂无唱片，可滑动左上角色轮切换其他色调。
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
+            <div ref={paletteEntrance} className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-5">
               {cards.map((card) => {
                 const isCurr = currentCardId === card.id && isPlaying;
                 const thumbSrc = getOptimizedArtworkUrl(card.artwork, 300);

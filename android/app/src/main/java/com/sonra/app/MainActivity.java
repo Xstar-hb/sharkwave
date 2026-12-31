@@ -61,6 +61,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().triggerWindowJSEvent("sharkwave:resume");
+        }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         applyHighRefreshRate();
     }

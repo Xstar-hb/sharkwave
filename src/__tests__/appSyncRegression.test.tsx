@@ -595,6 +595,7 @@ describe('app sync regression integration', () => {
     expect(usePlayerStore.getState().lyricOffsetSec).toBe(2);
 
     fireEvent.click(screen.getByTestId('brand-menu-trigger'));
+    fireEvent.click(await screen.findByRole('button', { name: '版本与更新' }));
     expect(
       await screen.findByRole('switch', { name: '启动时自动检查更新' }),
     ).toHaveAttribute('aria-checked', 'false');

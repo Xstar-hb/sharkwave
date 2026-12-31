@@ -111,7 +111,11 @@ export function PlatformConnectPane({
   const [checkingQr, setCheckingQr] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const qrGeneration = useRef(0);
   const pollInFlightRef = useRef(false);
+  const pollFinished = useRef(false);
+  const returnCheck = useRef(0);
+  const scanApp = platform === 'qq' ? '手机 QQ' : meta.name + ' App';
   const callbacksRef = useRef({
     onAccountConnected,
     onAccountSynced,
@@ -135,33 +139,47 @@ export function PlatformConnectPane({
 
   const loadQr = useCallback(async () => {
     stopPolling();
+    const generation = ++qrGeneration.current;
+    setQrSession(null);
+    pollFinished.current = false;
+    returnCheck.current = 0;
     pollInFlightRef.current = false;
+    setCheckingQr(false);
     setQrLoading(true);
     setErrorMsg(null);
     setQrStatus('正在获取二维码...');
     try {
       const session = await createPlatformQr(platform);
+      if (generation !== qrGeneration.current) return;
       setQrSession(session);
-      setQrStatus(`请使用 ${meta.name} App 扫码登录`);
+      setQrStatus(`请使用 ${scanApp} 扫码登录`);
     } catch (err) {
+      if (generation !== qrGeneration.current) return;
       setQrSession(null);
       setErrorMsg(err instanceof Error ? err.message : '二维码获取失败，可切换 Cookie 或 UID 同步');
     } finally {
-      setQrLoading(false);
+      if (generation === qrGeneration.current) setQrLoading(false);
     }
-  }, [meta.name, platform, stopPolling]);
+  }, [scanApp, platform, stopPolling]);
 
   const pollOnce = useCallback(
     async (session: QrSession, manual = false) => {
-      if (pollInFlightRef.current) return;
+      if (pollFinished.current || pollInFlightRef.current || session.platform !== platform) return;
+      const generation = qrGeneration.current;
       pollInFlightRef.current = true;
       if (manual) {
+        setQrStatus('正在检查扫码结果…');
         setCheckingQr(true);
         setErrorMsg(null);
       }
       try {
         const res = await pollPlatformQr(platform, session.token);
-        setQrStatus(res.message);
+        if (generation !== qrGeneration.current) return;
+        setErrorMsg(null);
+        const waitingOnReturn = platform === 'qq' && res.status === 'waiting' && returnCheck.current > 0;
+        setQrStatus(waitingOnReturn ? '已检查 · QQ 暂未确认，请用手机 QQ 扫码并完成授权' : res.message);
+        if (manual && waitingOnReturn) callbacksRef.current.onStatusMessage('已返回 SharkWave，正在等待 QQ 确认');
+        if (res.status === 'expired' || res.status === 'confirmed') pollFinished.current = true;
         if (res.status === 'expired') {
           stopPolling();
         } else if (res.status === 'confirmed' && res.account) {
@@ -174,18 +192,19 @@ export function PlatformConnectPane({
             const synced = await syncPlatformAccount(res.account);
             callbacksRef.current.onAccountSynced(synced);
           } catch (syncErr) {
+            setErrorMsg(syncErr instanceof Error ? syncErr.message : '请点击“同步数据”重试');
             callbacksRef.current.onStatusMessage(
               syncErr instanceof Error ? syncErr.message : '账号已连接，请点击「同步数据」重试',
             );
           }
         }
       } catch (err) {
-        if (manual) {
-          setErrorMsg(err instanceof Error ? err.message : '登录状态检测失败，请稍后重试');
-        }
+        if (generation !== qrGeneration.current) return;
+        setQrStatus('暂时无法确认扫码状态，正在重试…');
+        setErrorMsg(manual ? '登录检测失败，请检查网络或刷新二维码' : '暂未收到平台确认，请稍后重试');
       } finally {
-        pollInFlightRef.current = false;
-        if (manual) {
+        if (generation === qrGeneration.current) pollInFlightRef.current = false;
+        if (manual && generation === qrGeneration.current) {
           setCheckingQr(false);
         }
       }
@@ -222,7 +241,7 @@ export function PlatformConnectPane({
       return;
     }
     void loadQr();
-    return () => stopPolling();
+    return () => { qrGeneration.current++; stopPolling(); };
   }, [account, loadQr, mode, stopPolling]);
 
   useEffect(() => {
@@ -235,15 +254,26 @@ export function PlatformConnectPane({
     }, 2200);
 
     const handleResumeCheck = () => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void pollOnce(qrSession, false);
+      if (pollFinished.current || document.visibilityState === 'hidden' ||
+          Date.now() - returnCheck.current < 500) return;
+      returnCheck.current = Date.now();
+      // Android may have suspended an outstanding request while the gallery was open.
+      // Ignore its eventual reply so it cannot overwrite a new authorization result.
+      if (pollInFlightRef.current) {
+        qrGeneration.current++;
+        pollInFlightRef.current = false;
       }
+      void pollOnce(qrSession, true);
     };
+    window.addEventListener('sharkwave:resume', handleResumeCheck);
+    window.addEventListener('pageshow', handleResumeCheck);
     window.addEventListener('focus', handleResumeCheck);
     document.addEventListener('visibilitychange', handleResumeCheck);
 
     return () => {
       stopPolling();
+      window.removeEventListener('sharkwave:resume', handleResumeCheck);
+      window.removeEventListener('pageshow', handleResumeCheck);
       window.removeEventListener('focus', handleResumeCheck);
       document.removeEventListener('visibilitychange', handleResumeCheck);
     };
@@ -251,14 +281,16 @@ export function PlatformConnectPane({
 
   const handleSaveQr = async () => {
     if (!qrSession?.qrImageDataUrl) return;
+    const generation = qrGeneration.current;
     try {
       await audioEngine.saveImageToGallery(
         qrSession.qrImageDataUrl,
         `sharkwave-${platform}-qr-${Date.now()}.png`,
       );
-      callbacksRef.current.onStatusMessage(
-        `已保存 ${meta.name} 登录二维码到相册，请打开 ${meta.name} App 扫一扫识别后返回本页`,
-      );
+      if (generation !== qrGeneration.current || pollFinished.current) return;
+      const hint = '已保存，请打开' + scanApp + '，从相册扫码并确认，再返回此页';
+      setQrStatus(hint);
+      callbacksRef.current.onStatusMessage(hint);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存二维码失败，请手动截图后扫码');
     }
@@ -316,7 +348,10 @@ export function PlatformConnectPane({
     setErrorMsg(null);
     try {
       const acc = await loginPlatformWithCookie(platform, cookieInput);
-      const synced = await syncPlatformAccount(acc).catch(() => undefined);
+      const synced = await syncPlatformAccount(acc).catch((error: unknown) => {
+        setErrorMsg(error instanceof Error ? error.message : '歌单同步失败，请重试');
+        return undefined;
+      });
       onAccountConnected(synced?.account ?? acc, synced);
       setCookieInput('');
     } catch (err) {
@@ -371,6 +406,7 @@ export function PlatformConnectPane({
       });
       callbacksRef.current.onAccountConnected(synced?.account ?? acc, synced);
       if (syncWarning) {
+        setErrorMsg(syncWarning);
         callbacksRef.current.onStatusMessage(`酷狗已登录，但歌单同步未完成：${syncWarning}`);
       }
       setSmsCode('');
@@ -396,6 +432,13 @@ export function PlatformConnectPane({
           cls: 'border-rose-400/35 bg-rose-500/16 text-rose-200',
           dot: 'bg-rose-400',
           label: '授权失效 · 请重新登录',
+        };
+      }
+      if (platform === 'kugou' && (!account.lastSyncedAt || errorMsg || account.syncWarning)) {
+        return {
+          cls: 'border-amber-300/35 bg-amber-500/15 text-amber-200',
+          dot: 'bg-amber-300',
+          label: '已登录 · 歌单同步未完成',
         };
       }
       if (authStatus === 'partial') {
@@ -522,6 +565,9 @@ export function PlatformConnectPane({
           </div>
         </div>
 
+        {account.syncWarning && !errorMsg && (
+          <p role="status" className="text-xs text-amber-100">{account.syncWarning}</p>
+        )}
         {errorMsg && (
           <p role="alert" className="rounded-xl border border-rose-400/28 bg-rose-500/12 px-3 py-2 text-[11.5px] text-rose-200">
             {errorMsg}
@@ -706,9 +752,9 @@ export function PlatformConnectPane({
             )}
           </div>
           <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
-            <p className="text-[12.5px] font-medium text-white/90">{qrStatus}</p>
+            <p role="status" aria-live="polite" className="text-[12.5px] font-medium text-white/90">{qrStatus}</p>
             <p className="text-[11px] leading-relaxed text-white/50">
-              同一台手机可先点「保存二维码」，再打开 {meta.name} App 扫一扫选择相册图片即可授权。
+              同一台手机可先点「保存二维码」，再用 {scanApp} 从相册扫码并确认，返回后自动检查。
             </p>
             <div className="flex flex-wrap justify-center gap-2 pt-0.5 sm:justify-start">
               <button

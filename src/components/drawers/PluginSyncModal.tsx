@@ -1,3 +1,4 @@
+import { availableRoutes, sourceEnabled } from '../../plugins/sourceRoutes';
 import { useState } from 'react';
 import { HardDrive, Link2, Puzzle, X } from 'lucide-react';
 import type { CloudPlatformId, PlatformAccount, PlatformSyncResult } from '../../services/platforms';
@@ -193,7 +194,7 @@ export function PluginSyncModal({
               ].join(' ')}
             >
               <Puzzle className="h-3.5 w-3.5 shrink-0" />
-              音源插件 ({plugins.filter((p) => p.enabled).length})
+              音源插件 ({availableRoutes(plugins).filter(item => sourceEnabled(item.id)).length + plugins.filter(p => p.enabled && !p.musicUrlSources).length})
             </button>
           </div>
         </aside>
@@ -222,7 +223,7 @@ export function PluginSyncModal({
                       ? 'LOCAL LIBRARY'
                       : section === 'sync'
                         ? 'PLAYLIST LINK'
-                        : 'MUSICFREE PLUGINS'}
+                        : 'PLAYBACK SOURCES'}
                 </p>
                 <h2 className="truncate text-[14px] font-semibold text-white/95">
                   {activeCloudMeta
@@ -231,7 +232,7 @@ export function PluginSyncModal({
                       ? '本地曲库与重力切歌'
                       : section === 'sync'
                         ? '歌单链接快速同步'
-                        : 'MusicFree 扩展音源插件'}
+                        : '播放源'}
                 </h2>
               </div>
             </div>

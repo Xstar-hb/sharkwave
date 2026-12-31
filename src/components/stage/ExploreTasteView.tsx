@@ -1,3 +1,4 @@
+import { useListEntrance } from '../../lib/useListEntrance';
 import { useMemo, useState } from 'react';
 import { Disc3, Heart, Play, Plus, Shuffle } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
@@ -26,6 +27,7 @@ function collectPool(
   const out: Track[] = [];
   for (const list of [exploreCards, playlists, albums]) {
     for (const card of list) {
+      if (card.platform === 'demo' && exploreCards.some(item => item.tracks.length)) continue;
       for (const t of card.tracks) {
         if (!seen.has(t.id)) {
           seen.add(t.id);
@@ -48,6 +50,9 @@ export function ExploreTasteView({
   onPlayExploreCard,
   onBookmarkTrack,
 }: ExploreTasteViewProps) {
+  const guessEntrance = useListEntrance('ExploreTasteView-guess');
+  const dailyEntrance = useListEntrance('ExploreTasteView-daily');
+  const rankedEntrance = useListEntrance('ExploreTasteView-ranked');
   const [guessOffset, setGuessOffset] = useState(0);
   const [dailySeed, setDailySeed] = useState(0);
 
@@ -90,10 +95,10 @@ export function ExploreTasteView({
         track: liveById.get(entry.track.id) ?? entry.track,
       }));
     }
-    return trackPool.slice(0, 6).map((track, idx) => ({
+    return trackPool.slice(0, 6).map((track) => ({
       track,
-      count: Math.max(1, 6 - idx),
-      lastPlayedAt: Date.now(),
+      count: 0,
+      lastPlayedAt: 0,
     }));
   }, [topPlayed, trackPool]);
 
@@ -172,7 +177,7 @@ export function ExploreTasteView({
               </div>
 
               {/* Featured 3 tracks list */}
-              <div className="space-y-1">
+              <div ref={guessEntrance} className="space-y-1">
                 {guessTracks.map((track) => {
                   const active = currentTrackId === track.id;
                   const liked = likedTrackIds.has(track.id);
@@ -262,7 +267,7 @@ export function ExploreTasteView({
               </div>
             </div>
 
-            <div className="glass-scroll max-h-[188px] space-y-0.5 overflow-y-auto pr-1 sm:max-h-[214px]">
+            <div ref={dailyTracks.length ? dailyEntrance : undefined} className="glass-scroll max-h-[188px] space-y-0.5 overflow-y-auto pr-1 sm:max-h-[214px]">
               {dailyTracks.map((track, idx) => {
                 const active = currentTrackId === track.id;
                 const liked = likedTrackIds.has(track.id);
@@ -321,7 +326,7 @@ export function ExploreTasteView({
         {/* Bottom: Most Played in Last 30 Days */}
         <div className="rounded-[16px] border border-white/12 bg-white/[0.04] p-3 backdrop-blur-xl">
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-[12.5px] font-semibold text-white/92">近 30 天听得最多的歌曲</h3>
+            <h3 className="text-[12.5px] font-semibold text-white/92">{topPlayed.length ? '近 30 天听得最多的歌曲' : '为你精选'}</h3>
             <button
               type="button"
               disabled={top30List.length === 0}
@@ -336,7 +341,7 @@ export function ExploreTasteView({
             </button>
           </div>
 
-          <div className="grid gap-x-3 gap-y-1 min-[560px]:grid-cols-2">
+          <div ref={top30List.length ? rankedEntrance : undefined} className="grid gap-x-3 gap-y-1 min-[560px]:grid-cols-2">
             {top30List.map((entry, idx) => {
               const liked = likedTrackIds.has(entry.track.id);
               const thumb = getOptimizedArtworkUrl(entry.track.artwork, 120);
@@ -376,9 +381,11 @@ export function ExploreTasteView({
                       </span>
                     </span>
                   </button>
-                  <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9.5px] text-white/65 tabular-nums">
-                    {entry.count} 次
-                  </span>
+                  {entry.count > 0 && (
+                    <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9.5px] text-white/65 tabular-nums">
+                      {entry.count} 次
+                    </span>
+                  )}
                   <button
                     type="button"
                     aria-label={`收藏榜单曲目 ${entry.track.title}`}

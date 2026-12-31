@@ -7,6 +7,8 @@ import { PluginManager } from '../plugins/pluginManager';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import * as platforms from '../services/platforms';
+import * as onlineLx from '../services/platforms/crossPlatformRescue';
 import type { Track } from '../types/music';
 
 function resetStores() {
@@ -69,6 +71,33 @@ describe('recoverable stream error retry (real event order)', () => {
     vi.spyOn(audioEngine, 'syncPlaybackContext').mockResolvedValue(undefined);
     vi.spyOn(audioEngine, 'getNativeState').mockResolvedValue(null);
     resetStores();
+  });
+
+  it('loads the online LX result after original platform resolution fails and preserves the queue entry', async () => {
+    let ended: (() => void) | undefined;
+    vi.spyOn(audioEngine, 'onEnded').mockImplementation(cb => {
+      ended = cb;
+      return () => { ended = undefined; };
+    });
+    const original = { ...PLUGIN_TRACK, id: 'netease:12345', platform: 'netease' as const };
+    const direct = vi.spyOn(platforms, 'resolveDirectPlatformTrack').mockResolvedValue(null);
+    const alternate = {
+      source: 'lx-online:qq', url: 'https://ws.stream.qqmusic.qq.com/fixture.mp3',
+      matchedTitle: original.title, matchedPlatform: 'qq' as const, matchedPlatformLabel: 'QQ音乐',
+    };
+    const rescue = vi.spyOn(onlineLx, 'rescueTrackAcrossPlatforms').mockResolvedValue(alternate);
+    vi.spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback').mockResolvedValue(null);
+    vi.spyOn(PluginManager.prototype, 'rescueTrack').mockResolvedValue(null);
+    usePlayerStore.setState({ currentTrack: original, queue: [original], queueIndex: 0, playMode: 'sequence' });
+
+    render(<App />);
+    await act(async () => { ended?.(); });
+
+    expect(direct).toHaveBeenCalledWith(original, expect.any(Object), 'high');
+    expect(direct.mock.invocationCallOrder[0]).toBeLessThan(rescue.mock.invocationCallOrder[0]);
+    expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(original, expect.objectContaining(alternate));
+    expect(usePlayerStore.getState().queue).toEqual([original]);
+    expect(usePlayerStore.getState().statusMessage).toContain('LX 在线音源');
   });
 
   it('re-resolves the current track once and resumes real progress when stateChange(false) precedes the error', async () => {
@@ -147,7 +176,7 @@ describe('recoverable stream error retry (real event order)', () => {
     expect(resolveSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('does not retry for non-recoverable decode errors', async () => {
+  it('excludes the failed source after a decode error', async () => {
     let stateCb: ((playing: boolean) => void) | null = null;
     let errorCb: ((msg: string) => void) | null = null;
     let endedCb: (() => void) | null = null;
@@ -173,11 +202,11 @@ describe('recoverable stream error retry (real event order)', () => {
 
     const resolveSpy = vi
       .spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback')
-      .mockResolvedValue({
+      .mockResolvedValueOnce({
         url: 'https://cdn.example.com/fresh.mp3',
         quality: 'high',
         source: 'custom',
-      });
+      }).mockResolvedValue(null);
 
     usePlayerStore.setState({
       currentTrack: PLUGIN_TRACK,
@@ -204,8 +233,12 @@ describe('recoverable stream error retry (real event order)', () => {
     });
     await flush();
 
-    // Non-recoverable: no retry re-resolution.
-    expect(resolveSpy).toHaveBeenCalledTimes(1);
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+    expect(resolveSpy).toHaveBeenLastCalledWith(PLUGIN_TRACK, 'high', expect.objectContaining({
+      excludeSource: 'custom',
+    }));
+    expect(audioEngine.loadAndPlay).toHaveBeenCalledTimes(1);
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(PLUGIN_TRACK.id);
   });
 
   it('discards an expired foreground resolve result after the track changes', async () => {

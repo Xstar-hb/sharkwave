@@ -586,10 +586,10 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(ringC?.parentElement?.style.aspectRatio).toBe('1 / 1');
     expect(ringA?.parentElement?.style.marginTop).toBe('');
     const rotorFrame = screen.getByTestId('startup-vinyl-rotor-frame');
+    expect(screen.getByTestId('startup-splash-video').style.transform).toBe('scaleX(' + DISC_VIDEO_ASPECT_Y + ')');
     expect(rotorFrame.style.width).toBeTruthy();
     expect(rotorFrame.style.height).toBeTruthy();
-    expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'false');
-    expect(rotorFrame.style.transform).toContain(`scaleY(${DISC_VIDEO_ASPECT_Y.toFixed(4)})`);
+    expect(rotorFrame.style.transform).toBe('translate(-50%, -50%)');
     const fixedShadow = screen.getByTestId('startup-vinyl-fixed-shadow');
     const fixedSheen = screen.getByTestId('startup-vinyl-fixed-sheen');
     expect(rotorFrame.contains(fixedShadow)).toBe(true);
@@ -603,8 +603,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     act(() => {
       vi.advanceTimersByTime(260);
     });
-    expect(rotorFrame).toHaveAttribute('data-rotor-settled', 'true');
-    expect(rotorFrame.style.transform).toContain('scaleY(1)');
+    expect(rotorFrame.style.transform).toBe('translate(-50%, -50%)');
   });
 
   it('PlatformConnectPane shows inline SMS error alert and warns gracefully when post-login sync fails', async () => {

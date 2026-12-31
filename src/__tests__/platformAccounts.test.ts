@@ -7,6 +7,7 @@ import {
 } from '../plugins/httpBridge';
 import { buildAlbumsFromPlaylists, encryptWeapi } from '../lib/neteaseWeapi';
 import {
+  fetchPublicChart,
   createNeteaseQr,
   fetchNeteaseSongUrl,
   pollNeteaseQr,
@@ -21,6 +22,7 @@ import {
 import {
   createKuGouQr,
   fetchKuGouLyric,
+  fetchKuGouPlaylistCard,
   fetchKuGouSongUrl,
   loginKuGouWithSmsCode,
   pollKuGouQr,
@@ -414,16 +416,13 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
           } as never,
         };
       }
-      if (cfg.url.includes('/api/v3/special/song')) {
+      if (cfg.url.includes('/v4/get_list_all_file')) {
+        expect(JSON.parse(String(cfg.data)).listid).toBe('505');
         return {
           status: 200,
           headers: {},
           data: {
-            list: {
-              list: {
-                info: [{ hash: 'AABBCCDD11223344', filename: '周杰伦 - 晴天', duration: 269 }],
-              },
-            },
+            data: { info: [{ hash: 'AABBCCDD11223344', filename: '周杰伦 - 晴天', duration: 269 }] },
           } as never,
         };
       }
@@ -570,5 +569,63 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
         .playlists.find((p) => p.id === 'synced:netease:999')
         ?.tracks.some((t) => t.id === neteaseTrack.id),
     ).toBe(false);
+  });
+});
+
+describe('anonymous catalog and account regressions', () => {
+  it('uses a single metadata request without an account, dropping malformed rows', async () => {
+    const request: HttpRequester = vi.fn(async () => ({
+      headers: {}, status: 200, data: { playlist: { tracks: [
+        { name: '缺少 ID' }, { id: 42, name: '示例', ar: [{ name: '演唱者' }], dt: 245000 },
+      ] } } as never,
+    }));
+    const chart = await fetchPublicChart(request);
+    expect(chart.tracks).toMatchObject([{ title: '示例', artist: '演唱者', duration: 245 }]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'GET', headers: { Referer: 'https://music.163.com/' },
+    }));
+  });
+
+  it('handles extended QQ callbacks and refuses an incomplete login or off-site redirect', async () => {
+    const request: HttpRequester = vi.fn(async () => ({
+      headers: {}, status: 200,
+      data: "ptuiCB ( '0', '0', 'https://notqq.com/', '0', 'ok', 'name', '1' );" as never,
+    }));
+    expect(await pollQQQr('demo', request)).toMatchObject({ status: 'expired' });
+    expect(request).toHaveBeenCalledTimes(1);
+    const scanned: HttpRequester = async () => ({
+      headers: {}, status: 200, data: "ptuiCB ( '67', '0', '', '0', 'msg', '', '1' );" as never,
+    });
+    expect((await pollQQQr('demo', scanned)).status).toBe('scanned');
+  });
+
+  it('never substitutes a same-numbered public collection for a missing personal list', async () => {
+    const urls: string[] = [];
+    const request: HttpRequester = async cfg => {
+      urls.push(cfg.url);
+      return { status: 200, headers: {}, data: { data: { info: [] } } as never };
+    };
+    await expect(fetchKuGouPlaylistCard('2', {
+      platform: 'kugou', uid: '23456', loginMethod: 'cookie', token: 'demo', nickname: 'Test',
+      cookie: 'userid=23456; token=demo', connectedAt: 1, visible: true,
+    }, request, { name: '我喜欢' })).rejects.toThrow('未能拉取');
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every(url => url.includes('/get_list_all_file'))).toBe(true);
+  });
+
+  it('imports nested KuGou lists even without count and accepts snake_case metadata', async () => {
+    const request: HttpRequester = vi.fn(async cfg => {
+      const data = cfg.url.includes('get_all_list') ? {
+        info: { self: [{ list_id: 122, list_name: '自建' }], collect: [{ listid: 123, title: '收藏' }] },
+      } : { list: [{ file_hash: '11111111', song_name: '示例曲', singer_name: '示例歌手' }] };
+      return { status: 200, headers: {}, data: { status: 1, data } as never };
+    });
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '23456', loginMethod: 'cookie', token: 'demo', nickname: 'Test',
+      cookie: 'userid=23456; token=demo', connectedAt: 1, visible: true,
+    }, request);
+    expect(result.playlists.map(p => p.title)).toEqual(['自建', '收藏']);
+    expect(result.playlists[1].tracks[0]).toMatchObject({ title: '示例曲', artist: '示例歌手' });
   });
 });

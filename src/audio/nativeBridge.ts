@@ -26,6 +26,7 @@ export interface NativeQueueTrackPayload {
   headers?: Record<string, string>;
   directUrlQuality?: string;
   directUrlSource?: string;
+  allowPlatformResolve?: boolean;
   directUrlExpiresAt?: number;
 }
 

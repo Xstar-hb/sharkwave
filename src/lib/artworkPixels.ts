@@ -12,14 +12,15 @@ function decodeImageSourceToPixels(src: string, size: number, useCors: boolean):
       img.crossOrigin = 'anonymous';
     }
     let settled = false;
+    const host = window;
     const finish = (pixels: Uint8ClampedArray | null) => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(timer);
+      host.clearTimeout(timer);
       resolve(pixels);
     };
 
-    const timer = window.setTimeout(() => finish(null), 2600);
+    const timer = host.setTimeout(() => finish(null), 2600);
 
     img.onload = () => {
       try {

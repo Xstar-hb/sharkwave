@@ -48,7 +48,7 @@ function decodeCompleteImage(src: string, timeoutMs: number): Promise<string | n
         img
           .decode()
           .then(() => finish(true))
-          .catch(() => finish(img.naturalWidth > 0));
+          .catch(() => finish(false));
       } else {
         finish(true);
       }
@@ -62,10 +62,13 @@ async function resolveVerifiedTier(
   rawUrl: string,
   targetSize: number,
   timeoutMs: number,
+  decodeInline: boolean,
 ): Promise<string | null> {
   const optUrl = getOptimizedArtworkUrl(rawUrl, targetSize);
   if (!optUrl) return null;
-  if (optUrl.startsWith('data:') || optUrl.startsWith('blob:')) return optUrl;
+  if (optUrl.startsWith('data:') || optUrl.startsWith('blob:')) {
+    return decodeInline ? decodeCompleteImage(optUrl, timeoutMs) : optUrl;
+  }
 
   const existing = getVerifiedArtworkSrc(optUrl);
   if (existing) return existing;
@@ -93,6 +96,7 @@ async function resolveVerifiedTier(
 export function useDecodedArtwork(
   rawArtworkUrl: string | undefined,
   preferHd = true,
+  currentArtworkOnly = false,
 ): string {
   const trimmed = rawArtworkUrl?.trim() || '';
   const thumbUrl = getOptimizedArtworkUrl(trimmed, 300);
@@ -100,20 +104,21 @@ export function useDecodedArtwork(
 
   const getInitialSync = (): string => {
     if (!trimmed) return '';
-    if (trimmed.startsWith('data:') || trimmed.startsWith('blob:') || isJsdomEnv()) {
+    if (isJsdomEnv() || (!currentArtworkOnly && /^(data|blob):/.test(trimmed))) {
       return preferHd ? hdUrl : thumbUrl;
     }
     return getVerifiedArtworkSrc(hdUrl) ?? getVerifiedArtworkSrc(thumbUrl) ?? '';
   };
 
-  const [safeSrc, setSafeSrc] = useState<string>(getInitialSync);
+  const [artwork, setArtwork] = useState(() => ({ key: trimmed, src: getInitialSync() }));
 
   useEffect(() => {
+    const setSafeSrc = (src: string) => setArtwork({ key: trimmed, src });
     if (!trimmed) {
       setSafeSrc('');
       return;
     }
-    if (trimmed.startsWith('data:') || trimmed.startsWith('blob:') || isJsdomEnv()) {
+    if (isJsdomEnv() || (!currentArtworkOnly && /^(data|blob):/.test(trimmed))) {
       setSafeSrc(preferHd ? hdUrl : thumbUrl);
       return;
     }
@@ -134,7 +139,7 @@ export function useDecodedArtwork(
       // Stage 1: ensure instant 300px base is 100% decoded (hits CoverFlow cache in ~2ms)
       let hasThumb = Boolean(cachedThumb);
       if (!hasThumb) {
-        const resolvedThumb = await resolveVerifiedTier(trimmed, 300, 2200);
+        const resolvedThumb = await resolveVerifiedTier(trimmed, 300, 2200, currentArtworkOnly);
         if (cancelled) return;
         if (resolvedThumb) {
           hasThumb = true;
@@ -144,7 +149,7 @@ export function useDecodedArtwork(
 
       // Stage 2: upgrade to 600px HD only after 100% offscreen decode succeeds
       if (preferHd && hdUrl !== thumbUrl) {
-        const resolvedHd = await resolveVerifiedTier(trimmed, 600, 3400);
+        const resolvedHd = await resolveVerifiedTier(trimmed, 600, 3400, currentArtworkOnly);
         if (!cancelled && resolvedHd) {
           setSafeSrc(resolvedHd);
         } else if (!cancelled && !hasThumb) {
@@ -156,7 +161,7 @@ export function useDecodedArtwork(
     return () => {
       cancelled = true;
     };
-  }, [hdUrl, preferHd, thumbUrl, trimmed]);
+  }, [currentArtworkOnly, hdUrl, preferHd, thumbUrl, trimmed]);
 
-  return safeSrc;
+  return currentArtworkOnly && artwork.key !== trimmed ? getInitialSync() : artwork.src;
 }

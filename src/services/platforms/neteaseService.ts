@@ -314,13 +314,41 @@ export async function fetchNeteasePlaylistCard(
     }
   }
 
+  return makePlaylist(playlistId, pl.name, pl.creator?.nickname, artwork, rawSongs);
+}
+
+// A single anonymous metadata request. Do not resolve playback links or sync a personal account.
+export async function fetchPublicChart(requester: HttpRequester = httpRequest): Promise<AlbumCard> {
+  const id = '3778678';
+  const res = await requester<{
+    playlist?: { name?: string; coverImgUrl?: string; tracks?: Record<string, unknown>[] };
+  }>({
+    url: 'https://music.163.com/api/v6/playlist/detail?id=3778678&n=60&s=0',
+    method: 'GET',
+    headers: { Referer: 'https://music.163.com/' },
+    responseType: 'json',
+    timeout: 6500,
+  });
+  const list = res.data?.playlist;
+  const tracks = list?.tracks?.filter(track => track?.id && track.name).slice(0, 60);
+  if (!tracks?.length) throw new Error('未能加载热歌榜');
+  return {
+    ...makePlaylist(id, list?.name || '热歌榜', '网易云音乐', toHttpsUrl(list?.coverImgUrl), tracks),
+    id: 'explore:netease:hot',
+  };
+}
+
+function makePlaylist(
+  playlistId: string, name: string | undefined, creator: string | undefined,
+  artwork: string, rawSongs: Record<string, unknown>[],
+): AlbumCard {
   const tracks = rawSongs.map((s) => mapNeteaseSong(s, artwork));
-  const title = pl.name || `网易云歌单 #${playlistId}`;
+  const title = name || `网易云歌单 #${playlistId}`;
   const dominantColor = pickColorForSeed(title);
   return {
     id: `synced:netease:${playlistId}`,
     title,
-    subtitle: `${pl.creator?.nickname || '网易云音乐'} · ${tracks.length} 首`,
+    subtitle: `${creator || '网易云音乐'} · ${tracks.length} 首`,
     artwork,
     dominantColor,
     colorBucket: classifyColorBucket(dominantColor),
@@ -385,6 +413,7 @@ export async function fetchNeteaseSongUrl(
   cookie?: string,
   quality: AudioQuality = 'high',
   requester: HttpRequester = httpRequest,
+  options: { webOnly?: boolean } = {},
 ): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean } | null> {
   const cleanId = songId.replace(/^netease:/, '');
   if (!/^\d+$/.test(cleanId)) return null;
@@ -399,7 +428,7 @@ export async function fetchNeteaseSongUrl(
   };
 
   // 1. Primary: EAPI player/url/v1 with X-Real-IP + os=pc (proven reliable even without MUSIC_U)
-  for (const level of levelsToTry) {
+  for (const level of options.webOnly ? [] : levelsToTry) {
     const eapiRes = await postEapi<{
       data?: Array<{ url?: string; freeTrialInfo?: unknown }>;
     }>(
@@ -609,25 +638,31 @@ export async function searchNeteaseTracks(
 ): Promise<Track[]> {
   const q = keyword.trim();
   if (!q) return [];
-  const res = await postWeapi<{
-    code?: number;
-    result?: {
-      songs?: Array<{
-        id?: number;
-        name?: string;
-        dt?: number;
-        ar?: Array<{ name?: string }>;
-        al?: { id?: number; name?: string; picUrl?: string };
-      }>;
-    };
-  }>(
-    '/weapi/cloudsearch/get/web',
-    { s: q, type: 1, limit, offset: 0, total: true },
-    cookie,
-    requester,
-  ).catch(() => null);
-
-  const songs = res?.data?.result?.songs ?? [];
+  type SearchResponse = {
+    result?: { songs?: Array<{
+      id?: number;
+      name?: string;
+      dt?: number;
+      ar?: Array<{ name?: string }>;
+      al?: { id?: number; name?: string; picUrl?: string };
+    }> };
+  };
+  const params = { s: q, type: 1, limit, offset: 0, total: true };
+  const res = cookie
+    ? await postWeapi<SearchResponse>('/weapi/cloudsearch/get/web', params, cookie, requester).catch(() => null)
+    : null;
+  let songs = res?.data?.result?.songs ?? [];
+  if (!songs.length) {
+    const query = new URLSearchParams({ s: q, type: '1', limit: String(limit), offset: '0' });
+    const response = await requester<SearchResponse>({
+      url: 'https://music.163.com/api/cloudsearch/pc?' + query.toString(),
+      method: 'GET',
+      headers: { Referer: 'https://music.163.com/' },
+      responseType: 'json',
+      timeout: 5500,
+    }).catch(() => null);
+    songs = response?.data?.result?.songs ?? [];
+  }
   return songs
     .filter((s) => s.id && s.name)
     .map((s) => ({

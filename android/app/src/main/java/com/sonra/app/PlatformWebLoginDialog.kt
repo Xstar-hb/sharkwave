@@ -92,7 +92,7 @@ class PlatformWebLoginDialog(
 
         val titleView = TextView(activity).apply {
             text = when (platform) {
-                "qq" -> "登录 QQ音乐"
+                "qq" -> "QQ 音乐 · 手机 QQ 扫码或点二维码下方的「密码登录」"
                 "kugou" -> "登录 酷狗音乐"
                 else -> "登录 网易云音乐"
             }
@@ -103,14 +103,14 @@ class PlatformWebLoginDialog(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val pwdBtn = if (platform == "qq") {
+        val reloadBtn = if (platform == "qq") {
             Button(activity).apply {
-                text = "账密登录"
+                text = "刷新"
                 setTextColor(Color.parseColor("#93C5FD"))
                 setBackgroundColor(Color.TRANSPARENT)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setOnClickListener {
-                    switchQqWebViewToPasswordMode(webView)
+                    webView?.reload()
                 }
             }
         } else {
@@ -134,8 +134,8 @@ class PlatformWebLoginDialog(
 
         bar.addView(cancelBtn)
         bar.addView(titleView)
-        if (pwdBtn != null) {
-            bar.addView(pwdBtn)
+        if (reloadBtn != null) {
+            bar.addView(reloadBtn)
         }
         bar.addView(confirmBtn)
         root.addView(bar)
@@ -247,7 +247,7 @@ class PlatformWebLoginDialog(
                         }
                     }
                     if (platform == "qq" && (host == "xui.ptlogin2.qq.com" || host == "graph.qq.com" || host == "y.qq.com" || host.endsWith(".y.qq.com"))) {
-                        switchQqWebViewToPasswordMode(view)
+                        openQqLoginPanel(view)
                     }
                     if (platform == "kugou" && (host == "www.kugou.com" || host.endsWith(".kugou.com"))) {
                         autoPromptKugouWebLogin(view)
@@ -345,50 +345,22 @@ class PlatformWebLoginDialog(
         )
     }
 
-    private fun switchQqWebViewToPasswordMode(view: WebView?) {
+    // The embedded QQ sign-in frame owns the choice of scan/password mode.
+    private fun openQqLoginPanel(view: WebView?) {
         view?.evaluateJavascript(
             """
             (function(){
-              function tryInDoc(doc, win){
-                if (!doc) return false;
-                var pl = win && win.pt && win.pt.plogin;
-                if (pl && typeof pl.switchpwd === 'function') {
-                  pl.switchpwd();
-                  return true;
-                }
-                var switcher = doc.getElementById('switcher_plogin') || doc.querySelector('[data-action="password"], .switch_pwd, #go');
-                if (switcher && typeof switcher.click === 'function') {
-                  switcher.click();
-                  return true;
-                }
-                return false;
-              }
-              function tryClickYqqLogin(){
-                if (location.hostname.indexOf('y.qq.com') < 0) return;
-                var nodes = Array.from(document.querySelectorAll('a, button, span, div'));
-                var loginNode = nodes.find(function(n){
-                  var t = (n.textContent || '').trim();
-                  if (t !== '登录' && t !== '立即登录') return false;
-                  var r = n.getBoundingClientRect();
-                  return r.width > 0 && r.height > 0;
+              if (location.hostname !== 'y.qq.com') return;
+              function showLogin(){
+                if (document.querySelector('iframe[src*="ptlogin2.qq.com"], iframe[src*="graph.qq.com"]')) return;
+                var loginNode = Array.from(document.querySelectorAll('a,button,span,div')).find(function(n){
+                  var text = (n.textContent || '').trim();
+                  return (text === '登录' || text === '立即登录') && n.offsetWidth > 0 && n.offsetHeight > 0;
                 });
-                if (loginNode && typeof loginNode.click === 'function') loginNode.click();
+                if (loginNode) loginNode.click();
+                return Boolean(loginNode);
               }
-              function sweep(){
-                tryClickYqqLogin();
-                if (tryInDoc(document, window)) return true;
-                var frames = document.querySelectorAll('iframe');
-                for (var i = 0; i < frames.length; i++) {
-                  try {
-                    if (tryInDoc(frames[i].contentDocument, frames[i].contentWindow)) return true;
-                  } catch (e) {}
-                }
-                return false;
-              }
-              if (!sweep()) {
-                setTimeout(sweep, 350);
-                setTimeout(sweep, 900);
-              }
+              if (!showLogin()) setTimeout(function(){ if (!showLogin()) setTimeout(showLogin, 650); }, 350);
             })();
             """.trimIndent(),
             null,
@@ -449,7 +421,7 @@ class PlatformWebLoginDialog(
                 lastQqHintShown = true
                 Toast.makeText(activity, "已切换应用内 QQ 登录，完成后自动同步", Toast.LENGTH_SHORT).show()
             }
-            switchQqWebViewToPasswordMode(webView)
+            webView?.reload()
             return true
         }
         val targetUri = if (scheme == "wtloginmqq" || scheme == "wtloginmqq3") {
