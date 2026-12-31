@@ -2600,6 +2600,12 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   return (
     <main
+      onPointerDownCapture={(event) => {
+        const button = (event.target as Element).closest<HTMLElement>('button.apple-glass-pill, button.apple-glass-chip, .spectrum-capsule');
+        if (!button) return;
+        const rect = button.getBoundingClientRect();
+        button.style.setProperty('--press-x', (event.clientX - rect.left) + 'px');
+      }}
       data-palette-open={activeTab === 'palette' ? 'true' : 'false'}
       className="relative h-full w-full overflow-hidden bg-[#050507] text-[#f5f5f7]"
     >
@@ -2729,7 +2735,12 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           activeIndex={safeIndex}
           cardCount={visibleCards.length}
           immersiveHidden={immersiveHud}
-          hideIndexScrubber={activeTab === 'palette'}
+          spectrum={activeTab === 'palette' || activeTab === 'explore' ? {
+            color: stageDominantColor,
+            visible: !audioSettingsOpen && !queueOpen && !lyricsOpen && !standbyOpen &&
+              !brandMenuOpen && !splashOpen && !pluginModalOpen && !searchOpen,
+            open: () => setAudioSettingsOpen(true),
+          } : undefined}
           onOpenSources={handleOpenSources}
           onExpandLyrics={handleExpandLyrics}
           onCyclePlayMode={cyclePlayMode}

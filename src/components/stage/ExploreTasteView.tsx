@@ -140,7 +140,7 @@ export function ExploreTasteView({
                   type="button"
                   disabled={guessTracks.length === 0}
                   onClick={() => guessTracks[0] && onPlayTrack(guessTracks[0], trackPool)}
-                  className="inline-flex h-6 items-center gap-1 rounded-full bg-white px-2.5 text-[10px] font-semibold text-[#111115] transition-transform active:scale-96 disabled:opacity-45"
+                  className="explore-play inline-flex h-6 items-center gap-1 rounded-full bg-white px-2.5 text-[10px] font-semibold text-[#111115] transition-transform active:scale-96 disabled:opacity-45"
                 >
                   <Play className="h-2.5 w-2.5 fill-current" />
                   持续播放
@@ -233,7 +233,7 @@ export function ExploreTasteView({
               type="button"
               disabled={trackPool.length === 0}
               onClick={() => setGuessOffset((v) => v + 3)}
-              className="flex h-7 w-full items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.06] text-[10.5px] font-medium text-white/78 transition-colors hover:bg-white/[0.11] hover:text-white disabled:opacity-40"
+              className="apple-glass-chip flex h-7 w-full items-center justify-center gap-1 rounded-full border border-white/12 bg-white/[0.06] text-[10.5px] font-medium text-white/78 transition-colors hover:bg-white/[0.11] hover:text-white disabled:opacity-40"
             >
               <Plus className="h-3 w-3" />
               换一批推荐（已浏览 {Math.min(trackPool.length, guessOffset + guessTracks.length)} / {trackPool.length} 首）
@@ -251,7 +251,7 @@ export function ExploreTasteView({
                   type="button"
                   disabled={dailyTracks.length === 0}
                   onClick={() => dailyTracks[0] && onPlayTrack(dailyTracks[0], dailyTracks)}
-                  className="inline-flex h-6 items-center gap-1 rounded-full bg-white px-2.5 text-[10px] font-semibold text-[#111115] active:scale-96 disabled:opacity-45"
+                  className="explore-play inline-flex h-6 items-center gap-1 rounded-full bg-white px-2.5 text-[10px] font-semibold text-[#111115] active:scale-96 disabled:opacity-45"
                 >
                   <Play className="h-2.5 w-2.5 fill-current" />
                   播放 {dailyTracks.length} 首

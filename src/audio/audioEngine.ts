@@ -143,6 +143,7 @@ export class AudioEngine {
     eqBands: [...DEFAULT_AUDIO_EFFECTS.eqBands],
   };
   private webFadeTimer: number | null = null;
+  private spectrumNode: AnalyserNode | null = null;
   private webFxCtx: AudioContext | null = null;
   private webFxSource: MediaElementAudioSourceNode | null = null;
   private webEqFilters: BiquadFilterNode[] = [];
@@ -1200,6 +1201,35 @@ export class AudioEngine {
     }
   }
 
+  async readSpectrum(animate: boolean): Promise<{ bands?: number[]; sampleRate?: number }> {
+    if (this.checkNative()) {
+      return await this.vinylAudio.readSpectrum?.({ animate }) ?? {};
+    }
+    // Tap the existing Web Audio graph only. Attaching to a remote media element
+    // that lacks CORS permission can permanently mute it.
+    if (!this.webFxCtx || !this.webFxSource) return {};
+    const sampleRate = this.webFxCtx.sampleRate;
+    if (!animate) return { sampleRate };
+    if (!this.spectrumNode) {
+      this.spectrumNode = this.webFxCtx.createAnalyser();
+      this.spectrumNode.fftSize = 1024;
+      this.spectrumNode.smoothingTimeConstant = 0.5;
+      this.webFxSource.connect(this.spectrumNode);
+    }
+    const bins = new Uint8Array(this.spectrumNode.frequencyBinCount);
+    this.spectrumNode.getByteFrequencyData(bins);
+    let bin = 1;
+    const bands = [90, 140, 205, 285, 390, 540, 740, 1020, 1400, 1930, 2660, 3660, 5040, 6940, 9560, 16000]
+      .map((edge) => {
+        let peak = 0;
+        while (bin < bins.length && bin * sampleRate < edge * 1024) {
+          peak = Math.max(peak, bins[bin++]);
+        }
+        return peak * 100 / 255;
+      });
+    return { bands, sampleRate };
+  }
+
   async getNativeState(): Promise<VinylAudioNativeState | null> {
     if (!this.checkNative() || typeof this.vinylAudio.getState !== 'function') {
       return null;
@@ -1310,6 +1340,8 @@ export class AudioEngine {
     } catch {
       // Ignore
     }
+    this.spectrumNode?.disconnect();
+    this.spectrumNode = null;
     this.webFxCtx = null;
     this.webFxSource = null;
     this.webEqFilters = [];

@@ -873,15 +873,23 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     ]);
   });
 
-  it('hides bottom-right index scrubber on Palette tab while keeping it visible on Albums tab', () => {
+  it('uses a spectrum shortcut on Palette and Explore and keeps the index for cover flow', () => {
     render(<App />);
     expect(screen.getByTestId('dock-index-readout')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: '色盘' }));
-    expect(screen.queryByTestId('dock-index-readout')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('tab', { name: '专辑' }));
-    expect(screen.getByTestId('dock-index-readout')).toBeInTheDocument();
+    for (const name of ['色盘', '探索']) {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      expect(screen.queryByTestId('dock-index-readout')).not.toBeInTheDocument();
+      expect(screen.getByTestId('spectrum-capsule')).toBeInTheDocument();
+    }
+    for (const name of ['歌单', '专辑']) {
+      fireEvent.click(screen.getByRole('tab', { name }));
+      expect(screen.queryByTestId('spectrum-capsule')).not.toBeInTheDocument();
+      expect(screen.getByTestId('dock-index-readout')).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole('tab', { name: '探索' }));
+    fireEvent.click(screen.getByTestId('spectrum-capsule'));
+    expect(screen.getByTestId('audio-settings-modal')).toBeInTheDocument();
   });
 
   it('FullScreenStage bottom-left Heart button toggles favorite and invokes platform cloud sync', async () => {

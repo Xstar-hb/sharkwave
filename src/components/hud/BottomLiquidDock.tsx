@@ -12,6 +12,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { memo } from 'react';
+import { SpectrumCapsule } from './SpectrumCapsule';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import type { AlbumCard, PlayMode, Track } from '../../types/music';
@@ -29,7 +30,7 @@ interface BottomLiquidDockProps {
   activeIndex: number;
   cardCount: number;
   immersiveHidden?: boolean;
-  hideIndexScrubber?: boolean;
+  spectrum?: { color: string; visible: boolean; open: () => void };
   onOpenSources: () => void;
   onExpandLyrics: () => void;
   onCyclePlayMode: () => void;
@@ -99,7 +100,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
   activeIndex,
   cardCount,
   immersiveHidden = false,
-  hideIndexScrubber = false,
+  spectrum,
   onOpenSources,
   onExpandLyrics,
   onCyclePlayMode,
@@ -336,7 +337,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
                       e.stopPropagation();
                       onTogglePlay();
                     }}
-                    className="apple-dock-btn h-7.5 w-7.5 bg-white/10 text-white hover:bg-white/20"
+                    className="apple-dock-btn pearl-play h-8 w-8"
                   >
                     {isPlaying ? (
                       <Pause className="h-3.5 w-3.5 fill-current" strokeWidth={1.6} />
@@ -387,9 +388,14 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
           </div>
         </div>
 
-        {/* Bottom-right quick-scrub index slider pill (hidden on Palette tab or in immersive mode) */}
-        {hideIndexScrubber ? (
-          <div aria-hidden="true" />
+        {spectrum ? (
+          <SpectrumCapsule
+            color={spectrum.color}
+            trackId={currentTrack?.id}
+            playing={isPlaying}
+            visible={spectrum.visible}
+            onOpen={spectrum.open}
+          />
         ) : (
           <div
             className={[

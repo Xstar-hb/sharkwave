@@ -116,7 +116,7 @@ export function AudioSettingsModal({
   onSetCacheLimitMb,
   onClearCache,
 }: AudioSettingsModalProps) {
-  const spatial = useSpatialTransition(open, '[data-testid="stage-audio-settings-btn"]', 'bl');
+  const spatial = useSpatialTransition(open, '[data-testid="stage-audio-settings-btn"], [data-testid="spectrum-capsule"]', 'bl');
   if (!spatial.shouldRender) return null;
 
   const activeQualityMeta =

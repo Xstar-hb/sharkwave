@@ -64,6 +64,7 @@ export interface VinylAudioNativeState {
 }
 
 export interface VinylAudioNativePlugin {
+  readSpectrum?(options: { animate: boolean }): Promise<{ bands?: number[]; sampleRate?: number }>;
   play(opts: VinylAudioPlayOptions): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;

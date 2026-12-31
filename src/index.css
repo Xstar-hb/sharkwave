@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./styles/liquidGlass.css";
+@import "./styles/controls.css";
 
 :root {
   color-scheme: dark;

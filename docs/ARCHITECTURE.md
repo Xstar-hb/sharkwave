@@ -1,8 +1,8 @@
 # SharkWave · 技术架构
 
-> v0.9.12 · 音源路由区分平台、在线 LX 和本地 LX，通过录音匹配、地址时效与请求预算驱动换源，并把备用来源同步到原生队列。
+> v0.9.13 · Android 从播放管线按需计算 16 段频谱，向界面提供频段强度和解码采样率。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.12.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.13.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 一次播放经过哪些模块
@@ -25,6 +25,10 @@
 [音源路由](../src/plugins/sourceRoutes.ts) 管理平台和两类内置 LX 开关。[在线换源](../src/services/platforms/crossPlatformRescue.ts) 按录音身份匹配，使用现有平台账号接口在预算内请求完整播放地址。[本地匹配](../src/plugins/localLxSource.ts) 仅读取曲库条目。前端接受备用地址后保留队列身份，并把来源及时效交给原生播放队列。
 
 临时播放地址会记录时效、请求、回退音质与来源，并桥接到原生队列。部分可恢复错误会进行有限次重新解析并尝试续播。原生层只能独立重新解析内置平台，插件仍依赖前端脚本。后台播放地址失效时可能跳过或停止播放。部分旧接口无法真正取消底层网络请求，取消操作只会停止等待。尚未进行 Android 真机息屏和锁屏验证。
+
+## 频谱与播放链路
+
+[频谱胶囊](../src/components/hud/SpectrumCapsule.tsx) 在色盘和探索页可见且正在播放时按需读取数据。Android 在 Media3 的音频输出链上旁路读取 16 位 PCM，用 1024 点 Hann 窗和 FFT 计算 16 个频带，桥接只返回强度与解码采样率。停止请求后 350 毫秒内停止计算，无需录音权限。Web 仅接入已有的 Web Audio 音效图。无数据时显示静态图形。
 
 ## 按问题查找
 

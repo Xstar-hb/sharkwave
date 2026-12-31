@@ -408,7 +408,7 @@ export function PaletteRadioView({
                 borderColor: `${meta.tintHex}85`,
                 boxShadow: `inset 0 1px 0 rgba(255,255,255,0.32), 0 8px 18px -8px ${meta.tintHex}70`,
               }}
-              className="inline-flex h-7.5 w-full items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-semibold whitespace-nowrap text-white/95 transition-all duration-200 hover:brightness-110 active:scale-95 disabled:opacity-45"
+              className="apple-glass-chip inline-flex h-7.5 w-full items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-semibold whitespace-nowrap text-white/95 transition-all duration-200 hover:brightness-110 active:scale-95 disabled:opacity-45"
             >
               <Play className="h-2.5 w-2.5 shrink-0 fill-current" />
               <span>播放同色系</span>

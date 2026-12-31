@@ -746,6 +746,19 @@ class VinylAudioPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun readSpectrum(call: PluginCall) {
+        val frame = PlaybackSpectrum.read(call.getBoolean("animate", true) == true)
+        val result = JSObject()
+        result.put("sampleRate", PlaybackSpectrum.sampleRate())
+        if (frame != null) {
+            val bands = JSArray()
+            for (level in frame.bands) bands.put(level)
+            result.put("bands", bands)
+        }
+        call.resolve(result)
+    }
+
+    @PluginMethod
     fun updateAudioEffects(call: PluginCall) {
         val rawBands = call.getArray("eqBands")
         val bands = IntArray(5) { idx ->
