@@ -30,7 +30,7 @@ interface BottomLiquidDockProps {
   activeIndex: number;
   cardCount: number;
   immersiveHidden?: boolean;
-  spectrum?: { color: string; visible: boolean; open: () => void };
+  spectrum?: { color: string; visible: boolean };
   onOpenSources: () => void;
   onExpandLyrics: () => void;
   onCyclePlayMode: () => void;
@@ -394,7 +394,6 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
             trackId={currentTrack?.id}
             playing={isPlaying}
             visible={spectrum.visible}
-            onOpen={spectrum.open}
           />
         ) : (
           <div

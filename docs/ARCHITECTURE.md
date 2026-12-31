@@ -1,8 +1,8 @@
 # SharkWave · 技术架构
 
-> v0.9.13 · Android 从播放管线按需计算 16 段频谱，向界面提供频段强度和解码采样率。
+> v0.9.14 · 摆件展示期间隐藏底层界面，隔离进度刷新，减少 Android 图层开销。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.13.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.14.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 一次播放经过哪些模块
@@ -29,6 +29,8 @@
 ## 频谱与播放链路
 
 [频谱胶囊](../src/components/hud/SpectrumCapsule.tsx) 在色盘和探索页可见且正在播放时按需读取数据。Android 在 Media3 的音频输出链上旁路读取 16 位 PCM，用 1024 点 Hann 窗和 FFT 计算 16 个频带，桥接只返回强度与解码采样率。停止请求后 350 毫秒内停止计算，无需录音权限。Web 仅接入已有的 Web Audio 音效图。无数据时显示静态图形。
+
+摆件通过 Portal 独立挂载到页面，展示期间隐藏主界面，进度刷新限制在播放区内。酷狗歌单接口返回 20017 时停止同步，保留本地数据。原账号重新授权并同步成功后才替换旧数据。
 
 ## 按问题查找
 

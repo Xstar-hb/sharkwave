@@ -896,7 +896,7 @@
   left: 72.5%;
   width: max(128vh, 75vw);
   height: max(128vh, 75vw);
-  transform: translate3d(-50%, -50%, 0);
+  transform: translate(-50%, -50%);
 }
 
 /* Cloud-shaped album attachment floating OVER the overlapping vinyl grooves */
@@ -974,22 +974,6 @@
     0 0 12px var(--lock-accent-glow, rgba(255, 255, 255, 0.45));
 }
 
-@keyframes lockscreen-ambient-drift {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(1.6%, -1.2%, 0) scale(1.045);
-  }
-}
-
-.lockscreen-ambient-glow {
-  animation: lockscreen-ambient-drift 22s ease-in-out infinite;
-  transition: background 950ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-
 /* Zero-FBO Apple Liquid Glass auto-hiding exit capsule for StandBy mode */
 .standby-exit-capsule {
   background: linear-gradient(
@@ -1029,6 +1013,7 @@
 
 .lockscreen-viewport {
   isolation: isolate;
+  contain: strict;
 }
 
 .lockscreen-layout {
@@ -1077,6 +1062,8 @@
 }
 
 .lockscreen-player-wrap {
+  /* Bound progress and lyric invalidations to the player, away from the artwork. */
+  contain: layout paint;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
@@ -1192,7 +1179,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lockscreen-ambient-glow,
   .lockscreen-cloud-drift {
     animation: none !important;
   }

@@ -151,7 +151,6 @@ export function AmbientVinylDisc({
       data-spinning={isPlaying ? 'true' : 'false'}
       data-sheen-color={atmosphere.sheen}
       className={['relative pointer-events-none select-none', className].join(' ')}
-      style={{ transform: 'translate3d(0, 0, 0)', backfaceVisibility: 'hidden' }}
     >
       {/* Soft depth shadow behind vinyl disc */}
       <div className="ambient-vinyl-shadow absolute inset-[1.5%] rounded-full" />

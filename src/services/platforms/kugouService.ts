@@ -370,6 +370,8 @@ function songRows(data: unknown): Record<string, unknown>[] {
   return [];
 }
 
+export const KUGOU_SYNC_REAUTH = '酷狗未允许读取歌单（20017）。请用原账号重新授权，已同步的歌单会保留。';
+
 export async function getKuGouUserPlaylists(
   account: PlatformAccount,
   requester: HttpRequester = httpRequest,
@@ -393,16 +395,18 @@ export async function getKuGouUserPlaylists(
     userid: creds.uid,
   };
   webParams.signature = signKuGouParams(webParams, '', 'web');
-  const webRes = await requester<{ status?: number; data?: { info?: RawKuGouSheetEntry[] } }>({
+  const webRes = await requester<{ status?: number; error_code?: number; errcode?: number; data?: { info?: RawKuGouSheetEntry[] } }>({
     url: 'https://gateway.kugou.com/v7/get_all_list?' + new URLSearchParams(webParams).toString(),
     method: 'GET',
     headers: { 'User-Agent': KUGOU_WEB_UA, 'x-router': 'cloudlist.service.kugou.com' },
     responseType: 'json',
     timeout: 6500,
   }).catch(() => null);
-  const webOk = webRes?.status === 200 && webRes.data?.status !== 0;
+  const webCode = Number(webRes?.data?.error_code ?? webRes?.data?.errcode ?? 0);
+  const webOk = webRes?.status === 200 && webRes.data?.status !== 0 && !webCode;
   rawEntries = webOk ? sheetRows(webRes?.data?.data) : [];
   let receivedCollection = webOk && Array.isArray(webRes?.data?.data?.info);
+  let needsAuthorization = webCode === 20017;
   let rejected = webRes?.status === 401 || webRes?.status === 403;
   let diagnostic = webRes && webRes.status !== 200 ? 'HTTP ' + webRes.status : '';
 
@@ -443,7 +447,11 @@ export async function getKuGouUserPlaylists(
       });
 
       const code = Number(cloudRes?.error_code ?? cloudRes?.errcode ?? 0);
+      // A declined account grant is not an empty catalog. Do not guess a
+      // personal list ID or keep requesting other editions on that grant.
+      if (code === 20017 && flavor === creds.primaryFlavor) throw new Error(KUGOU_SYNC_REAUTH);
       if (cloudRes?.status === 0 || code > 0) {
+        if (code === 20017) needsAuthorization = true;
         if ([20018, 20005, 10014].includes(code)) rejected = true;
         diagnostic = code > 0 ? '平台错误码 ' + code : '平台未接受请求';
         continue;
@@ -458,6 +466,7 @@ export async function getKuGouUserPlaylists(
   }
 
   const seen = new Set<string>();
+  if (!rawEntries.length && needsAuthorization && !receivedCollection) throw new Error(KUGOU_SYNC_REAUTH);
   if (!rawEntries.length && !receivedCollection) {
     if (rejected) throw new Error('酷狗未接受当前授权，请重新登录后同步');
     throw new Error('酷狗歌单目录未返回' + (diagnostic ? '（' + diagnostic + '）' : '，请检查网络后重试'));
@@ -519,6 +528,8 @@ export async function fetchKuGouPlaylistCard(
     for (const flavor of flavors) {
       const pageSize = 200;
       const page1 = await kugouGatewayRequest<{
+        error_code?: number;
+        errcode?: number;
         data?: {
           name?: string;
           listname?: string;
@@ -553,6 +564,7 @@ export async function fetchKuGouPlaylistCard(
         requester,
       });
 
+      if (Number(page1?.error_code ?? page1?.errcode) === 20017) throw new Error(KUGOU_SYNC_REAUTH);
       const d1 = page1?.data;
       const batch1 = songRows(d1);
       if (Array.isArray(batch1) && batch1.length > 0) {
@@ -564,6 +576,8 @@ export async function fetchKuGouPlaylistCard(
         const total = Number(d1?.count ?? d1?.total ?? 0) || 0;
         for (let page = 2; rawSongs.length < total && page <= Math.min(25, Math.ceil(total / pageSize)); page++) {
           const page2 = await kugouGatewayRequest<{
+            error_code?: number;
+            errcode?: number;
             data?: {
               info?: Array<Record<string, unknown>>;
               lists?: Array<Record<string, unknown>>;
@@ -590,6 +604,7 @@ export async function fetchKuGouPlaylistCard(
             flavor,
             requester,
           });
+          if (Number(page2?.error_code ?? page2?.errcode) === 20017) throw new Error(KUGOU_SYNC_REAUTH);
           const d2 = page2?.data;
           const batch2 = songRows(d2);
           if (!batch2.length) break;
@@ -701,6 +716,9 @@ export async function syncKuGouAccount(
         name: sheet.name, coverUrl: sheet.coverUrl, globalCollectionId: sheet.globalCollectionId,
       })));
     for (const item of batch) {
+      if (item.status === 'rejected' && item.reason instanceof Error && item.reason.message === KUGOU_SYNC_REAUTH) {
+        throw item.reason;
+      }
       if (item.status === 'fulfilled' && item.value.tracks.length) playlists.push(item.value);
     }
   }

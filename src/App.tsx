@@ -2600,8 +2600,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   return (
     <main
+      hidden={standbyOpen}
       onPointerDownCapture={(event) => {
-        const button = (event.target as Element).closest<HTMLElement>('button.apple-glass-pill, button.apple-glass-chip, .spectrum-capsule');
+        const button = (event.target as Element).closest<HTMLElement>('button.apple-glass-pill, button.apple-glass-chip');
         if (!button) return;
         const rect = button.getBoundingClientRect();
         button.style.setProperty('--press-x', (event.clientX - rect.left) + 'px');
@@ -2739,7 +2740,6 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             color: stageDominantColor,
             visible: !audioSettingsOpen && !queueOpen && !lyricsOpen && !standbyOpen &&
               !brandMenuOpen && !splashOpen && !pluginModalOpen && !searchOpen,
-            open: () => setAudioSettingsOpen(true),
           } : undefined}
           onOpenSources={handleOpenSources}
           onExpandLyrics={handleExpandLyrics}
@@ -2783,7 +2783,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       )}
 
       <FullScreenStage
-        open={lyricsOpen}
+        open={lyricsOpen && !standbyOpen}
         track={currentTrack}
         albumTitle={stageAlbumCard?.title}
         albumTracks={stageAlbumTracks}

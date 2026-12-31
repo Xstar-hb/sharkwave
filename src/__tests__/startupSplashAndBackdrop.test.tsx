@@ -606,6 +606,62 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(rotorFrame.style.transform).toBe('translate(-50%, -50%)');
   });
 
+  it('offers same-account reauthorization on KuGou 20017 without clearing the library', async () => {
+    const calls: string[] = [];
+    let loginUid = 777777;
+    let granted = false;
+    vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async cfg => {
+      const path = new URL(cfg.url).pathname;
+      calls.push(path);
+      if (path.includes('login_by_verifycode')) {
+        granted = loginUid === 123456;
+        return { status: 200, headers: {}, data: {
+          status: 1, data: { userid: loginUid, token: 'mock-renewed' },
+        } as never };
+      }
+      if (granted) {
+        const info = path.includes('get_all_list') ? [{ listid: 55, name: '自建' }]
+          : [{ file_hash: '11111111', song_name: '示例' }];
+        return { status: 200, headers: {}, data: { status: 1, data: { info } } as never };
+      }
+      return { status: 200, headers: {}, data: { status: 0, error_code: 20017 } as never };
+    });
+    const onLogout = vi.fn();
+    const onConnect = vi.fn();
+    const onSync = vi.fn();
+    render(<PlatformConnectPane platform="kugou" isActiveScope={false}
+      account={{ platform: 'kugou', uid: '123456', token: 'fixture', nickname: 'Test',
+        loginMethod: 'sms', connectedAt: 1, visible: true, lastSyncedAt: 1 }}
+      onAccountConnected={onConnect} onAccountSynced={onSync}
+      onAccountLogout={onLogout} onSelectScope={vi.fn()} onStatusMessage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '同步数据' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(screen.getByRole('alert')).toHaveTextContent('重新授权');
+    expect(calls.some(path => path.includes('get_list_all_file'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '重新授权' }));
+    expect(screen.getByLabelText('酷狗手机号')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '取消重新授权' }));
+    expect(screen.getByRole('button', { name: '同步数据' })).toBeVisible();
+    expect(onLogout).not.toHaveBeenCalled();
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(onSync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '重新授权' }));
+    fireEvent.change(screen.getByLabelText('酷狗手机号'), { target: { value: '13900139000' } });
+    const confirm = async () => {
+      fireEvent.change(screen.getByLabelText('短信验证码'), { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: '登录酷狗' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    };
+    await confirm();
+    expect(screen.getByRole('alert')).toHaveTextContent('原酷狗账号');
+    expect(onConnect).not.toHaveBeenCalled();
+    loginUid = 123456;
+    await confirm();
+    expect(onConnect).toHaveBeenCalledWith(expect.objectContaining({ uid: '123456' }),
+      expect.objectContaining({ trackCount: 1 }));
+    expect(onLogout).not.toHaveBeenCalled();
+  });
+
   it('PlatformConnectPane shows inline SMS error alert and warns gracefully when post-login sync fails', async () => {
     vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async (cfg) => {
       if (cfg.url.includes('send_mobile_code')) {

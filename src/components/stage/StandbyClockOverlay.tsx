@@ -83,7 +83,7 @@ const LockscreenLiveLyrics = memo(function LockscreenLiveLyrics({
     return (
       <div
         data-testid="standby-live-lyrics"
-        className="flex min-h-[34px] flex-col justify-center py-0.5 text-left"
+        className="flex h-[42px] flex-col justify-center py-0.5 text-left"
       >
         <p
           data-testid="standby-lyric-fallback"
@@ -161,12 +161,10 @@ const LockscreenProgressRow = memo(function LockscreenProgressRow({
           className="pointer-events-none absolute inset-x-0 h-[1.5px] overflow-hidden rounded-full bg-white/20"
         >
           <div
-            className="h-full w-full rounded-full transition-colors duration-[950ms]"
+            className="h-full rounded-full"
             style={{
               backgroundColor: accentColor,
-              transform: `scaleX(${progressRatio.toFixed(4)})`,
-              transformOrigin: 'left center',
-              willChange: 'transform',
+              width: `${(progressRatio * 100).toFixed(2)}%`,
             }}
           />
         </div>
@@ -423,7 +421,7 @@ export function StandbyClockOverlay({
       <div
         aria-hidden="true"
         data-testid="lockscreen-ambient-layer"
-        className="lockscreen-ambient-glow pointer-events-none absolute inset-[-6%]"
+        className="pointer-events-none absolute inset-0"
         style={{
           background: `
             radial-gradient(ellipse 62% 74% at 24% 50%, ${hexWithAlpha(atmosphere.ambient, 0.72)} 0%, rgba(4,4,6,0) 74%),

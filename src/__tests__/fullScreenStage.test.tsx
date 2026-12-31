@@ -873,7 +873,21 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     ]);
   });
 
-  it('uses a spectrum shortcut on Palette and Explore and keeps the index for cover flow', () => {
+  it('hides the background stage until the standby portal closes', () => {
+    act(() => {
+      usePlayerStore.setState({ currentTrack: DEMO_ALBUMS[0].tracks[0], lyricsOpen: true, isPlaying: true });
+    });
+    render(<App />);
+    const main = screen.getByRole('main');
+    fireEvent.click(screen.getByTestId('stage-standby-btn'));
+    expect(main).not.toBeVisible();
+    expect(screen.getByTestId('lockscreen-player-block')).toBeVisible();
+    fireEvent.click(screen.getByTestId('exit-standby-btn'));
+    expect(main).toBeVisible();
+    expect(usePlayerStore.getState().lyricsOpen).toBe(true);
+  });
+
+  it('uses a decorative spectrum on Palette and Explore and keeps the index for cover flow', () => {
     render(<App />);
     expect(screen.getByTestId('dock-index-readout')).toBeInTheDocument();
 
@@ -889,7 +903,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     }
     fireEvent.click(screen.getByRole('tab', { name: '探索' }));
     fireEvent.click(screen.getByTestId('spectrum-capsule'));
-    expect(screen.getByTestId('audio-settings-modal')).toBeInTheDocument();
+    expect(screen.queryByTestId('audio-settings-modal')).not.toBeInTheDocument();
   });
 
   it('FullScreenStage bottom-left Heart button toggles favorite and invokes platform cloud sync', async () => {
