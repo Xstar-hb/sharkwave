@@ -606,6 +606,57 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(rotorFrame.style.transform).toBe('translate(-50%, -50%)');
   });
 
+  it.each(['qr', 'web'])('retains a nonempty KuGou library on 30227 and syncs only after %s recovery', async mode => {
+    let granted = false;
+    vi.spyOn(audioEngine, 'openPlatformWebLogin').mockImplementation(async () => {
+      granted = true;
+      return 'userid=121212; token=fixture; kg_dfid=issued-test';
+    });
+    vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async cfg => {
+      const url = new URL(cfg.url);
+      const path = url.pathname;
+      let data: unknown = {};
+      if (path.endsWith('/qrcode')) data = { qrcode: 'mock', qrcode_img: 'AAAA', dfid: 'issued-test' };
+      if (path.endsWith('/get_userinfo_qrcode')) {
+        granted = url.searchParams.get('dfid') === 'issued-test';
+        data = { status: 4, userid: 121212, token: 'fixture' };
+      }
+      if (path.endsWith('get_all_list')) {
+        if (!granted) return { status: 200, headers: {}, data: { status: 0, error_code: 30227 } as never };
+        data = { info: [{ listid: 4, name: 'fixture' }] };
+      }
+      if (path.includes('get_list_all_file')) data = { info: [{ hash: '12345678', filename: 'demo' }] };
+      return { status: 200, headers: {}, data: { status: 1, data } as never };
+    });
+    const apply = vi.fn();
+    const logout = vi.fn();
+    const sync = vi.fn();
+    render(<PlatformConnectPane platform="kugou" isActiveScope={false}
+      account={{ platform: 'kugou', uid: '121212', nickname: 'Test', token: 'fixture', visible: true,
+        connectedAt: 1, lastSyncedAt: 1, syncedPlaylistCount: 2, syncedTrackCount: 13, loginMethod: 'qr' }}
+      onAccountConnected={apply} onAccountSynced={sync}
+      onAccountLogout={logout} onSelectScope={vi.fn()} onStatusMessage={vi.fn()} />);
+    const click = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+    };
+    await click('同步数据');
+    expect(screen.getByRole('alert')).toHaveTextContent('30227');
+    expect(screen.getByTestId('account-auth-status-badge')).toHaveTextContent('未读取到歌单目录');
+    expect(sync).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+    await click('更换登录方式');
+    if (mode === 'qr') {
+      await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+    } else {
+      await click('网页登录');
+      await click('直接登录酷狗');
+    }
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ uid: '121212' }),
+      expect.objectContaining({ trackCount: 1 }));
+    expect(logout).not.toHaveBeenCalled();
+  });
+
   it('offers same-account reauthorization on KuGou 20017 without clearing the library', async () => {
     const calls: string[] = [];
     let loginUid = 777777;

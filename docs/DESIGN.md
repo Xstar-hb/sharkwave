@@ -1,6 +1,6 @@
 # SharkWave · 界面与交互
 
-> v0.9.15 · 酷狗同步结果说明具体失败阶段，沿用现有音源面板。
+> v0.9.15 · 区分歌单目录不可用与授权失败，扫码账号不一致时保留原账号。
 >
 > [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.15.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 

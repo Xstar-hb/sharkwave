@@ -118,6 +118,8 @@ export async function pollKuGouQr(
       avatar?: string;
       token?: string;
       userid?: number | string;
+      user_id?: number | string;
+      userId?: number | string;
       vip_type?: number;
       vipType?: number;
       vip_token?: string;
@@ -138,7 +140,10 @@ export async function pollKuGouQr(
   if (st === 2) return { status: 'scanned', message: '已扫码，请在酷狗 App 中确认登录' };
   if (st === 4 && res.data?.data?.token) {
     const d = res.data.data;
-    const uid = String(d.userid ?? '').replace(/\D/g, '');
+    const uid = String(d.userid ?? d.user_id ?? d.userId ?? '').trim();
+    if (!/^[1-9]\d*$/.test(uid)) {
+      return { status: 'expired', message: '酷狗未返回有效账号 ID，请刷新二维码重试' };
+    }
     const nick = (d.nickname || d.nick || '').trim() || (uid ? `酷狗用户 · ${uid}` : '酷狗音乐用户');
     const avatar = toHttps(d.pic || d.avatar) || undefined;
     const vipType = Number(d.vip_type ?? d.vipType ?? 0) || 0;
@@ -158,7 +163,7 @@ export async function pollKuGouQr(
       message: `已连接 ${nick}`,
       account: {
         platform: 'kugou',
-        uid: uid || 'kugou',
+        uid,
         nickname: nick,
         avatarUrl: avatar,
         token: d.token,
@@ -377,6 +382,7 @@ function songRows(data: unknown): Record<string, unknown>[] {
 }
 
 export const KUGOU_SYNC_REAUTH = '酷狗歌单目录请求失败（20017）';
+export const KUGOU_CATALOG_UNAVAILABLE = '酷狗歌单目录请求失败（30227）';
 const DETAIL_REJECTED = '酷狗歌单详情请求失败（20017）';
 
 interface CloudListResponse {
@@ -446,7 +452,10 @@ export async function getKuGouUserPlaylists(
     const msg = '酷狗歌单目录请求失败' + (code ? '（' + code + '）' : '');
     const detail = reason ? '，平台提示' + reason : '';
     const device = creds.dfid === '-' ? '，未收到设备标识' : '';
-    throw new Error(msg + detail + device + '。已保留原歌单，可重新授权。');
+    const next = code === 30227
+      ? '。本地歌单已保留，未更新同步时间。'
+      : '。已保留原歌单，可重新授权。';
+    throw new Error(msg + detail + device + next);
   }
   if (result?.data == null) throw new Error('酷狗歌单目录未返回，请检查网络后重试');
   const rawEntries = sheetRows(result.data);

@@ -24,7 +24,7 @@ import {
   type PlatformSyncResult,
   type QrSession,
 } from '../../services/platforms';
-import { KUGOU_SYNC_REAUTH } from '../../services/platforms/kugouService';
+import { KUGOU_CATALOG_UNAVAILABLE, KUGOU_SYNC_REAUTH } from '../../services/platforms/kugouService';
 
 type ConnectMode = 'web' | 'sms' | 'cookie' | 'uid' | 'qr';
 
@@ -192,7 +192,8 @@ export function PlatformConnectPane({
           stopPolling();
           if (renewingUid && platform === 'kugou') {
             if (res.account.uid !== renewingUid) {
-              setErrorMsg('请使用原酷狗账号扫码，已保留原账号和歌单。');
+              setQrStatus('扫码账号与当前账号不一致');
+              setErrorMsg('请使用原酷狗账号扫码。如需切换账号，请先取消并退出原账号。');
               return;
             }
             setBusy(true);
@@ -464,8 +465,9 @@ export function PlatformConnectPane({
 
   if (account && !renewing) {
     const reason = errorMsg || account.syncWarning || '';
+    const catalogUnavailable = platform === 'kugou' && reason.startsWith(KUGOU_CATALOG_UNAVAILABLE);
     const needsGrant = platform === 'kugou' && (reason.startsWith(KUGOU_SYNC_REAUTH) ||
-      reason.startsWith('酷狗歌单目录请求失败（30227）') || reason.startsWith('酷狗歌单详情请求失败（20017）'));
+      reason.startsWith('酷狗歌单详情请求失败（20017）'));
     const authStatus = account.authStatus ?? (account.loginMethod === 'uid' ? 'partial' : 'authenticated');
     const statusBadge = (() => {
       if (busy) {
@@ -475,11 +477,11 @@ export function PlatformConnectPane({
           label: '授权同步中...',
         };
       }
-      if (needsGrant) {
+      if (needsGrant || catalogUnavailable) {
         return {
           cls: 'border-amber-300/35 bg-amber-500/15 text-amber-200',
           dot: 'bg-amber-300',
-          label: '歌单需要重新授权',
+          label: catalogUnavailable ? '已登录 · 未读取到歌单目录' : '歌单需要重新授权',
         };
       }
       if (authStatus === 'expired') {
@@ -570,17 +572,17 @@ export function PlatformConnectPane({
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 sm:justify-start">
-              {needsGrant ? (
+              {needsGrant || catalogUnavailable ? (
                 <button type="button" disabled={busy}
                   onClick={() => {
-                    setMode('sms');
+                    setMode(catalogUnavailable ? 'qr' : 'sms');
                     setSmsCode('');
                     setErrorMsg(null);
                     setRenewalReason(reason);
                     setRenewingUid(account.uid);
                   }}
                   className="inline-flex h-8.5 items-center rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115]">
-                  重新授权
+                  {catalogUnavailable ? '更换登录方式' : '重新授权'}
                 </button>
               ) : (authStatus === 'expired' || authStatus === 'partial') && (
                 <button

@@ -614,6 +614,15 @@ describe('anonymous catalog and account regressions', () => {
     expect(urls.every(url => url.includes('/get_list_all_file'))).toBe(true);
   });
 
+  it('accepts exact KuGou user IDs and rejects missing or malformed IDs before connecting', async () => {
+    const poll = (data: Record<string, unknown>) => pollKuGouQr('fixture', async () => ({
+      status: 200, headers: {}, data: { data: { status: 4, token: 'fixture', ...data } } as never,
+    }));
+    expect((await poll({ user_id: '3000000011' })).account?.uid).toBe('3000000011');
+    expect((await poll({ userid: 'invalid123' })).account).toBeUndefined();
+    expect((await poll({})).account).toBeUndefined();
+  });
+
   it('carries KuGou login context into catalog and current personal tracks requests', async () => {
     const calls: { path: string; method: string; uid: unknown; deviceMatches: boolean }[] = [];
     const request: HttpRequester = async cfg => {
