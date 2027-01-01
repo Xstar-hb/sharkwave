@@ -149,17 +149,29 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
       });
       return;
     }
-    if (!stageRef.current?.animate || prefersReducedMotion()) return done();
+    const start = running.current.length;
+    const movement = animate(true);
+    if (!movement) return done();
     closing.current = true;
-    // After a quiet screen WebView can start an exit from the last painted
-    // timestamp and skip the entire flight. Wake the timeline before creating it.
-    pendingExit.current = requestAnimationFrame(() => {
-      pendingExit.current = requestAnimationFrame(() => {
-        const movement = animate(true);
-        if (!movement) return done();
-        movement.onfinish = done;
-      });
-    });
+    // After an idle frame Android can advance compositor animations straight to
+    // their end while the backing colour is still on the first frame. Seek only
+    // the exit effects against one clock. Never include time spent idle.
+    const exit = running.current.slice(start);
+    const end = Number(movement.effect!.getComputedTiming().endTime);
+    for (const effect of exit) {
+      effect.pause();
+      effect.currentTime = 0;
+    }
+    let last: number | undefined;
+    let elapsed = 0;
+    const step = (now: number) => {
+      if (last !== undefined) elapsed += Math.min(50, Math.max(0, now - last));
+      last = now;
+      for (const effect of exit) effect.currentTime = elapsed;
+      if (elapsed >= end) return done();
+      pendingExit.current = requestAnimationFrame(step);
+    };
+    pendingExit.current = requestAnimationFrame(step);
   }, [animate]);
 
   return { stageRef, capture, dismiss };
