@@ -975,6 +975,25 @@ describe('anonymous catalog and account regressions', () => {
     expect(result.trackCount).toBe(1);
   });
 
+  it('KuGou distinguishes omitted tracks from entries without usable identifiers', async () => {
+    const request: HttpRequester = async cfg => {
+      const id = JSON.parse(String(cfg.data)).listid;
+      const info = cfg.url.includes('get_all_list') ? [
+        { listid: 2, name: '我喜欢', count: 3 },
+        { listid: 9, name: '收藏', count: 3 },
+      ] : id === 2 ? [{ hash_128: '1234', name: '示例' }, { mixSongId: 54321, name: '示例二' }]
+        : [{ audio_id: 111, filename: '示例三' }, { name: '无编号' }, { albumAudioId: 222, name: '示例四' }];
+      return { status: 200, headers: {}, data: { status: 1, data: { info } } as never };
+    };
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '12345', loginMethod: 'sms', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(result.playlists.map(p => p.tracks.length)).toEqual([2, 2]);
+    expect(result.account.syncWarning).toMatch(/我喜欢.*只返回 2.*收藏.*1 首缺少歌曲编号/);
+    expect(result.account.syncWarning).not.toContain('无编号');
+  });
+
   it('reports the exact pending list and pauses automatic sync until a verified refresh', async () => {
     let pending = true;
     const request: HttpRequester = async cfg => {

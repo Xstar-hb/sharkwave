@@ -601,7 +601,10 @@ export async function fetchKuGouPlaylistCard(
   playlistId: string,
   account?: PlatformAccount,
   requester: HttpRequester = httpRequest,
-  metaHint?: { name?: string; coverUrl?: string; globalCollectionId?: string; trackCount?: number },
+  metaHint?: {
+    name?: string; coverUrl?: string; globalCollectionId?: string; trackCount?: number;
+    onRows?: (count: number, personal: boolean) => void;
+  },
 ): Promise<AlbumCard> {
   const originalId = String(playlistId || '').trim();
   if (!originalId) throw new Error('缺少酷狗歌单 ID');
@@ -616,6 +619,7 @@ export async function fetchKuGouPlaylistCard(
     (!personal && /^(collection_|gcid_)/i.test(originalId) ? originalId : '');
 
   let rawSongs: Array<Record<string, unknown>> = [];
+  let readPersonal = false;
   let resolvedName = metaHint?.name || '';
   let resolvedCover = metaHint?.coverUrl || '';
 
@@ -656,6 +660,7 @@ export async function fetchKuGouPlaylistCard(
   // Private lists and the account's default favourites use their own local IDs.
   // Only a successful empty collection can fall back to its same-account saved copy.
   if (!rawSongs.length && creds.uid && creds.token && gcid !== originalId && (personal || /^\d+$/.test(originalId))) {
+    readPersonal = true;
     const pageSize = 300;
     const accountId = Number(creds.uid);
     const localId = Number(listid);
@@ -718,6 +723,7 @@ export async function fetchKuGouPlaylistCard(
     rawSongs = specialRes?.data?.list?.list?.info ?? specialRes?.data?.data?.info ?? [];
   }
 
+  metaHint?.onRows?.(rawSongs.length, readPersonal);
   const title = resolvedName || `酷狗歌单 #${originalId}`;
   const tracks = rawSongs
     .map((item, idx) => mapRawKuGouSongToTrack(item, idx, title, resolvedCover))
@@ -789,22 +795,28 @@ export async function syncKuGouAccount(
   for (let i = 0; i < summaries.length; i += 4) {
     const batch = await Promise.allSettled(summaries.slice(i, i + 4).map(async sheet => {
       const meta = { name: sheet.name, coverUrl: sheet.coverUrl, trackCount: sheet.trackCount };
+      let rows = 0;
+      let readPersonal = false;
       const card = await fetchKuGouPlaylistCard(sheet.id, account, requester, {
         ...meta, globalCollectionId: sheet.globalCollectionId,
+        onRows: (count, personal) => { rows = count; readPersonal = personal; },
       });
       // A successful collection response can be a shorter view than the
       // account's saved list. Compare complete lists, never append by position.
       // Explicit errors and challenges above must never trigger a second route.
-      if (sheet.globalCollectionId && /^\d+$/.test(sheet.id) && card.tracks.length < sheet.trackCount) {
+      if (sheet.globalCollectionId && !readPersonal && /^\d+$/.test(sheet.id) && card.tracks.length < sheet.trackCount) {
         try {
-          const saved = await fetchKuGouPlaylistCard(sheet.id, account, requester, meta);
-          if (saved.tracks.length > card.tracks.length) return { card: saved };
+          let savedRows = 0;
+          const saved = await fetchKuGouPlaylistCard(sheet.id, account, requester, {
+            ...meta, onRows: count => { savedRows = count; },
+          });
+          if (saved.tracks.length > card.tracks.length) return { card: saved, rows: savedRows };
         } catch (error) {
-          if (error instanceof KuGouListChallenge) return { card, challenge: error };
+          if (error instanceof KuGouListChallenge) return { card, rows, challenge: error };
           // Keep the usable collection. Report its actual size below.
         }
       }
-      return { card };
+      return { card, rows };
     }));
     for (const [index, item] of batch.entries()) {
       if (item.status === 'rejected' && item.reason instanceof Error) {
@@ -817,14 +829,18 @@ export async function syncKuGouAccount(
       }
       const sheet = summaries[i + index];
       if (item.status === 'fulfilled') {
-        const { card, challenge: blocked } = item.value;
+        const { card, rows, challenge: blocked } = item.value;
         if (blocked) {
           challenge ??= blocked;
           pending.push(sheet.name.slice(0, 32));
         }
         playlists.push(card);
-        if (card.tracks.length < sheet.trackCount) {
-          shortfalls.push('「' + sheet.name.slice(0, 16) + '」' + card.tracks.length + '/' + sheet.trackCount + ' 首');
+        if (card.tracks.length < sheet.trackCount || rows > card.tracks.length) {
+          const name = sheet.name.length > 12 ? sheet.name.slice(0, 12) + '…' : sheet.name;
+          const details = [];
+          if (rows < sheet.trackCount) details.push('标注 ' + sheet.trackCount + ' 首，酷狗只返回 ' + rows + ' 首');
+          if (rows > card.tracks.length) details.push((rows - card.tracks.length) + ' 首缺少歌曲编号');
+          shortfalls.push('「' + name + '」' + details.join('，'));
         }
       } else if (!(item.reason instanceof KuGouListChallenge)) {
         const code = item.reason instanceof Error && /^酷狗歌单详情请求失败（\d+）$/.test(item.reason.message)
@@ -868,6 +884,7 @@ export async function syncKuGouAccount(
         ? KUGOU_VERIFICATION_REQUIRED + '。「' + pending.join('」「') + '」待验证（' + challengeDetail + '）。完成后点「同步数据」。'
         : favouritesOnly
         ? '已同步「我喜欢」' + uniqueIds.size + ' 首，其他歌单目录未返回。'
+        : shortfalls.length && warning.startsWith('部分歌曲未同步') ? warning + '。'
         : warning ? warning + '。已读取 ' + playlists.length + ' 个歌单，可点“同步数据”重试。' : undefined,
       authStatus: 'authenticated',
       playbackKeyReady: true,

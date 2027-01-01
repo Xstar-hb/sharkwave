@@ -1,8 +1,8 @@
 # SharkWave · 界面与交互
 
-> v0.9.19 · 区分歌单总条数和去重歌曲数，验证页关闭后由用户决定是否重新同步。
+> v0.9.20 · 展示酷狗歌单缺失条数，提供保留原曲库的登录方式切换入口。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.19.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.20.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 横屏布局与交互

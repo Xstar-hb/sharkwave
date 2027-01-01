@@ -247,10 +247,13 @@ export function mapRawKuGouSongToTrack(
 ): Track | null {
   const audio = raw.audio_info && typeof raw.audio_info === 'object' ? raw.audio_info as Record<string, unknown> : {};
   const hash = String(
-    raw.FileHash || raw.hash || raw.file_hash || raw.filehash || raw.HQFileHash || raw.SQFileHash || audio.hash_128 || audio.hash || '',
+    raw.FileHash || raw.hash || raw.file_hash || raw.filehash || raw.HQFileHash || raw.SQFileHash ||
+      raw.hash_128 || raw.fileHash || audio.hash_128 || audio.hash || audio.file_hash || '',
   ).trim();
   const audioId = String(
-    raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.mixsong_id || raw.audioid || raw.Audioid || audio.audio_id || audio.mixsongid || '',
+    raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.mixsong_id || raw.audioid || raw.Audioid ||
+      raw.audioId || raw.albumAudioId || raw.mixSongId || audio.audio_id || audio.album_audio_id ||
+      audio.mixsongid || audio.mixsong_id || '',
   ).trim();
   const albumId = String(raw.AlbumID || raw.album_id || raw.albumid || '').trim();
 

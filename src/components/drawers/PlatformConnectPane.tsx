@@ -563,6 +563,7 @@ export function PlatformConnectPane({
     const reason = errorMsg || account.syncWarning || '';
     const verification = platform === 'kugou' && reason.startsWith(KUGOU_VERIFICATION_REQUIRED);
     const canVerify = verification && !!pendingKuGouVerification(account);
+    const incomplete = platform === 'kugou' && reason.startsWith('部分歌曲未同步');
     const catalogUnavailable = platform === 'kugou' && reason.startsWith(KUGOU_CATALOG_UNAVAILABLE);
     const needsGrant = platform === 'kugou' && (reason.startsWith(KUGOU_SYNC_REAUTH) ||
       reason.startsWith('酷狗歌单详情请求失败（20017）'));
@@ -684,17 +685,17 @@ export function PlatformConnectPane({
                   去验证
                 </button>
               )}
-              {needsGrant || catalogUnavailable || verification ? (
+              {needsGrant || catalogUnavailable || verification || incomplete ? (
                 <button type="button" disabled={busy}
                   onClick={() => {
-                    setMode(catalogUnavailable ? 'qr' : 'sms');
+                    setMode(catalogUnavailable || (incomplete && account.loginMethod === 'sms') ? 'qr' : 'sms');
                     setSmsCode('');
                     setErrorMsg(null);
                     setRenewalReason(reason);
                     setRenewingUid(account.uid);
                   }}
                   className={`inline-flex h-8.5 items-center rounded-full px-3.5 text-[11.5px] font-semibold ${canVerify ? 'apple-glass-pill text-white/90' : 'bg-white text-[#111115]'}`}>
-                  {verification || catalogUnavailable ? '更换登录方式' : '重新授权'}
+                  {verification || catalogUnavailable || incomplete ? '更换登录方式' : '重新授权'}
                 </button>
               ) : (authStatus === 'expired' || authStatus === 'partial') && (
                 <button
@@ -714,7 +715,7 @@ export function PlatformConnectPane({
                 onClick={() => void handleSyncNow()}
                 className={[
                   'inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-semibold transition-transform active:scale-96 disabled:opacity-55',
-                  !needsGrant && !verification && authStatus === 'authenticated'
+                  !needsGrant && !verification && !incomplete && authStatus === 'authenticated'
                     ? 'bg-white text-[#111115] shadow-md hover:bg-white/92'
                     : 'apple-glass-pill text-white/90',
                 ].join(' ')}
