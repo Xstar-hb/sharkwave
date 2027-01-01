@@ -104,6 +104,7 @@ export function PlatformConnectPane({
   const [qrLoading, setQrLoading] = useState(false);
   const [cookieInput, setCookieInput] = useState('');
   const [uidInput, setUidInput] = useState('');
+  const [renewalReason, setRenewalReason] = useState('');
   const [renewingUid, setRenewingUid] = useState<string | null>(null);
   const renewing = platform === 'kugou' && !!account && renewingUid === account.uid;
   const [smsPhone, setSmsPhone] = useState('');
@@ -189,6 +190,26 @@ export function PlatformConnectPane({
           stopPolling();
         } else if (res.status === 'confirmed' && res.account) {
           stopPolling();
+          if (renewingUid && platform === 'kugou') {
+            if (res.account.uid !== renewingUid) {
+              setErrorMsg('请使用原酷狗账号扫码，已保留原账号和歌单。');
+              return;
+            }
+            setBusy(true);
+            try {
+              const synced = await syncPlatformAccount(res.account);
+              if (generation !== qrGeneration.current) return;
+              callbacksRef.current.onAccountConnected(synced.account, synced);
+              setRenewingUid(null);
+            } catch (err) {
+              if (generation === qrGeneration.current) {
+                setErrorMsg(err instanceof Error ? err.message : '歌单同步未完成，已保留原账号和歌单。');
+              }
+            } finally {
+              setBusy(false);
+            }
+            return;
+          }
           callbacksRef.current.onAccountConnected(res.account);
           callbacksRef.current.onStatusMessage(
             `已连接 ${meta.name} · ${res.account.nickname}，正在同步歌单...`,
@@ -214,7 +235,7 @@ export function PlatformConnectPane({
         }
       }
     },
-    [meta.name, platform, stopPolling],
+    [meta.name, platform, renewingUid, stopPolling],
   );
 
   const prevPlatformRef = useRef(platform);
@@ -244,16 +265,16 @@ export function PlatformConnectPane({
   }, [countdownActive]);
 
   useEffect(() => {
-    if (account || mode !== 'qr') {
+    if ((account && !renewing) || mode !== 'qr') {
       stopPolling();
       return;
     }
     void loadQr();
     return () => { qrGeneration.current++; stopPolling(); };
-  }, [account, loadQr, mode, stopPolling]);
+  }, [account, loadQr, mode, renewing, stopPolling]);
 
   useEffect(() => {
-    if (account || mode !== 'qr' || !qrSession) {
+    if ((account && !renewing) || mode !== 'qr' || !qrSession) {
       stopPolling();
       return;
     }
@@ -285,7 +306,7 @@ export function PlatformConnectPane({
       window.removeEventListener('focus', handleResumeCheck);
       document.removeEventListener('visibilitychange', handleResumeCheck);
     };
-  }, [account, mode, pollOnce, qrSession, stopPolling]);
+  }, [account, mode, pollOnce, qrSession, renewing, stopPolling]);
 
   const handleSaveQr = async () => {
     if (!qrSession?.qrImageDataUrl) return;
@@ -312,6 +333,13 @@ export function PlatformConnectPane({
       const cookie = await audioEngine.openPlatformWebLogin(platform);
       callbacksRef.current.onStatusMessage(`已获取 ${meta.name} 登录凭据，正在同步曲库...`);
       const acc = await loginPlatformWithCookie(platform, cookie);
+      if (renewing) {
+        if (acc.uid !== account.uid) throw new Error('请使用原酷狗账号登录，已保留原账号和歌单。');
+        const synced = await syncPlatformAccount({ ...acc, loginMethod: 'web' });
+        callbacksRef.current.onAccountConnected(synced.account, synced);
+        setRenewingUid(null);
+        return;
+      }
       let syncWarning = '';
       const synced = await syncPlatformAccount(acc).catch((syncErr: unknown) => {
         syncWarning = syncErr instanceof Error ? syncErr.message : '';
@@ -435,7 +463,9 @@ export function PlatformConnectPane({
   };
 
   if (account && !renewing) {
-    const needsGrant = platform === 'kugou' && (errorMsg?.startsWith(KUGOU_SYNC_REAUTH) || account.syncWarning?.startsWith(KUGOU_SYNC_REAUTH));
+    const reason = errorMsg || account.syncWarning || '';
+    const needsGrant = platform === 'kugou' && (reason.startsWith(KUGOU_SYNC_REAUTH) ||
+      reason.startsWith('酷狗歌单目录请求失败（30227）') || reason.startsWith('酷狗歌单详情请求失败（20017）'));
     const authStatus = account.authStatus ?? (account.loginMethod === 'uid' ? 'partial' : 'authenticated');
     const statusBadge = (() => {
       if (busy) {
@@ -546,6 +576,7 @@ export function PlatformConnectPane({
                     setMode('sms');
                     setSmsCode('');
                     setErrorMsg(null);
+                    setRenewalReason(reason);
                     setRenewingUid(account.uid);
                   }}
                   className="inline-flex h-8.5 items-center rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115]">
@@ -617,14 +648,22 @@ export function PlatformConnectPane({
     <div className="space-y-3">
       {/* Platform-tailored login tabs: SMS first for KuGou, direct one-tap Web/App login for NetEase & QQ */}
       {renewing ? (
-        <div className="flex items-center justify-between gap-3 text-xs">
-          <span>请使用原酷狗账号验证，成功后自动同步歌单。</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="w-full">请使用原酷狗账号验证，成功后自动同步歌单。</span>
+          {(['sms', 'qr', 'web'] as const).map(method => (
+            <button type="button" key={method} disabled={busy || smsSending}
+              aria-pressed={mode === method}
+              className="apple-glass-chip rounded-full px-3 py-1.5"
+              onClick={() => { if (mode !== method) { setQrSession(null); setMode(method); } }}>
+              {{ sms: '手机号登录', qr: '扫码登录', web: '网页登录' }[method]}
+            </button>
+          ))}
           <button type="button" disabled={busy || smsSending}
             className="apple-glass-pill shrink-0 rounded-full px-3 py-1.5"
             onClick={() => {
               setRenewingUid(null);
               setSmsCode('');
-              setErrorMsg(KUGOU_SYNC_REAUTH);
+              setErrorMsg(renewalReason);
             }}>取消重新授权</button>
         </div>
       ) : (

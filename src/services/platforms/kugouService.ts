@@ -383,6 +383,11 @@ interface CloudListResponse {
   status?: number;
   error_code?: number | string;
   errcode?: number | string;
+  error_msg?: string;
+  errmsg?: string;
+  msg?: string;
+  message?: string;
+  error?: string;
   data?: {
     name?: string;
     listname?: string;
@@ -397,6 +402,20 @@ function cloudErrorCode(response: CloudListResponse | null) {
   return Number(response?.error_code ?? response?.errcode ?? 0);
 }
 
+// Classify only known response terms. Never surface raw server text: it
+// may echo account identifiers, request URLs, or other sensitive values.
+function catalogDiagnostic(result: CloudListResponse | null) {
+  const message = [result?.error_msg, result?.errmsg, result?.msg, result?.message, result?.error].join(' ');
+  if (/参数|param|格式|json/i.test(message)) return '参数格式';
+  if (/设备|device|dfid/i.test(message)) return '设备验证';
+  if (/过期|登录|token|login/i.test(message)) return '登录状态';
+  if (/签名|signature/i.test(message)) return '请求签名';
+  if (/权限|授权|permission/i.test(message)) return '访问权限';
+  if (/验证|风险|安全|verify/i.test(message)) return '平台验证';
+  if (/频繁|限流|too many/i.test(message)) return '请求频率';
+  return '';
+}
+
 export async function getKuGouUserPlaylists(
   account: PlatformAccount,
   requester: HttpRequester = httpRequest,
@@ -406,28 +425,30 @@ export async function getKuGouUserPlaylists(
     throw new Error('同步酷狗个人歌单需要有效 token 与 userid，请先登录');
   }
 
-  // Keep the identity and edition of the original login. Cloudlist expects
-  // the account ID as a string in the body, including values above INT32_MAX.
+  // Keep IDs above INT32_MAX intact without coercing them to signed 32-bit values.
+  const numericId = Number(creds.uid);
+  const userId = Number.isSafeInteger(numericId) ? numericId : creds.uid;
   const result = await kugouGatewayRequest<CloudListResponse>({
     path: '/v7/get_all_list',
     method: 'POST',
     router: 'cloudlist.service.kugou.com',
     params: { plat: 1, userid: creds.uid },
     data: {
-      userid: creds.uid, token: creds.token, total_ver: 979,
+      userid: userId, token: creds.token, total_ver: 979,
       type: 2, page: 1, pagesize: 100,
     },
     creds,
     requester,
   });
   const code = cloudErrorCode(result);
-  if (code === 20017) {
-    throw new Error(KUGOU_SYNC_REAUTH + (creds.dfid === '-' ? '，缺少设备信息' : '') + '。已保留原歌单，可重新授权。');
+  if (code || result?.status === 0) {
+    const reason = catalogDiagnostic(result);
+    const msg = '酷狗歌单目录请求失败' + (code ? '（' + code + '）' : '');
+    const detail = reason ? '，平台提示' + reason : '';
+    const device = creds.dfid === '-' ? '，未收到设备标识' : '';
+    throw new Error(msg + detail + device + '。已保留原歌单，可重新授权。');
   }
-  if ([20018, 20005, 10014].includes(code)) throw new Error('酷狗未接受当前授权，请重新登录后同步');
-  if (code || result?.status === 0 || result?.data == null) {
-    throw new Error('酷狗歌单目录未返回' + (code ? '（平台错误码 ' + code + '）' : '，请检查网络后重试'));
-  }
+  if (result?.data == null) throw new Error('酷狗歌单目录未返回，请检查网络后重试');
   const rawEntries = sheetRows(result.data);
   const seen = new Set<string>();
   const summaries: PlatformPlaylistSummary[] = [];

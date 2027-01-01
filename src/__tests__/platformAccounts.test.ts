@@ -626,7 +626,7 @@ describe('anonymous catalog and account regressions', () => {
       if (path.endsWith('/get_userinfo_qrcode')) {
         data = { status: 4, userid: '3000000011', token: 'fixture', dfid: 'server-device' };
       } else if (path.endsWith('/get_all_list')) {
-        if (!deviceMatches || cfg.method !== 'POST' || typeof payload.userid !== 'string') {
+        if (!deviceMatches || cfg.method !== 'POST' || payload.userid !== 3000000011) {
           return { status: 200, headers: {}, data: { status: 0, error_code: 20017 } as never };
         }
         data = { info: [{ listid: 2, name: '我喜欢', count: 1 }] };
@@ -639,9 +639,23 @@ describe('anonymous catalog and account regressions', () => {
     const synced = await syncKuGouAccount(result.account!, request);
     expect(synced.trackCount).toBe(1);
     expect(calls.slice(1, 3)).toEqual([
-      { path: '/v7/get_all_list', method: 'POST', uid: '3000000011', deviceMatches: true },
+      { path: '/v7/get_all_list', method: 'POST', uid: 3000000011, deviceMatches: true },
       { path: '/v4/get_list_all_file_v3', method: 'POST', uid: '3000000011', deviceMatches: true },
     ]);
+  });
+
+  it('does not replace an explicit catalog error with a different edition or an unrelated fallback', async () => {
+    const request: HttpRequester = vi.fn(async () => ({
+      status: 200, headers: {},
+      data: { status: 0, error_code: 30227, errmsg: 'invalid parameter - private identifier' } as never,
+    }));
+    const result = syncKuGouAccount({
+      platform: 'kugou', uid: '3000000011', loginMethod: 'qr', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    await expect(result).rejects.toThrow(/目录请求失败（30227）.*参数格式/);
+    await expect(result).rejects.not.toThrow(/private/);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it('keeps successful KuGou lists when one detail fails with 20017', async () => {
