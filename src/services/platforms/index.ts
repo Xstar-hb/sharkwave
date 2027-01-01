@@ -145,10 +145,11 @@ export async function pollPlatformQr(
   platform: CloudPlatformId,
   token: string,
   requester?: HttpRequester,
+  kuGouDeviceId?: string,
 ): Promise<QrPollResult> {
   if (platform === 'netease') return pollNeteaseQr(token, requester);
   if (platform === 'qq') return pollQQQr(token, requester);
-  return pollKuGouQr(token, requester);
+  return pollKuGouQr(token, requester, kuGouDeviceId);
 }
 
 export async function loginPlatformWithCookie(

@@ -74,6 +74,7 @@ export interface QrSession {
   qrImageDataUrl: string;
   qrRawUrl?: string;
   extraCookie?: string;
+  kuGouDeviceId?: string;
 }
 
 export interface QrPollResult {

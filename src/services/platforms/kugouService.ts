@@ -16,7 +16,7 @@ import {
   stripKuGouTaggedJson,
   type KuGouEditionFlavor,
 } from './kugouGateway';
-import { loginKuGouWithSmsCode, sendKuGouSmsCode } from './kugouSmsAuth';
+import { issuedKuGouDeviceId, loginKuGouWithSmsCode, sendKuGouSmsCode } from './kugouSmsAuth';
 import type {
   PlatformAccount,
   PlatformLoginStatusInfo,
@@ -67,7 +67,7 @@ export async function createKuGouQr(
   const url = `https://login-user.kugou.com/v2/qrcode?${new URLSearchParams(params).toString()}`;
   const res = await requester<{
     status?: number;
-    data?: { qrcode?: string; qrcode_img?: string };
+    data?: { qrcode?: string; qrcode_img?: string; dfid?: string; kg_dfid?: string };
   }>({
     url,
     method: 'GET',
@@ -84,6 +84,7 @@ export async function createKuGouQr(
   return {
     platform: 'kugou',
     token: qrcode,
+    kuGouDeviceId: issuedKuGouDeviceId(res, res.data?.data),
     qrImageDataUrl: img.startsWith('data:') ? img : `data:image/png;base64,${img}`,
     qrRawUrl: `https://h5.kugou.com/apps/loginQRCode/html/index.html?qrcode=${encodeURIComponent(qrcode)}`,
   };
@@ -92,12 +93,13 @@ export async function createKuGouQr(
 export async function pollKuGouQr(
   qrcode: string,
   requester: HttpRequester = httpRequest,
+  issuedDeviceId?: string,
 ): Promise<QrPollResult> {
   const params: Record<string, string> = {
     appid: String(KUGOU_STD_APPID),
     clienttime: String(Math.floor(Date.now() / 1000)),
     clientver: '20489',
-    dfid: '-',
+    dfid: issuedDeviceId ?? '-',
     mid: KUGOU_DEFAULT_MID,
     plat: '4',
     qrcode,
@@ -119,6 +121,8 @@ export async function pollKuGouQr(
       vip_type?: number;
       vipType?: number;
       vip_token?: string;
+      dfid?: string;
+      kg_dfid?: string;
     };
   }>({
     url,
@@ -144,6 +148,8 @@ export async function pollKuGouQr(
       `KUGOU_API_MID=${KUGOU_DEFAULT_MID}`,
       `appid=${KUGOU_STD_APPID}`,
     ];
+    const deviceId = issuedKuGouDeviceId(res, d) ?? issuedDeviceId;
+    if (deviceId) cookieParts.push(`kg_dfid=${deviceId}`);
     if (vipType > 0) cookieParts.push(`vip_type=${vipType}`);
     if (d.vip_token) cookieParts.push(`vip_token=${d.vip_token}`);
 
@@ -370,7 +376,26 @@ function songRows(data: unknown): Record<string, unknown>[] {
   return [];
 }
 
-export const KUGOU_SYNC_REAUTH = '酷狗未允许读取歌单（20017）。请用原账号重新授权，已同步的歌单会保留。';
+export const KUGOU_SYNC_REAUTH = '酷狗歌单目录请求失败（20017）';
+const DETAIL_REJECTED = '酷狗歌单详情请求失败（20017）';
+
+interface CloudListResponse {
+  status?: number;
+  error_code?: number | string;
+  errcode?: number | string;
+  data?: {
+    name?: string;
+    listname?: string;
+    pic?: string;
+    cover?: string;
+    count?: number;
+    total?: number;
+  };
+}
+
+function cloudErrorCode(response: CloudListResponse | null) {
+  return Number(response?.error_code ?? response?.errcode ?? 0);
+}
 
 export async function getKuGouUserPlaylists(
   account: PlatformAccount,
@@ -381,96 +406,30 @@ export async function getKuGouUserPlaylists(
     throw new Error('同步酷狗个人歌单需要有效 token 与 userid，请先登录');
   }
 
-  let rawEntries: RawKuGouSheetEntry[] = [];
-
-  // 1. Legacy web GET probe (preserves compatibility with existing mocks & web tokens)
-  const webParams: Record<string, string> = {
-    appid: '1001',
-    clienttime: String(Math.floor(Date.now() / 1000)),
-    clientver: '1000',
-    mid: creds.mid,
-    page: '1',
-    pagesize: '50',
-    token: creds.token,
-    userid: creds.uid,
-  };
-  webParams.signature = signKuGouParams(webParams, '', 'web');
-  const webRes = await requester<{ status?: number; error_code?: number; errcode?: number; data?: { info?: RawKuGouSheetEntry[] } }>({
-    url: 'https://gateway.kugou.com/v7/get_all_list?' + new URLSearchParams(webParams).toString(),
-    method: 'GET',
-    headers: { 'User-Agent': KUGOU_WEB_UA, 'x-router': 'cloudlist.service.kugou.com' },
-    responseType: 'json',
-    timeout: 6500,
-  }).catch(() => null);
-  const webCode = Number(webRes?.data?.error_code ?? webRes?.data?.errcode ?? 0);
-  const webOk = webRes?.status === 200 && webRes.data?.status !== 0 && !webCode;
-  rawEntries = webOk ? sheetRows(webRes?.data?.data) : [];
-  let receivedCollection = webOk && Array.isArray(webRes?.data?.data?.info);
-  let needsAuthorization = webCode === 20017;
-  let rejected = webRes?.status === 401 || webRes?.status === 403;
-  let diagnostic = webRes && webRes.status !== 200 ? 'HTTP ' + webRes.status : '';
-
-  // 2. Mineradio-Kugou cloudlist.service.kugou.com POST across BOTH Standard (1005) & Lite (3116)
-  if (rawEntries.length === 0) {
-    const flavors: KuGouEditionFlavor[] =
-      creds.primaryFlavor === 'lite' ? ['lite', 'standard'] : ['standard', 'lite'];
-    for (const flavor of flavors) {
-      const bodyObj = {
-        userid: Number(creds.uid) || creds.uid,
-        token: creds.token,
-        total_ver: 0,
-        type: 2,
-        page: 1,
-        pagesize: 100,
-      };
-      const cloudRes = await kugouGatewayRequest<{
-        status?: number;
-        error_code?: number;
-        errcode?: number;
-        data?: {
-          info?: RawKuGouSheetEntry[];
-          list?: RawKuGouSheetEntry[];
-          lists?: RawKuGouSheetEntry[];
-          self?: RawKuGouSheetEntry[];
-          collect?: RawKuGouSheetEntry[];
-          collection?: RawKuGouSheetEntry[];
-        };
-      }>({
-        path: '/v7/get_all_list',
-        method: 'POST',
-        router: 'cloudlist.service.kugou.com',
-        params: { plat: 1, userid: Number(creds.uid) || creds.uid, token: creds.token },
-        data: bodyObj,
-        creds,
-        flavor,
-        requester,
-      });
-
-      const code = Number(cloudRes?.error_code ?? cloudRes?.errcode ?? 0);
-      // A declined account grant is not an empty catalog. Do not guess a
-      // personal list ID or keep requesting other editions on that grant.
-      if (code === 20017 && flavor === creds.primaryFlavor) throw new Error(KUGOU_SYNC_REAUTH);
-      if (cloudRes?.status === 0 || code > 0) {
-        if (code === 20017) needsAuthorization = true;
-        if ([20018, 20005, 10014].includes(code)) rejected = true;
-        diagnostic = code > 0 ? '平台错误码 ' + code : '平台未接受请求';
-        continue;
-      }
-      const merged = sheetRows(cloudRes?.data);
-      if (cloudRes?.data != null) receivedCollection = true;
-      if (merged.length > 0) {
-        rawEntries = merged;
-        break;
-      }
-    }
+  // Keep the identity and edition of the original login. Cloudlist expects
+  // the account ID as a string in the body, including values above INT32_MAX.
+  const result = await kugouGatewayRequest<CloudListResponse>({
+    path: '/v7/get_all_list',
+    method: 'POST',
+    router: 'cloudlist.service.kugou.com',
+    params: { plat: 1, userid: creds.uid },
+    data: {
+      userid: creds.uid, token: creds.token, total_ver: 979,
+      type: 2, page: 1, pagesize: 100,
+    },
+    creds,
+    requester,
+  });
+  const code = cloudErrorCode(result);
+  if (code === 20017) {
+    throw new Error(KUGOU_SYNC_REAUTH + (creds.dfid === '-' ? '，缺少设备信息' : '') + '。已保留原歌单，可重新授权。');
   }
-
+  if ([20018, 20005, 10014].includes(code)) throw new Error('酷狗未接受当前授权，请重新登录后同步');
+  if (code || result?.status === 0 || result?.data == null) {
+    throw new Error('酷狗歌单目录未返回' + (code ? '（平台错误码 ' + code + '）' : '，请检查网络后重试'));
+  }
+  const rawEntries = sheetRows(result.data);
   const seen = new Set<string>();
-  if (!rawEntries.length && needsAuthorization && !receivedCollection) throw new Error(KUGOU_SYNC_REAUTH);
-  if (!rawEntries.length && !receivedCollection) {
-    if (rejected) throw new Error('酷狗未接受当前授权，请重新登录后同步');
-    throw new Error('酷狗歌单目录未返回' + (diagnostic ? '（' + diagnostic + '）' : '，请检查网络后重试'));
-  }
   const summaries: PlatformPlaylistSummary[] = [];
   for (const pl of rawEntries) {
     const gcid = String(pl.global_collection_id || pl.list_create_gid || '').trim();
@@ -521,97 +480,40 @@ export async function fetchKuGouPlaylistCard(
   let resolvedName = metaHint?.name || '';
   let resolvedCover = metaHint?.coverUrl || '';
 
-  // 1. Authenticated personal playlist files via Mineradio-Kugou /v4/get_list_all_file
+  // Personal list IDs are local to a user. Never query another edition or
+  // a public special with the same number after an explicit rejection.
   if (creds.uid && creds.token && gcid !== listid && /^\d+$/.test(listid)) {
-    const flavors: KuGouEditionFlavor[] =
-      creds.primaryFlavor === 'lite' ? ['lite', 'standard'] : ['standard', 'lite'];
-    for (const flavor of flavors) {
-      const pageSize = 200;
-      const page1 = await kugouGatewayRequest<{
-        error_code?: number;
-        errcode?: number;
-        data?: {
-          name?: string;
-          listname?: string;
-          pic?: string;
-          cover?: string;
-          count?: number;
-          total?: number;
-          info?: Array<Record<string, unknown>>;
-          lists?: Array<Record<string, unknown>>;
-          list?: Array<Record<string, unknown>>;
-          files?: Array<Record<string, unknown>>;
-          songs?: Array<Record<string, unknown>>;
-        };
-      }>({
-        path: '/v4/get_list_all_file',
-        method: 'POST',
-        router: 'cloudlist.service.kugou.com',
-        data: {
-          listid,
-          userid: creds.uid,
-          area_code: 1,
-          show_relate_goods: 0,
-          pagesize: pageSize,
-          allplatform: 1,
-          show_cover: 1,
-          type: 0,
-          token: creds.token,
-          page: 1,
-        },
-        creds,
-        flavor,
-        requester,
-      });
+    const pageSize = 200;
+    const readPage = (path: string, page: number) => kugouGatewayRequest<CloudListResponse>({
+      path, method: 'POST', router: 'cloudlist.service.kugou.com',
+      data: {
+        listid, userid: creds.uid, type: 0, page, pagesize: pageSize,
+        area_code: 1, allplatform: 1, show_cover: 1, token: creds.token,
+      },
+      creds, requester,
+    });
 
-      if (Number(page1?.error_code ?? page1?.errcode) === 20017) throw new Error(KUGOU_SYNC_REAUTH);
-      const d1 = page1?.data;
-      const batch1 = songRows(d1);
-      if (Array.isArray(batch1) && batch1.length > 0) {
-        resolvedName = resolvedName || d1?.name || d1?.listname || '';
-        resolvedCover =
-          resolvedCover ||
-          toHttps(String(d1?.pic || d1?.cover || '').replace('{size}', '400'));
-        rawSongs = [...batch1];
-        const total = Number(d1?.count ?? d1?.total ?? 0) || 0;
-        for (let page = 2; rawSongs.length < total && page <= Math.min(25, Math.ceil(total / pageSize)); page++) {
-          const page2 = await kugouGatewayRequest<{
-            error_code?: number;
-            errcode?: number;
-            data?: {
-              info?: Array<Record<string, unknown>>;
-              lists?: Array<Record<string, unknown>>;
-              files?: Array<Record<string, unknown>>;
-              songs?: Array<Record<string, unknown>>;
-            };
-          }>({
-            path: '/v4/get_list_all_file',
-            method: 'POST',
-            router: 'cloudlist.service.kugou.com',
-            data: {
-              listid,
-              userid: creds.uid,
-              area_code: 1,
-              show_relate_goods: 0,
-              pagesize: pageSize,
-              allplatform: 1,
-              show_cover: 1,
-              type: 0,
-              token: creds.token,
-              page,
-            },
-            creds,
-            flavor,
-            requester,
-          });
-          if (Number(page2?.error_code ?? page2?.errcode) === 20017) throw new Error(KUGOU_SYNC_REAUTH);
-          const d2 = page2?.data;
-          const batch2 = songRows(d2);
-          if (!batch2.length) break;
-          rawSongs.push(...batch2);
-        }
+    let path = '/v4/get_list_all_file_v3';
+    for (let page = 1; page <= 25; page++) {
+      let response = await readPage(path, page);
+      if (page === 1 && !response) {
+        path = '/v4/get_list_all_file';
+        response = await readPage(path, page);
+      }
+      const code = cloudErrorCode(response);
+      if (code === 20017) throw new Error(DETAIL_REJECTED);
+      if (code || response?.status === 0) throw new Error('酷狗歌单详情请求失败');
+      const data = response?.data;
+      const rows = songRows(data);
+      if (!rows.length) {
+        if (page > 1) throw new Error('酷狗歌单分页未返回');
         break;
       }
+      resolvedName ||= data?.name || data?.listname || '';
+      resolvedCover ||= toHttps(String(data?.pic || data?.cover || '').replace('{size}', '400'));
+      rawSongs.push(...rows);
+      const total = Number(data?.count ?? data?.total ?? 0);
+      if (!total || rawSongs.length >= total) break;
     }
   }
 
@@ -716,8 +618,8 @@ export async function syncKuGouAccount(
         name: sheet.name, coverUrl: sheet.coverUrl, globalCollectionId: sheet.globalCollectionId,
       })));
     for (const item of batch) {
-      if (item.status === 'rejected' && item.reason instanceof Error && item.reason.message === KUGOU_SYNC_REAUTH) {
-        throw item.reason;
+      if (item.status === 'rejected' && item.reason instanceof Error && item.reason.message === DETAIL_REJECTED) {
+        warning = DETAIL_REJECTED + '，未覆盖无法读取的歌单';
       }
       if (item.status === 'fulfilled' && item.value.tracks.length) playlists.push(item.value);
     }

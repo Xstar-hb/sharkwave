@@ -1,8 +1,8 @@
 # SharkWave · 技术架构
 
-> v0.9.14 · 摆件展示期间隐藏底层界面，隔离进度刷新，减少 Android 图层开销。
+> v0.9.15 · 按登录版本请求酷狗个人目录和新版曲目详情，保留登录时平台返回的设备信息。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.14.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.15.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 一次播放经过哪些模块
@@ -30,7 +30,7 @@
 
 [频谱胶囊](../src/components/hud/SpectrumCapsule.tsx) 在色盘和探索页可见且正在播放时按需读取数据。Android 在 Media3 的音频输出链上旁路读取 16 位 PCM，用 1024 点 Hann 窗和 FFT 计算 16 个频带，桥接只返回强度与解码采样率。停止请求后 350 毫秒内停止计算，无需录音权限。Web 仅接入已有的 Web Audio 音效图。无数据时显示静态图形。
 
-摆件通过 Portal 独立挂载到页面，展示期间隐藏主界面，进度刷新限制在播放区内。酷狗歌单接口返回 20017 时停止同步，保留本地数据。原账号重新授权并同步成功后才替换旧数据。
+摆件通过 Portal 独立挂载到页面，展示期间隐藏主界面，进度刷新限制在播放区内。酷狗按登录版本请求个人目录与详情，传递平台返回的设备标识。目录返回 20017 时停止，个别详情失败时通过 syncWarning 合并可读取的歌单，保留本地副本。
 
 ## 按问题查找
 

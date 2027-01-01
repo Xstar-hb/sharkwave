@@ -1,5 +1,5 @@
 import CryptoJS from 'crypto-js';
-import { httpRequest, type HttpRequester } from '../../plugins/httpBridge';
+import { extractCookiesFromResponse, httpRequest, type HttpRequester, type HttpResponse } from '../../plugins/httpBridge';
 import { loadJson, saveJson } from '../../lib/storage';
 import type { PlatformAccount } from './types';
 
@@ -69,15 +69,26 @@ export function createKuGouLiteDevice(seed?: string): KuGouLiteDevice {
   };
 }
 
+// Only persist device identifiers returned by the provider. Older builds
+// generated a local placeholder here, which was never a server-issued ID.
+export function issuedKuGouDeviceId(
+  res: Pick<HttpResponse<unknown>, 'headers' | 'setCookies'>,
+  data?: { dfid?: unknown; kg_dfid?: unknown },
+): string | undefined {
+  const cookies = extractCookiesFromResponse(res);
+  return [data?.dfid, data?.kg_dfid, cookies.kg_dfid, cookies.dfid, res.headers?.dfid]
+    .find((value): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{2,128}$/.test(value));
+}
+
 function getOrCreateDevice(): KuGouLiteDevice {
-  const saved = loadJson<Partial<KuGouLiteDevice> | null>(DEVICE_STORAGE_KEY, null);
+  const saved = loadJson<(Partial<KuGouLiteDevice> & { issued?: boolean }) | null>(DEVICE_STORAGE_KEY, null);
   if (saved?.guid && saved?.mid && saved?.dev) {
     return {
       guid: String(saved.guid),
       mid: String(saved.mid),
       dev: String(saved.dev).toUpperCase(),
       mac: String(saved.mac || '02:00:00:00:00:00').toUpperCase(),
-      dfid: String(saved.dfid || '-'),
+      dfid: saved.issued ? String(saved.dfid || '-') : '-',
     };
   }
   const fresh = createKuGouLiteDevice();
@@ -230,13 +241,12 @@ export async function sendKuGouSmsCode(
     throw new Error('请输入有效的 11 位手机号码');
   }
   const device = getOrCreateDevice();
-  const smsDevice = { ...device, dfid: '-' };
   const bodyText = JSON.stringify({ businessid: 5, mobile: phone, plat: 3 });
 
   const hosts = ['https://login-user.kugou.com', 'https://loginserviceretry.kugou.com'];
   let lastError: Error | null = null;
   for (const host of hosts) {
-    const reqInfo = buildLiteQuery('/v7/send_mobile_code', host, smsDevice, bodyText);
+    const reqInfo = buildLiteQuery('/v7/send_mobile_code', host, device, bodyText);
     try {
       const res = await requester<Record<string, unknown>>({
         url: reqInfo.url,
@@ -252,6 +262,8 @@ export async function sendKuGouSmsCode(
       }
       const data = (res.data ?? {}) as Record<string, unknown>;
       unwrapKuGouResponseError(res.headers, data, '发送验证码失败，请稍后重试');
+      const issued = issuedKuGouDeviceId(res, (data.data ?? data) as Record<string, unknown>);
+      if (issued) saveJson(DEVICE_STORAGE_KEY, { ...device, dfid: issued, issued: true });
       return {
         message: String(data.msg || data.message || '验证码已发送至手机'),
       };
@@ -297,7 +309,7 @@ export async function loginKuGouWithSmsCode(
     key: LOGIN_T1_KEY,
     iv: LOGIN_T1_IV,
   }) as string;
-  const dfid = device.dfid && device.dfid !== '-' ? device.dfid : randomAlphaNum(24);
+  const dfid = device.dfid;
   const key = md5Hex(`${KUGOU_LITE_APPID}${KUGOU_LITE_ANDROID_SALT}${KUGOU_LITE_CLIENTVER}${now}`);
 
   const loginData = {
@@ -347,8 +359,8 @@ export async function loginKuGouWithSmsCode(
     throw new Error('酷狗登录未返回有效用户凭据，请稍后重试');
   }
 
-  const finalDfid = String(merged.dfid || dfid);
-  saveJson(DEVICE_STORAGE_KEY, { ...device, dfid: finalDfid });
+  const finalDfid = issuedKuGouDeviceId(res, merged) ?? dfid;
+  saveJson(DEVICE_STORAGE_KEY, { ...device, dfid: finalDfid, issued: finalDfid !== '-' });
 
   const nickname = String(merged.nickname || merged.nick_name || `酷狗用户 · ${phone.slice(-4)}`);
   const avatar = typeof (merged.pic || merged.avatar) === 'string'

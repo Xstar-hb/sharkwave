@@ -1,8 +1,8 @@
 # SharkWave · 界面与交互
 
-> v0.9.14 · 色盘与探索右下角移除音效入口和文字，摆件为歌词预留稳定空间。
+> v0.9.15 · 酷狗同步结果说明具体失败阶段，沿用现有音源面板。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.14.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.15.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 横屏布局与交互

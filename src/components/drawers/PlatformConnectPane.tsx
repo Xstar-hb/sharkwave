@@ -176,7 +176,9 @@ export function PlatformConnectPane({
         setErrorMsg(null);
       }
       try {
-        const res = await pollPlatformQr(platform, session.token);
+        const res = session.kuGouDeviceId
+          ? await pollPlatformQr(platform, session.token, undefined, session.kuGouDeviceId)
+          : await pollPlatformQr(platform, session.token);
         if (generation !== qrGeneration.current) return;
         setErrorMsg(null);
         const waitingOnReturn = platform === 'qq' && res.status === 'waiting' && returnCheck.current > 0;
@@ -433,7 +435,7 @@ export function PlatformConnectPane({
   };
 
   if (account && !renewing) {
-    const needsGrant = platform === 'kugou' && (errorMsg === KUGOU_SYNC_REAUTH || account.syncWarning === KUGOU_SYNC_REAUTH);
+    const needsGrant = platform === 'kugou' && (errorMsg?.startsWith(KUGOU_SYNC_REAUTH) || account.syncWarning?.startsWith(KUGOU_SYNC_REAUTH));
     const authStatus = account.authStatus ?? (account.loginMethod === 'uid' ? 'partial' : 'authenticated');
     const statusBadge = (() => {
       if (busy) {
