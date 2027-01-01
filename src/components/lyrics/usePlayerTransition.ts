@@ -134,6 +134,14 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     const source = origin.current?.element;
     const wall = source?.closest<HTMLElement>('.album-wall-row-left');
     const slot = wall ? source?.closest('button') : source?.matches('[data-album-sleeve]') ? source : null;
+    // The wall and detail request different CDN sizes. Reuse the loaded
+    // thumbnail under the new image before hiding the tile it came from.
+    const sleeve = detail && wall ? stageRef.current?.querySelector<HTMLElement>('[data-album-sleeve]') : null;
+    if (sleeve && source instanceof HTMLImageElement && source.naturalWidth) {
+      sleeve.style.backgroundImage = `url(${JSON.stringify(source.currentSrc || source.src)})`;
+      sleeve.style.backgroundSize = 'cover';
+      sleeve.style.backgroundPosition = 'center';
+    }
     const motion = prepare(false);
     if (motion) run(motion);
     // Hold the particular copy in the scrolling wall still for the reverse flight.
@@ -141,6 +149,11 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     if (slot && motion) slot.style.visibility = 'hidden';
     return () => {
       cancelAnimationFrame(frame.current);
+      if (sleeve) {
+        sleeve.style.backgroundImage = '';
+        sleeve.style.backgroundSize = '';
+        sleeve.style.backgroundPosition = '';
+      }
       enteringAt.current = null;
       if (slot && motion) slot.style.visibility = '';
       if (wall) wall.style.animationPlayState = '';

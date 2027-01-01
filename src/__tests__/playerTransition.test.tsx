@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { usePlayerTransition } from '../components/lyrics/usePlayerTransition';
 
@@ -79,4 +80,25 @@ it('keeps the sleeve and backdrop together after an idle gap, then cancels the n
     rect.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+function Wall() {
+  const [open, setOpen] = useState(false);
+  const { stageRef, capture } = usePlayerTransition(open, 'detail');
+  return <div onClickCapture={capture}>
+    <div className="album-wall-row-left">
+      <button onClick={() => setOpen(true)}><img src="/thumb.jpg" alt="Tile" /></button>
+    </div>
+    {open && <section ref={stageRef}>
+      <div data-album-sleeve="" data-testid="moving-art"><img src="/pending.jpg" alt="" /></div>
+    </section>}
+  </div>;
+}
+
+it('keeps the painted wall thumbnail behind a pending larger cover', () => {
+  render(<Wall />);
+  const tile = screen.getByAltText('Tile');
+  Object.defineProperty(tile, 'naturalWidth', { value: 220 });
+  fireEvent.click(tile);
+  expect(screen.getByTestId('moving-art').style.backgroundImage).toContain('thumb.jpg');
 });
