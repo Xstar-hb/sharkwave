@@ -13,6 +13,7 @@ import {
   pollNeteaseQr,
   syncNeteaseAccount,
 } from '../services/platforms/neteaseService';
+import { playbackNotice, type PlaybackIssue } from '../services/platforms/playbackNotice';
 import {
   computePtQrToken,
   fetchQQLyric,
@@ -208,6 +209,72 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
     const kgPoll = await pollKuGouQr(kgQr.token, kgReq);
     expect(kgPoll.status).toBe('confirmed');
     expect(kgPoll.account?.uid).toBe('8888');
+  });
+
+  it('keeps looking for the signed-in full stream when the first quality only offers a preview', async () => {
+    let attempts = 0;
+    const request: HttpRequester = vi.fn(async () => ({
+      status: 200, headers: {},
+      data: { data: [++attempts === 1
+        ? { url: 'https://example.invalid/preview', freeTrialInfo: { start: 0, end: 30 }, fee: 1 }
+        : { url: 'https://example.invalid/full', freeTrialInfo: null, fee: 1 }] } as never,
+    }));
+    const result = await fetchNeteaseSongUrl('netease:123', 'MUSIC_U=test', 'high', request);
+    expect(result).toMatchObject({ url: 'https://example.invalid/full', isTrial: false });
+  });
+
+  it('keeps the account for the web fallback after previews, without accepting expired audio', async () => {
+    const request: HttpRequester = vi.fn(async cfg => ({
+      status: 200, headers: {},
+      data: { data: [cfg.url.includes('/weapi/')
+        ? { url: 'https://example.invalid/full' }
+        : { url: 'https://example.invalid/expired?exp=1000000000' }] } as never,
+    }));
+    const result = await fetchNeteaseSongUrl('123', 'MUSIC_U=test', 'high', request);
+    expect(result?.url).toBe('https://example.invalid/full');
+    expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
+      headers: expect.objectContaining({ Cookie: expect.stringContaining('MUSIC_U=test') }),
+    }));
+  });
+
+  it.each([
+    [{ url: null, fee: 1 }, 'vip'],
+    [{ url: null, fee: 8 }, undefined],
+    [{ url: null, code: 404 }, undefined],
+    [{ url: null, message: '暂无版权' }, 'copyright'],
+    [{ url: null, message: '需单独购买' }, 'purchase'],
+    [{ url: null, code: 301 }, 'login'],
+    [{ url: 'https://example.invalid/sample', freeTrialInfo: { end: 30 } }, 'preview'],
+  ] as const)('only reports supported playback reasons for %j', async (entry, expected) => {
+    const requester: HttpRequester = vi.fn(async () => ({
+      status: 200, headers: {}, data: { data: [entry] } as never,
+    }));
+    let issue: PlaybackIssue | undefined;
+    const result = await fetchNeteaseSongUrl('123', undefined, 'high', requester, {
+      onIssue: value => { issue = value; },
+    });
+    expect(issue).toBe(expected);
+    expect(result?.isTrial ?? true).toBe(true);
+    if (expected === 'login') expect(requester).toHaveBeenCalledTimes(1);
+  });
+
+  it('separates an account with VIP from public playlist access and unconfirmed rights', () => {
+    const account = { platform: 'netease', uid: '1', nickname: 'test', vip: true,
+      loginMethod: 'qr', cookie: 'MUSIC_U=test', connectedAt: 0, visible: true } as const;
+    expect(playbackNotice('vip', account)).toBe('VIP 歌曲，网易云暂未提供完整版');
+    expect(playbackNotice('vip', { ...account, loginMethod: 'uid' })).toContain('请先登录');
+    expect(playbackNotice(undefined, account)).not.toMatch(/VIP|版权/);
+  });
+
+  it('stops the lookup when the current song changes', async () => {
+    const controller = new AbortController();
+    const request: HttpRequester = vi.fn(async () => {
+      controller.abort();
+      return { status: 200, headers: {}, data: { data: [{ url: 'https://example.invalid/full' }] } as never };
+    });
+    expect(await fetchNeteaseSongUrl('123', undefined, 'high', request,
+      { signal: controller.signal })).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it('resolves NetEase audio via eapi with X-Real-IP + quality downgrade, plus QQ & KuGou direct URLs', async () => {

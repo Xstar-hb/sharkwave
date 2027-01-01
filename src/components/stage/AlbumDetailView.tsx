@@ -94,6 +94,7 @@ export function AlbumDetailView({
     <section
       role="dialog"
       aria-modal="true"
+      data-album-detail=""
       data-testid="album-detail-view"
       aria-label={`专辑详情 ${album.title}`}
       className="stage-reveal-up fixed inset-0 z-[55] flex flex-col overflow-hidden bg-[#06090c] text-[#f5f5f7]"
@@ -128,6 +129,7 @@ export function AlbumDetailView({
         {/* Left: Crisp square album sleeve */}
         <div className="relative shrink-0">
           <div
+            data-album-sleeve=""
             className="relative aspect-square overflow-hidden rounded-[6px] border border-white/14 bg-[#101218] shadow-[0_24px_60px_-10px_rgba(0,0,0,0.68)]"
             style={{ width: 'clamp(132px, 42vh, 212px)' }}
           >
@@ -272,6 +274,7 @@ export function AlbumDetailView({
       {/* Compact bottom-center Liquid Glass mini playback dock matching Fig 4 */}
       <footer className="hud-bottom-pad relative z-20 flex shrink-0 justify-center pt-1">
         <div
+          data-player-dock=""
           onClick={onOpenStage}
           className="apple-liquid-dock flex h-[38px] w-[clamp(240px,36vw,340px)] cursor-pointer items-center justify-between gap-1.5 px-2.5"
         >

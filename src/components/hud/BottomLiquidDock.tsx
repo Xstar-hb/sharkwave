@@ -189,6 +189,7 @@ export const BottomLiquidDock = memo(function BottomLiquidDock({
         {/* Bottom-center signature Apple Liquid Glass dock (geometrically dead-center in both normal & island modes) */}
         <div className="bottom-hud-dock-wrap pointer-events-auto flex justify-center justify-self-center">
           <div
+            data-player-dock=""
             data-testid="bottom-liquid-dock"
             data-island-mode={immersiveHidden ? 'true' : 'false'}
             onClick={onExpandLyrics}

@@ -81,6 +81,27 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     vi.restoreAllMocks();
   });
 
+  it('follows the presented video frame and skips missed startup accents', () => {
+    const haptics = vi.spyOn(audioEngine, 'playStartupHaptics').mockImplementation(() => {});
+    const frames: VideoFrameRequestCallback[] = [];
+    const cancel = vi.fn();
+    const prototype = HTMLVideoElement.prototype;
+    const previousRequest = prototype.requestVideoFrameCallback;
+    const previousCancel = prototype.cancelVideoFrameCallback;
+    prototype.requestVideoFrameCallback = callback => frames.push(callback);
+    prototype.cancelVideoFrameCallback = cancel;
+    try {
+      const view = render(<StartupSplashOverlay open onEnter={vi.fn()} />);
+      frames[0](0, { mediaTime: 0.45 } as VideoFrameCallbackMetadata);
+      expect(haptics.mock.calls).toEqual([['second']]);
+      view.unmount();
+      expect(cancel).toHaveBeenCalled();
+    } finally {
+      prototype.requestVideoFrameCallback = previousRequest;
+      prototype.cancelVideoFrameCallback = previousCancel;
+    }
+  });
+
   it('prevents startup video play-button flash with pure black poster + opacity gate, plays startup haptics, and shows stardust orbit', () => {
     const startHapticSpy = vi.spyOn(audioEngine, 'playStartupHaptics').mockImplementation(() => {});
     const cancelHapticSpy = vi
@@ -97,11 +118,16 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(screen.getByTestId('startup-celestial-field')).toBeInTheDocument();
     expect(screen.getAllByTestId('startup-stardust-dot')).toHaveLength(48);
 
-    // Video reveals cleanly on playing event and triggers rhythmic startup waveform haptics once
+    // No long vibration on playback start. Accents follow the two visible strokes.
     fireEvent.playing(video);
     fireEvent.playing(video);
     expect(video.className).toContain('opacity-100');
-    expect(startHapticSpy).toHaveBeenCalledTimes(1);
+    expect(startHapticSpy).not.toHaveBeenCalled();
+    for (const time of [0.1, 0.18, 0.19, 0.45, 0.46, 0.9]) {
+      video.currentTime = time;
+      fireEvent.timeUpdate(video);
+    }
+    expect(startHapticSpy.mock.calls).toEqual([['first'], ['second']]);
 
     const enterBtn = screen.getByTestId('startup-enter-btn') as HTMLButtonElement;
     const rotorCanvas = screen.getByTestId('startup-vinyl-rotor');

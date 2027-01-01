@@ -35,6 +35,7 @@ import { SpatialLyricsList } from './SpatialLyricsList';
 import { VinylTurntableCenter } from './VinylTurntableCenter';
 
 interface FullScreenStageProps {
+  stageRef?: React.Ref<HTMLElement>;
   open: boolean;
   track: Track | null;
   albumTitle?: string;
@@ -81,6 +82,7 @@ interface FullScreenStageProps {
 }
 
 export function FullScreenStage({
+  stageRef,
   open,
   track,
   albumTitle,
@@ -256,6 +258,7 @@ export function FullScreenStage({
 
   return (
     <section
+      ref={stageRef}
       role="dialog"
       aria-modal="true"
       aria-label="黑胶沉浸播放器"
@@ -266,7 +269,7 @@ export function FullScreenStage({
       onClick={handleBlankSpaceClick}
       style={{ isolation: 'isolate' }}
       className={[
-        'stage-reveal-up fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]',
+        'fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]',
         isWalnut ? 'stage-theme-walnut' : '',
       ].join(' ')}
     >
@@ -439,6 +442,7 @@ export function FullScreenStage({
           {/* Centered single-line live lyric beneath turntable */}
           <button
             type="button"
+            data-stage-caption=""
             aria-label="展开多行歌词"
             onClick={(e) => {
               e.stopPropagation();

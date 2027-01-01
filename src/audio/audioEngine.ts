@@ -725,18 +725,15 @@ export class AudioEngine {
     }
   }
 
-  playStartupHaptics(): void {
+  playStartupHaptics(accent: 'first' | 'second'): void {
     if (this.checkNative() && typeof this.vinylAudio.playStartupHaptics === 'function') {
-      void this.vinylAudio.playStartupHaptics().catch(() => {});
+      void this.vinylAudio.playStartupHaptics({ accent }).catch(() => {});
       return;
     }
 
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
-        navigator.vibrate([
-          35, 145, 32, 148, 36, 144, 40, 140, 44, 136, 48, 132, 52, 128, 56, 124,
-          60, 120, 64, 116, 70, 110, 90, 60, 50,
-        ]);
+        navigator.vibrate(accent === 'first' ? 12 : 18);
       } catch {
         // Ignore browser vibration permissions
       }

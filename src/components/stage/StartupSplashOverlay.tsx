@@ -25,7 +25,7 @@ const BLACK_POSTER_DATA_URI =
 /**
  * Fullscreen lossless 4K startup animation overlay (#000000 canvas) with:
  * - Zero play-button flash before frame 0 decodes
- * - Rhythmic startup haptics synced with the 0..2.18s copper waveform unfurl
+ * - Two brief accents follow the leading edges of the copper strokes
  * - Single-sawtooth half-circle copper vinyl rotor spinning until user clicks "点击进入"
  * - Subtle outer-orbiting celestial stardust particles that never obscure the centerpiece
  */
@@ -37,7 +37,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
   const exitingRef = useRef(false);
   const rotorPaintedRef = useRef(false);
   const rotorSampledFromVideoRef = useRef(false);
-  const hapticsPlayedRef = useRef(false);
+  const nextAccentRef = useRef(0);
   const onEnterRef = useRef(onEnter);
   onEnterRef.current = onEnter;
 
@@ -65,10 +65,14 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     setButtonVisible(true);
   }, []);
 
-  const triggerStartupHapticsOnce = useCallback(() => {
-    if (hapticsPlayedRef.current) return;
-    hapticsPlayedRef.current = true;
-    audioEngine.playStartupHaptics();
+  // Frames 5 and 13 of the 30 fps intro. Skip missed cues instead of buzzing after a seek/stall.
+  const syncAccents = useCallback((time: number) => {
+    if (exitingRef.current || document.hidden) return;
+    const cues = [5 / 30, 13 / 30];
+    while (nextAccentRef.current < cues.length && time >= cues[nextAccentRef.current]) {
+      const index = nextAccentRef.current++;
+      if (time - cues[index] < 0.12) audioEngine.playStartupHaptics(index === 0 ? 'first' : 'second');
+    }
   }, []);
 
   const handleEnter = useCallback(() => {
@@ -91,7 +95,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
       exitingRef.current = false;
       rotorPaintedRef.current = false;
       rotorSampledFromVideoRef.current = false;
-      hapticsPlayedRef.current = false;
+      nextAccentRef.current = 0;
       audioEngine.cancelStartupHaptics();
       if (dismissTimerRef.current !== null) {
         window.clearTimeout(dismissTimerRef.current);
@@ -103,13 +107,23 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     exitingRef.current = false;
     rotorPaintedRef.current = false;
     rotorSampledFromVideoRef.current = false;
-    hapticsPlayedRef.current = false;
+    nextAccentRef.current = 0;
     setExiting(false);
     setVideoReady(false);
     setRotorActive(false);
     setButtonVisible(false);
 
     const video = videoRef.current;
+    let frameId: number | undefined;
+    if (video && typeof video.requestVideoFrameCallback === 'function') {
+      const followFrame: VideoFrameRequestCallback = (_, frame) => {
+        syncAccents(frame.mediaTime);
+        if (!exitingRef.current && nextAccentRef.current < 2) {
+          frameId = video.requestVideoFrameCallback(followFrame);
+        }
+      };
+      frameId = video.requestVideoFrameCallback(followFrame);
+    }
     // Keep the entry button available on slow decoders without painting a second disc
     // on top of a partially expanded video frame.
     const revealTimer = window.setTimeout(() => {
@@ -134,6 +148,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
+      if (frameId !== undefined) video?.cancelVideoFrameCallback(frameId);
       window.clearTimeout(revealTimer);
       window.removeEventListener('keydown', onKeyDown);
       audioEngine.cancelStartupHaptics();
@@ -142,7 +157,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
         dismissTimerRef.current = null;
       }
     };
-  }, [activateRotorAndCta, handleEnter, open]);
+  }, [activateRotorAndCta, handleEnter, open, syncAccents]);
 
   useEffect(() => {
     if (open && buttonVisible && !exiting) {
@@ -209,7 +224,6 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
           preload="auto"
           onPlaying={() => {
             setVideoReady(true);
-            triggerStartupHapticsOnce();
           }}
           onLoadedData={() => setVideoReady(true)}
           onTimeUpdate={(e) => {
@@ -218,9 +232,7 @@ export function StartupSplashOverlay({ open, onEnter }: StartupSplashOverlayProp
               if (!videoReady) {
                 setVideoReady(true);
               }
-              if (!hapticsPlayedRef.current) {
-                triggerStartupHapticsOnce();
-              }
+              if (typeof e.currentTarget.requestVideoFrameCallback !== 'function') syncAccents(t);
             }
             if (t >= 2.18) {
               activateRotorAndCta();

@@ -1,3 +1,5 @@
+import { isFullStream } from '../../plugins/streamAvailability';
+import type { PlaybackIssue } from './playbackNotice';
 import QRCode from 'qrcode';
 import {
   extractCookiesFromResponse,
@@ -408,75 +410,78 @@ const NETEASE_QUALITY_MAP: Record<AudioQuality, string> = {
   low: 'standard',
 };
 
+interface SongResponse {
+  code?: number;
+  msg?: string;
+  message?: string;
+  data?: Array<{
+    url?: string;
+    code?: number;
+    fee?: number;
+    freeTrialInfo?: unknown;
+    message?: string;
+  }>;
+}
+
+export interface PlaybackLookup {
+  signal?: AbortSignal;
+  onIssue?: (issue: PlaybackIssue) => void;
+}
+
 export async function fetchNeteaseSongUrl(
   songId: string,
   cookie?: string,
   quality: AudioQuality = 'high',
   requester: HttpRequester = httpRequest,
-  options: { webOnly?: boolean } = {},
+  options: PlaybackLookup & { webOnly?: boolean } = {},
 ): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean } | null> {
   const cleanId = songId.replace(/^netease:/, '');
   if (!/^\d+$/.test(cleanId)) return null;
 
-  const preferredLevel = NETEASE_QUALITY_MAP[quality];
-  const levelsToTry =
-    preferredLevel === 'standard' ? ['standard'] : [preferredLevel, 'standard'];
-
-  const mediaHeaders: Record<string, string> = {
-    Referer: 'https://music.163.com',
-    'User-Agent': NETEASE_UA,
-  };
-
-  // 1. Primary: EAPI player/url/v1 with X-Real-IP + os=pc (proven reliable even without MUSIC_U)
-  for (const level of options.webOnly ? [] : levelsToTry) {
-    const eapiRes = await postEapi<{
-      data?: Array<{ url?: string; freeTrialInfo?: unknown }>;
-    }>(
-      '/eapi/song/enhance/player/url/v1',
-      '/api/song/enhance/player/url/v1',
-      {
-        ids: JSON.stringify([Number(cleanId)]),
-        level,
-        encodeType: level === 'lossless' ? 'flac' : 'mp3',
-      },
-      cookie,
-      requester,
-    ).catch(() => null);
-    const entry = eapiRes?.data?.data?.[0];
-    if (entry?.url) {
-      return {
-        url: toHttpsUrl(entry.url),
-        headers: mediaHeaders,
-        isTrial: Boolean(entry.freeTrialInfo),
-      };
+  const preferred = NETEASE_QUALITY_MAP[quality];
+  const levels = preferred === 'standard' ? [preferred] : [preferred, 'standard'];
+  const headers = { Referer: 'https://music.163.com', 'User-Agent': NETEASE_UA };
+  const ids = JSON.stringify([Number(cleanId)]);
+  let preview: { url: string; headers: typeof headers; isTrial: true } | null = null;
+  let issue: PlaybackIssue | undefined;
+  let received = false;
+  // A slow first request must leave time for the signed-in fallback within the direct budget.
+  const request: HttpRequester = config => requester({ ...config, timeout: 2400 });
+  for (const web of options.webOnly ? [true] : [false, true]) {
+    for (const level of levels) {
+      if (options.signal?.aborted) return null;
+      const response = await (web
+        ? postWeapi<SongResponse>('/weapi/song/enhance/player/url/v1',
+            { ids, level, encodeType: 'aac' }, cookie, request)
+        : postEapi<SongResponse>('/eapi/song/enhance/player/url/v1', '/api/song/enhance/player/url/v1',
+            { ids, level, encodeType: level === 'lossless' ? 'flac' : 'mp3' }, cookie, request)
+      ).catch(() => null);
+      if (options.signal?.aborted) return null;
+      if (!response) continue;
+      received = true;
+      const body = response.data;
+      const entry = body?.data?.[0];
+      const message = entry?.message || body?.message || body?.msg || '';
+      if (response.status === 401 || body?.code === 301 || body?.code === 401 || entry?.code === 301 ||
+          /请先登录|登录已失效/.test(message)) {
+        options.onIssue?.('login');
+        return null;
+      }
+      if (response.status >= 400) continue;
+      const url = toHttpsUrl(entry?.url);
+      if (url && isFullStream({ url })) {
+        if (!entry?.freeTrialInfo) return { url, headers, isTrial: false };
+        // Keep a preview for callers that distinguish it, never stop looking for authorized full audio.
+        preview ??= { url, headers, isTrial: true };
+      }
+      if (/暂无版权|没有版权|无版权/.test(message)) issue = 'copyright';
+      else if (/需单独购买|请先购买|需购买专辑/.test(message)) issue = 'purchase';
+      else if (entry?.fee === 1 || /仅限VIP|会员专享/i.test(message)) issue ??= 'vip';
+      if (issue || preview) options.onIssue?.(issue ?? 'preview');
     }
   }
-
-  // 2. Fallback: WEAPI player/url/v1
-  for (const level of levelsToTry) {
-    const weapiRes = await postWeapi<{
-      data?: Array<{ url?: string; freeTrialInfo?: unknown }>;
-    }>(
-      '/weapi/song/enhance/player/url/v1',
-      {
-        ids: JSON.stringify([Number(cleanId)]),
-        level,
-        encodeType: 'aac',
-      },
-      cookie,
-      requester,
-    ).catch(() => null);
-    const entry = weapiRes?.data?.data?.[0];
-    if (entry?.url) {
-      return {
-        url: toHttpsUrl(entry.url),
-        headers: mediaHeaders,
-        isTrial: Boolean(entry.freeTrialInfo),
-      };
-    }
-  }
-
-  return null;
+  if (!received) options.onIssue?.('network');
+  return preview;
 }
 
 export async function fetchNeteaseLyric(

@@ -25,6 +25,7 @@ import {
   fetchNeteaseLyric,
   fetchNeteasePlaylistCard,
   fetchNeteaseSongUrl,
+  type PlaybackLookup,
   loginNeteaseWithCookie,
   lookupNeteaseByUid,
   pollNeteaseQr,
@@ -195,9 +196,10 @@ export async function resolveDirectPlatformTrack(
   accounts: Partial<Record<CloudPlatformId, PlatformAccount>>,
   quality: AudioQuality = 'high',
   requester?: HttpRequester,
+  lookup?: PlaybackLookup,
 ): Promise<{ url: string; headers?: Record<string, string>; isTrial?: boolean } | null> {
   if (track.platform === 'netease') {
-    return fetchNeteaseSongUrl(track.id, accounts.netease?.cookie, quality, requester);
+    return fetchNeteaseSongUrl(track.id, accounts.netease?.cookie, quality, requester, lookup);
   }
   if (track.platform === 'qq') {
     const rawItem = track.rawPluginItem as { songmid?: string; mid?: string; mediaMid?: string } | undefined;

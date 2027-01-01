@@ -172,7 +172,7 @@ export function VinylTurntableCenter({
             aria-label="查看专辑曲库"
             onClick={onToggleTracklist}
             className={[
-              'group modal-pop-in relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 ease-[var(--apple-spring-snappy)] hover:scale-[1.018] active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+              'group relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 ease-[var(--apple-spring-snappy)] hover:scale-[1.018] active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
               isWalnut ? 'border-amber-200/30' : 'border-white/16',
             ].join(' ')}
           >
@@ -198,6 +198,7 @@ export function VinylTurntableCenter({
 
       {/* Right Half-Tucked Vinyl / Rotating Walnut Disc + Tonearm (smooth retract & fade when switching to pure cover) */}
       <div
+        data-platter-slide=""
         aria-hidden={!vinylMode}
         className="absolute top-1/2 left-[56%] z-10 flex shrink-0 items-center"
         style={{
@@ -343,6 +344,7 @@ export function VinylTurntableCenter({
         {/* Articulated metallic turntable tonearm (switches to warm brushed champagne-brass on walnut theme) */}
         <div
           aria-hidden="true"
+          data-tonearm=""
           data-testid="vinyl-tonearm"
           data-engaged={isPlaying && vinylMode ? 'true' : 'false'}
           className="pointer-events-none absolute -right-[10%] top-[2%] z-30"

@@ -72,7 +72,7 @@ export interface VinylAudioNativePlugin {
   setOrientationLock(opts: { locked: boolean }): Promise<void>;
   setKeepScreenOn?(opts: { enabled: boolean }): Promise<{ active: boolean }>;
   hapticTick?(opts?: { intensity?: number }): Promise<void>;
-  playStartupHaptics?(): Promise<void>;
+  playStartupHaptics?(options: { accent: 'first' | 'second' }): Promise<void>;
   cancelStartupHaptics?(): Promise<void>;
   saveImageToGallery?(opts: {
     dataUrl: string;

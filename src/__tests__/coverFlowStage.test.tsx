@@ -497,7 +497,7 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     fireEvent.click(screen.getByTestId('coverflow-active-card'));
 
     await waitFor(() => {
-      expect(usePlayerStore.getState().statusMessage).toContain('未提供「缺失曲目」的可播放完整版');
+      expect(usePlayerStore.getState().statusMessage).toBe('暂时找不到可播放的版本');
     });
     expect(stopSpy).toHaveBeenCalled();
     expect(usePlayerStore.getState().currentCardId).toBe(brokenRemote.id);

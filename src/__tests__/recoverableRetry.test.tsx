@@ -93,7 +93,7 @@ describe('recoverable stream error retry (real event order)', () => {
     render(<App />);
     await act(async () => { ended?.(); });
 
-    expect(direct).toHaveBeenCalledWith(original, expect.any(Object), 'high');
+    expect(direct).toHaveBeenCalledWith(original, expect.any(Object), 'high', undefined, expect.any(Object));
     expect(direct.mock.invocationCallOrder[0]).toBeLessThan(rescue.mock.invocationCallOrder[0]);
     expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(original, expect.objectContaining(alternate));
     expect(usePlayerStore.getState().queue).toEqual([original]);

@@ -16,6 +16,7 @@ import { QueueDrawer } from './components/drawers/QueueDrawer';
 import { SearchOverlay } from './components/drawers/SearchOverlay';
 import { BottomLiquidDock } from './components/hud/BottomLiquidDock';
 import { TopHudBar } from './components/hud/TopHudBar';
+import { usePlayerTransition } from './components/lyrics/usePlayerTransition';
 import { FullScreenStage } from './components/lyrics/FullScreenStage';
 import { AlbumDetailView } from './components/stage/AlbumDetailView';
 import { AlbumWallView } from './components/stage/AlbumWallView';
@@ -59,8 +60,9 @@ import {
   stripCredentialHeaders,
 } from './plugins/mediaSourceCache';
 import { RecoverableRetryGuard, isRecoverablePlaybackError, isNativeRecoveryMessage, isNativeStallMessage } from './plugins/recoverablePlayback';
-import { withResolveBudget } from './plugins/pluginManager';
+import { ResolveCancelledError, withResolveBudget } from './plugins/pluginManager';
 import { resolveLocalLx } from './plugins/localLxSource';
+import { playbackNotice, type PlaybackIssue } from './services/platforms/playbackNotice';
 import { isFullStream, streamExpiry } from './plugins/streamAvailability';
 import type { ResolvedMediaSource } from './plugins/pluginSandbox';
 import { fetchPublicChart } from './services/platforms/neteaseService';
@@ -206,6 +208,11 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [brandMenuOpen, setBrandMenuOpen] = useState(false);
   const [standbyOpen, setStandbyOpen] = useState(false);
+  const { stageRef, capture, dismiss } = usePlayerTransition(lyricsOpen && !standbyOpen);
+  const closePlayer = useCallback(() => dismiss(() => {
+    setStageInitialTracklistOpen(false);
+    setLyricsOpen(false);
+  }), [dismiss, setLyricsOpen]);
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -782,14 +789,14 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     );
   }, []);
 
-  const reportUnavailableTrack = useCallback((track: Track) => {
+  const reportUnavailableTrack = useCallback((track: Track, issue?: PlaybackIssue) => {
     const store = usePlayerStore.getState();
     if (store.currentTrack?.id !== track.id) return;
     audioEngine.stopForSwitch();
     loadedTrackIdRef.current = null;
     playIntentRef.current = false;
     store.setIsPlaying(false);
-    store.setStatusMessage(`已启用的音源未提供「${track.title}」的可播放完整版。请检查登录、网络或本地曲库，再点击播放重试。`);
+    store.setStatusMessage(playbackNotice(issue, useAccountStore.getState().accounts.netease));
   }, []);
 
   const resolveAndPlayTrack = useCallback(
@@ -866,7 +873,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       const accounts = useAccountStore.getState().accounts;
       const accountKey = accountFingerprint(accounts);
-      usePlayerStore.getState().setStatusMessage(`正在为「${track.title}」查找可播放音源…`);
+      usePlayerStore.getState().setStatusMessage('正在加载…');
       const playResolved = async (stream: ResolvedMediaSource, label?: string, accountBound = false) => {
         if (!stillCurrent(accountKey)) return;
         resolveAbortRef.current = null;
@@ -884,11 +891,26 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         resumeIfNeeded();
       };
 
+      let issue: PlaybackIssue | undefined = sourceEnabled(track.platform) ? undefined : 'disabled';
+      const directLookup = async (timeoutMs: number) => {
+        const attempt = new AbortController();
+        try {
+          return await withResolveBudget(
+            () => resolveDirectPlatformTrack(track, accounts, quality, undefined, {
+              signal: attempt.signal,
+              onIssue: reason => { issue = reason; },
+            }),
+            { timeoutMs, signal },
+          );
+        } catch (err) {
+          if (err instanceof ResolveCancelledError && !signal.aborted) issue ??= 'timeout';
+          return null;
+        } finally {
+          attempt.abort();
+        }
+      };
       if (canResolveDirect && sourceEnabled(track.platform) && failedSource !== track.platform) {
-        const direct = await withResolveBudget(
-          () => resolveDirectPlatformTrack(track, accounts, quality),
-          { timeoutMs: Math.min(6000, remainingMs()), signal },
-        ).catch(() => null);
+        const direct = await directLookup(Math.min(6000, remainingMs()));
         if (!stillCurrent(accountKey)) return;
         if (sourceEnabled(track.platform) && isFullStream(direct)) {
           await playResolved({ ...direct, quality, source: track.platform }, undefined, true);
@@ -937,7 +959,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       if (refreshFailedSource && remainingMs() > 1 && failedSource !== localLxRoute.id) {
         const retry = await withResolveBudget(
           () => canResolveDirect && failedSource === track.platform && sourceEnabled(track.platform)
-            ? resolveDirectPlatformTrack(track, accounts, quality).then(stream =>
+            ? directLookup(remainingMs()).then(stream =>
                 stream ? { ...stream, quality, source: track.platform } : null)
             : sharedPluginManager.resolveMediaSourceWithFallback(track, quality, {
                 signal, timeoutMs: remainingMs(), onlySource: failedSource,
@@ -951,7 +973,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         }
       }
       resolveAbortRef.current = null;
-      reportUnavailableTrack(track);
+      reportUnavailableTrack(track, issue);
     },
     [
       reportUnavailableTrack,
@@ -2528,7 +2550,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
             return;
           }
           e.preventDefault();
-          setLyricsOpen(false);
+          closePlayer();
           return;
         }
         if (detailAlbum) {
@@ -2588,7 +2610,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     safeIndex,
     searchOpen,
     setActiveIndex,
-    setLyricsOpen,
+    closePlayer,
     setPluginModalOpen,
     setQueueOpen,
     setSearchOpen,
@@ -2601,6 +2623,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   return (
     <main
       hidden={standbyOpen}
+      onClickCapture={capture}
       onPointerDownCapture={(event) => {
         const button = (event.target as Element).closest<HTMLElement>('button.apple-glass-pill, button.apple-glass-chip');
         if (!button) return;
@@ -2783,6 +2806,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       )}
 
       <FullScreenStage
+        stageRef={stageRef}
         open={lyricsOpen && !standbyOpen}
         track={currentTrack}
         albumTitle={stageAlbumCard?.title}
@@ -2821,10 +2845,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         onChangeBackdropStyle={setStageBackdropStyle}
         onChangePlayerTheme={setStagePlayerTheme}
         onOpenAudioSettings={() => setAudioSettingsOpen(true)}
-        onClose={() => {
-          setStageInitialTracklistOpen(false);
-          setLyricsOpen(false);
-        }}
+        onClose={closePlayer}
         onGoAlbumWall={() => {
           setStageInitialTracklistOpen(false);
           setLyricsOpen(false);
