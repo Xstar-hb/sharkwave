@@ -226,8 +226,8 @@ describe('v0.9.9 Platform Providers, StandBy Upgrades & Tactile Controls', () =>
         };
       }
       if (cfg.url.includes('/v4/get_list_all_file')) {
-        const body = JSON.parse(String(cfg.data)) as { listid: string };
-        expect(body.listid).toBe('2');
+        const body = JSON.parse(String(cfg.data)) as { listid: number };
+        expect(body.listid).toBe(2);
         return {
           status: 200,
           headers: {},

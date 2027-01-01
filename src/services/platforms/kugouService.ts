@@ -343,6 +343,7 @@ interface RawKuGouSheetEntry {
   id?: number | string;
   global_collection_id?: string;
   list_create_gid?: string;
+  is_def?: number;
   list_create_listid?: number | string;
   name?: string;
   listname?: string;
@@ -374,7 +375,7 @@ function songRows(data: unknown): Record<string, unknown>[] {
   if (Array.isArray(data)) return data.filter(item => item && typeof item === 'object');
   if (!data || typeof data !== 'object') return [];
   const object = data as Record<string, unknown>;
-  for (const key of ['data', 'info', 'lists', 'list', 'files', 'songs', 'file_list']) {
+  for (const key of ['data', 'info', 'lists', 'list', 'files', 'songs', 'songlist', 'song_list', 'file_list']) {
     const rows = songRows(object[key]);
     if (rows.length) return rows;
   }
@@ -462,7 +463,10 @@ export async function getKuGouUserPlaylists(
   const seen = new Set<string>();
   const summaries: PlatformPlaylistSummary[] = [];
   for (const pl of rawEntries) {
-    const gcid = String(pl.global_collection_id || pl.list_create_gid || '').trim();
+    const collected = Boolean(pl.is_collect || pl.collect || Number(pl.type) === 1);
+    const origin = String(pl.list_create_gid || '').trim();
+    const gcid = collected && origin && origin !== '0'
+      ? origin : String(pl.global_collection_id || '').trim();
     const listid = String(pl.listid ?? pl.list_id ?? pl.id ?? pl.list_create_listid ?? '').trim();
     const primaryId = listid && listid !== '0' ? listid : gcid;
     const name = String(pl.name || pl.listname || pl.list_name || pl.title || '').trim();
@@ -473,7 +477,7 @@ export async function getKuGouUserPlaylists(
     const coverUrl = rawCover ? toHttps(rawCover.replace('{size}', '400')) : '';
     const trackCount =
       Number(pl.count ?? pl.total ?? pl.file_count ?? pl.song_count ?? 0) || 0;
-    const isFav = listid === '2' || name === '我喜欢' || name.includes('我喜欢');
+    const isFav = Number(pl.is_def) === 2 || listid === '2' || name === '我喜欢' || name.includes('我喜欢');
 
     summaries.push({
       id: primaryId,
@@ -481,7 +485,7 @@ export async function getKuGouUserPlaylists(
       name,
       coverUrl,
       trackCount,
-      subscribed: Boolean(pl.is_collect || pl.collect || pl.type === 1),
+      subscribed: collected,
       isFavorite: isFav,
       globalCollectionId: gcid || undefined,
     });
@@ -495,7 +499,7 @@ export async function fetchKuGouPlaylistCard(
   playlistId: string,
   account?: PlatformAccount,
   requester: HttpRequester = httpRequest,
-  metaHint?: { name?: string; coverUrl?: string; globalCollectionId?: string },
+  metaHint?: { name?: string; coverUrl?: string; globalCollectionId?: string; trackCount?: number },
 ): Promise<AlbumCard> {
   const originalId = String(playlistId || '').trim();
   if (!originalId) throw new Error('缺少酷狗歌单 ID');
@@ -513,11 +517,15 @@ export async function fetchKuGouPlaylistCard(
   // Personal list IDs are local to a user. Never query another edition or
   // a public special with the same number after an explicit rejection.
   if (creds.uid && creds.token && gcid !== listid && /^\d+$/.test(listid)) {
-    const pageSize = 200;
+    const pageSize = 300;
+    const accountId = Number(creds.uid);
+    const localId = Number(listid);
     const readPage = (path: string, page: number) => kugouGatewayRequest<CloudListResponse>({
       path, method: 'POST', router: 'cloudlist.service.kugou.com',
       data: {
-        listid, userid: creds.uid, type: 0, page, pagesize: pageSize,
+        listid: Number.isSafeInteger(localId) ? localId : listid,
+        userid: Number.isSafeInteger(accountId) ? accountId : creds.uid,
+        type: 0, page, pagesize: pageSize,
         area_code: 1, allplatform: 1, show_cover: 1, token: creds.token,
       },
       creds, requester,
@@ -526,13 +534,16 @@ export async function fetchKuGouPlaylistCard(
     let path = '/v4/get_list_all_file_v3';
     for (let page = 1; page <= 25; page++) {
       let response = await readPage(path, page);
-      if (page === 1 && !response) {
+      const emptyPage = response?.status !== 0 && !cloudErrorCode(response) && !songRows(response?.data).length;
+      if (page === 1 && (!response || (emptyPage && metaHint?.trackCount && !gcid))) {
         path = '/v4/get_list_all_file';
         response = await readPage(path, page);
       }
       const code = cloudErrorCode(response);
       if (code === 20017) throw new Error(DETAIL_REJECTED);
-      if (code || response?.status === 0) throw new Error('酷狗歌单详情请求失败');
+      if (code || response?.status === 0) {
+        throw new Error('酷狗歌单详情请求失败（' + (code || '无错误码') + '）');
+      }
       const data = response?.data;
       const rows = songRows(data);
       if (!rows.length) {
@@ -596,7 +607,8 @@ export async function fetchKuGouPlaylistCard(
     .filter((t): t is Track => Boolean(t));
 
   if (tracks.length === 0) {
-    throw new Error(`未能拉取酷狗歌单 #${originalId} 的曲目列表`);
+    if (rawSongs.length) throw new Error('酷狗歌单详情缺少可识别的歌曲编号');
+    throw new Error('未能拉取酷狗歌单的曲目列表');
   }
 
   const artwork = resolvedCover || tracks.find((t) => Boolean(t.artwork))?.artwork || '';
@@ -642,21 +654,25 @@ export async function syncKuGouAccount(
   }
 
   const playlists: AlbumCard[] = [];
+  const issues = new Set<string>();
   for (let i = 0; i < summaries.length; i += 4) {
     const batch = await Promise.allSettled(summaries.slice(i, i + 4).map(sheet =>
       fetchKuGouPlaylistCard(sheet.id, account, requester, {
-        name: sheet.name, coverUrl: sheet.coverUrl, globalCollectionId: sheet.globalCollectionId,
+        name: sheet.name, coverUrl: sheet.coverUrl, globalCollectionId: sheet.globalCollectionId, trackCount: sheet.trackCount,
       })));
     for (const item of batch) {
-      if (item.status === 'rejected' && item.reason instanceof Error && item.reason.message === DETAIL_REJECTED) {
-        warning = DETAIL_REJECTED + '，未覆盖无法读取的歌单';
+      if (item.status === 'rejected' && item.reason instanceof Error) {
+        if (item.reason.message.startsWith('酷狗歌单详情')) issues.add(item.reason.message);
+        if (item.reason.message === DETAIL_REJECTED) warning = DETAIL_REJECTED + '，未覆盖无法读取的歌单';
       }
       if (item.status === 'fulfilled' && item.value.tracks.length) playlists.push(item.value);
     }
   }
 
   if (playlists.length === 0) {
-    throw new Error(warning || '已获取酷狗歌单目录，但曲目详情未返回，请重试');
+    const expected = summaries.reduce((n, sheet) => n + sheet.trackCount, 0);
+    const summary = '已获取酷狗歌单目录（' + summaries.length + ' 个，标注 ' + expected + ' 首）';
+    throw new Error(warning || summary + '，' + ([...issues].join('，') || '曲目详情为空'));
   }
 
   if (!warning && playlists.length < summaries.length) warning = '部分歌单为空或详情不可用';

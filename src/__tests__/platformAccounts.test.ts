@@ -417,7 +417,7 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
         };
       }
       if (cfg.url.includes('/v4/get_list_all_file')) {
-        expect(JSON.parse(String(cfg.data)).listid).toBe('505');
+        expect(JSON.parse(String(cfg.data)).listid).toBe(505);
         return {
           status: 200,
           headers: {},
@@ -649,7 +649,7 @@ describe('anonymous catalog and account regressions', () => {
     expect(synced.trackCount).toBe(1);
     expect(calls.slice(1, 3)).toEqual([
       { path: '/v7/get_all_list', method: 'POST', uid: 3000000011, deviceMatches: true },
-      { path: '/v4/get_list_all_file_v3', method: 'POST', uid: '3000000011', deviceMatches: true },
+      { path: '/v4/get_list_all_file_v3', method: 'POST', uid: 3000000011, deviceMatches: true },
     ]);
   });
 
@@ -670,7 +670,7 @@ describe('anonymous catalog and account regressions', () => {
   it('keeps successful KuGou lists when one detail fails with 20017', async () => {
     const request: HttpRequester = async cfg => {
       const body = JSON.parse(String(cfg.data ?? '{}'));
-      if (body.listid === '99') return { status: 200, headers: {}, data: { status: 0, errcode: '20017' } as never };
+      if (Number(body.listid) === 99) return { status: 200, headers: {}, data: { status: 0, errcode: '20017' } as never };
       const info = cfg.url.includes('get_all_list')
         ? [{ listid: 2, name: '我喜欢' }, { listid: 99, name: '不可用' }]
         : [{ hash: '00000002', filename: '演示' }];
@@ -682,6 +682,30 @@ describe('anonymous catalog and account regressions', () => {
     }, request);
     expect(result.playlists.map(p => p.title)).toEqual(['我喜欢']);
     expect(result.account.syncWarning).toMatch(/详情.*20017/);
+  });
+
+  it('hydrates the v3 songlist and the original public collection for an empty saved copy', async () => {
+    const request: HttpRequester = async cfg => {
+      const url = new URL(cfg.url);
+      const body = JSON.parse(String(cfg.data ?? '{}'));
+      let data: unknown = {};
+      if (url.pathname.endsWith('/get_all_list')) {
+        data = { info: [
+          { listid: 3, name: '默认', is_def: 2, count: 1 },
+          { listid: 7, name: '收藏', type: 1, list_create_gid: 'collection_origin', global_collection_id: 'copy' },
+        ] };
+      } else if (url.pathname.endsWith('/get_list_all_file_v3') && body.listid === 3) {
+        data = { songlist: [{ mixsong_id: 101, filename: '本地收藏.mp3' }] };
+      } else if (url.searchParams.get('global_collection_id') === 'collection_origin') {
+        data = { info: [{ hash: '1234', filename: '公开收藏' }] };
+      }
+      return { status: 200, headers: {}, data: { status: 1, data } as never };
+    };
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '23456', loginMethod: 'qr', token: 'demo', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(result.playlists.map(p => p.tracks[0].title)).toEqual(['本地收藏', '公开收藏']);
   });
 
   it('imports nested KuGou lists even without count and accepts snake_case metadata', async () => {

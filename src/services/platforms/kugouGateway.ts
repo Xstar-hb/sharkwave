@@ -249,7 +249,7 @@ export function mapRawKuGouSongToTrack(
     raw.FileHash || raw.hash || raw.file_hash || raw.filehash || raw.HQFileHash || raw.SQFileHash || '',
   ).trim();
   const audioId = String(
-    raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.Audioid || '',
+    raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.mixsong_id || raw.audioid || raw.Audioid || '',
   ).trim();
   const albumId = String(raw.AlbumID || raw.album_id || raw.albumid || '').trim();
 
@@ -269,7 +269,7 @@ export function mapRawKuGouSongToTrack(
   ).trim();
 
   const rawName = String(
-    raw.SongName || raw.songname || raw.song_name || raw.songName || raw.name || raw.filename || raw.fileName || '',
+    raw.SongName || raw.songname || raw.song_name || raw.songName || raw.name || raw.file_name || raw.filename || raw.fileName || '',
   )
     .replace(/\.(mp3|flac|m4a|ape|wav)$/i, '')
     .trim();
