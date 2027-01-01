@@ -272,6 +272,28 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     },
   );
 
+  it('keeps an opaque painted layer below the incoming backdrop until the fade finishes', () => {
+    const anim = { cancel: vi.fn(), onfinish: null as null | (() => void) };
+    const original = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = vi.fn(() => anim as unknown as Animation);
+    try {
+      const view = render(<FluidRippleBackdrop dominantColor="#442233" backdropStyle="ripple" />);
+      const before = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
+      const lastPaint = getCanvasCalls(before, 'putImageData').length;
+      view.rerender(<FluidRippleBackdrop dominantColor="#442233" backdropStyle="silk" />);
+      expect(before.isConnected).toBe(true);
+      expect(getCanvasCalls(before, 'putImageData')).toHaveLength(lastPaint);
+      const next = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
+      expect(next).not.toBe(before);
+      expect(getCanvasCalls(next, 'putImageData').length).toBeGreaterThan(0);
+      act(() => { anim.onfinish?.(); });
+      expect(before.isConnected).toBe(false);
+      expect(next.isConnected).toBe(true);
+    } finally {
+      HTMLElement.prototype.animate = original;
+    }
+  });
+
   it.each([120, 144])('presents each display tick at %i Hz and stops on pause', hz => {
     let callback: FrameRequestCallback | undefined;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(next => { callback = next; return 1; });
@@ -532,7 +554,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     await act(async () => {
       await Promise.resolve();
     });
-    expect(onStatusMessage).toHaveBeenCalledWith('短信验证码已发送');
+    expect(onStatusMessage).toHaveBeenCalledWith('验证码已发送');
     expect(screen.getByRole('button', { name: '60s 后重发' })).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('短信验证码'), { target: { value: '123456' } });
@@ -734,6 +756,40 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ uid: '121212' }),
       expect.objectContaining({ trackCount: 1 }));
     expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('previews another scanned KuGou library after 30227 and switches only on confirmation', async () => {
+    const logout = vi.fn();
+    const connect = vi.fn();
+    vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async cfg => {
+      const path = new URL(cfg.url).pathname;
+      const data = path.endsWith('/qrcode') ? { qrcode: 'demo', qrcode_img: 'AAAA' } :
+        path.endsWith('get_userinfo_qrcode') ? { status: 4, userid: 234567, token: 'fixture' } :
+        path.endsWith('get_all_list') ? { info: [{ listid: 4, name: '自建' }] } :
+        path.includes('get_list_all_file') ? { info: [{ hash: '11111111', filename: '示例' }] } :
+        { nickname: '示例歌单账号' };
+      return { status: 200, headers: {}, data: { status: 1, data } as never };
+    });
+    render(<PlatformConnectPane platform="kugou" isActiveScope={false}
+      account={{ platform: 'kugou', uid: '121212', nickname: 'Test', token: 'fixture', visible: true,
+        connectedAt: 1, loginMethod: 'sms', syncWarning: '酷狗歌单目录请求失败（30227）' }}
+      onAccountConnected={connect} onAccountSynced={vi.fn()} onAccountLogout={logout}
+      onSelectScope={vi.fn()} onStatusMessage={vi.fn()} />);
+    const scan = async () => {
+      fireEvent.click(screen.getByRole('button', { name: '更换登录方式' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(40); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2400); });
+      expect(screen.getByText(/1 个歌单 · 1 首/)).toBeVisible();
+      expect(connect).not.toHaveBeenCalled();
+      expect(logout).not.toHaveBeenCalled();
+    };
+    await scan();
+    fireEvent.click(screen.getByRole('button', { name: '保留当前账号' }));
+    await scan();
+    fireEvent.click(screen.getByRole('button', { name: '切换并导入' }));
+    expect(logout).toHaveBeenCalledWith('kugou');
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ uid: '234567' }),
+      expect.objectContaining({ trackCount: 1 }));
   });
 
   it('offers same-account reauthorization on KuGou 20017 without clearing the library', async () => {

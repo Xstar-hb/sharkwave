@@ -1,10 +1,13 @@
 import { Disc3, Loader2, Play, Star } from 'lucide-react';
 import { formatTime } from '../../lib/platformMeta';
+import { useState } from 'react';
+import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { useDecodedArtwork } from '../../lib/useDecodedArtwork';
 import type { StagePlayerTheme, Track } from '../../types/music';
 
 interface VinylTurntableCenterProps {
   track: Track | null;
+  sleeveArtwork?: string;
   albumTitle: string;
   albumTracks: Track[];
   publishYear?: string;
@@ -42,6 +45,7 @@ function hexToRgb(hex: string) {
  */
 export function VinylTurntableCenter({
   track,
+  sleeveArtwork,
   albumTitle,
   albumTracks,
   publishYear,
@@ -61,6 +65,10 @@ export function VinylTurntableCenter({
   const brightG = Math.min(255, Math.round(g * 1.25 + 48));
   const brightB = Math.min(255, Math.round(b * 1.25 + 48));
   const coverSrc = useDecodedArtwork(track?.artwork || albumTracks[0]?.artwork, true);
+  // The origin image is already on screen. Keep it fully opaque until the
+  // decoded track image beneath it is present and the crossfade is complete.
+  const [origin, setOrigin] = useState(() => getOptimizedArtworkUrl(sleeveArtwork, 500));
+  const [paintedSrc, setPaintedSrc] = useState('');
   const totalSec = albumTracks.reduce((sum, t) => sum + (Number.isFinite(t.duration) ? t.duration : 0), 0);
 
   return (
@@ -180,6 +188,17 @@ export function VinylTurntableCenter({
             {coverSrc ? (
               <img
                 src={coverSrc}
+                onLoad={origin ? async event => {
+                  // The preload cache can outlive the WebView's decoded image.
+                  // Wait for this visible element, including a possible HD upgrade.
+                  const image = event.currentTarget;
+                  try {
+                    await image.decode?.();
+                  } catch {
+                    return;
+                  }
+                  if (image.isConnected && image.naturalWidth) setPaintedSrc(coverSrc);
+                } : undefined}
                 alt={track?.title || albumTitle}
                 draggable={false}
                 className="h-full w-full object-cover"
@@ -188,6 +207,15 @@ export function VinylTurntableCenter({
               <span className="flex h-full w-full items-center justify-center text-white/38">
                 <Disc3 className="h-14 w-14" strokeWidth={1.2} />
               </span>
+            )}
+            {origin && (
+              <img
+                src={origin}
+                alt=""
+                draggable={false}
+                className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${paintedSrc && paintedSrc === coverSrc ? 'sleeve-handoff' : ''}`}
+                onAnimationEnd={() => setOrigin('')}
+              />
             )}
             <span
               aria-hidden="true"

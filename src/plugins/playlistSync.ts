@@ -19,7 +19,7 @@ export interface ParsedPlaylistRef {
 
 const URL_IN_TEXT_RE = /https?:\/\/[^\s<>()"'[\]（）()【】《》「」『』，。；：！？、]+/i;
 const TRAILING_PUNCT_RE = /[.,;:!?，。；：！？、）)（(」』】》)\]]+$/;
-const GCID_RE = /\b(gcid_[a-zA-Z0-9]+)\b/i;
+const GCID_RE = /\b(gcid_[a-zA-Z0-9]+|collection_\d+_\d+_\d+_\d+)\b/i;
 const PREFIXED_ID_RE = /^\s*(netease|qq|kugou)\s*[:：]\s*([a-zA-Z0-9_]+)\s*$/i;
 const RAW_NUMERIC_RE = /^\s*(\d{4,})\s*$/;
 
@@ -99,7 +99,7 @@ function parsePlaylistUrl(rawUrl: string): ParsedPlaylistRef | null {
   }
 
   if (isHostOrSubdomain(host, 'kugou.com')) {
-    const gcidParam = params.get('global_collection_id');
+    const gcidParam = params.get('global_collection_id') || params.get('globalCollectionId');
     if (gcidParam) {
       return { platform: 'kugou', id: gcidParam, originalUrl: rawUrl };
     }
@@ -385,63 +385,38 @@ async function fetchKuGouFallback(
   sourceUrl: string,
   requester: HttpRequester,
 ): Promise<AlbumCard | null> {
-  const kugouAcc = useAccountStore.getState().accounts.kugou;
-  try {
-    const gatewayCard = await fetchKuGouPlaylistCard(ref.id, kugouAcc, requester);
-    if (gatewayCard.tracks.length > 0) {
-      return {
-        ...gatewayCard,
-        title: extractShareTitle(sourceUrl) || gatewayCard.title,
-        sourceUrl,
-      };
+  let id = ref.id;
+  let source = ref.originalUrl && new URL(ref.originalUrl);
+  if (source && source.hostname === 't1.kugou.com') {
+    const short = source;
+    // A short code isn't a list ID. Resolve only the official host without
+    // sending account credentials or following an arbitrary redirect.
+    const invalid = '无法识别酷狗分享链接，请复制歌单页面的完整链接。';
+    if (short.port || short.username || short.password) throw new Error(invalid);
+    short.protocol = 'https:';
+    const response = await requester({
+      url: short.href, method: 'GET', responseType: 'text', followRedirects: false, timeout: 8000,
+    });
+    const location = response.headers.location || response.headers.Location;
+    if (!location || response.status < 300 || response.status >= 400) throw new Error(invalid);
+    const target = new URL(location, short);
+    const resolved = parsePlaylistUrl(target.href);
+    if (resolved?.platform !== 'kugou' || target.hostname === short.hostname ||
+        !/^https?:$/.test(target.protocol) || !/^(?:\d+|(?:gcid|collection)_[a-zA-Z0-9_]+)$/i.test(resolved.id)) {
+      throw new Error(invalid);
     }
-  } catch {
-    // Fall through to public specialid endpoint
+    id = resolved.id;
+    source = target;
   }
 
-  const res = await requester<{
-    data?: {
-      info?: Array<{
-        hash?: string;
-        filename?: string;
-        duration?: number;
-        album_id?: string | number;
-      }>;
-    };
-  }>({
-    url: `https://mobilecdn.kugou.com/api/v3/special/song?specialid=${encodeURIComponent(ref.id)}&page=1&pagesize=100`,
-    method: 'GET',
-    headers: { Referer: 'https://www.kugou.com/' },
-  });
-
-  const rows = Array.isArray(res.data?.data?.info) ? res.data.data.info : [];
-  if (rows.length === 0) {
-    return null;
-  }
-
-  const tracks: Track[] = rows.map((item) => {
-    const rawName = item.filename ?? '未知曲目';
-    const [artistPart, titlePart] = rawName.includes(' - ')
-      ? rawName.split(' - ', 2)
-      : ['未知艺术家', rawName];
-    return {
-      id: `kugou:${String(item.hash ?? '')}`,
-      title: titlePart || rawName,
-      artist: artistPart || '未知艺术家',
-      album: '',
-      artwork: '',
-      duration: typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 0,
-      platform: 'kugou',
-      rawPluginItem: item as Record<string, unknown>,
-    };
-  });
-
-  return buildPlaylistCard({
-    ref,
-    sourceUrl,
-    title: extractShareTitle(sourceUrl) || `酷狗歌单 ${ref.id}`,
-    tracks,
-  });
+  // Public specials and users' own playlists can have the same numeric ID.
+  const special = source && /^\d+$/.test(id) && (
+    source.searchParams.get('specialid') === id ||
+    /\/special\/single\/(\d+)/i.exec(source.pathname + source.hash)?.[1] === id
+  );
+  const account = special ? undefined : useAccountStore.getState().accounts.kugou;
+  const card = await fetchKuGouPlaylistCard(id, account, requester);
+  return { ...card, title: extractShareTitle(sourceUrl) || card.title, sourceUrl };
 }
 
 export async function syncExternalPlaylist(

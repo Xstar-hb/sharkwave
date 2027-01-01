@@ -1379,3 +1379,16 @@
     repeating-radial-gradient(closest-side, transparent 0 7.6%, #ffffff36 7.9% 8.45%, transparent 8.8% 10%);
   mask-image: radial-gradient(closest-side, transparent 29%, #000 32%);
 }
+
+@keyframes sleeve-handoff {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.sleeve-handoff {
+  animation: sleeve-handoff 265ms cubic-bezier(.32,.08,.18,1) 145ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sleeve-handoff { opacity: 0; animation: none; }
+}

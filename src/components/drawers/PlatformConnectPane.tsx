@@ -83,6 +83,7 @@ interface PlatformConnectPaneProps {
   onAccountConnected: (account: PlatformAccount, syncResult?: PlatformSyncResult) => void;
   onAccountSynced: (result: PlatformSyncResult) => void;
   onAccountLogout: (platform: CloudPlatformId) => void;
+  onImportPlaylist?: () => void;
   onSelectScope: (scope: string) => void;
   onStatusMessage: (msg: string) => void;
 }
@@ -94,6 +95,7 @@ export function PlatformConnectPane({
   onAccountConnected,
   onAccountSynced,
   onAccountLogout,
+  onImportPlaylist,
   onSelectScope,
   onStatusMessage,
 }: PlatformConnectPaneProps) {
@@ -105,6 +107,8 @@ export function PlatformConnectPane({
   const [cookieInput, setCookieInput] = useState('');
   const [uidInput, setUidInput] = useState('');
   const [renewalReason, setRenewalReason] = useState('');
+  const [preview, setPreview] = useState<PlatformSyncResult | null>(null);
+  const recoveringCatalog = renewalReason.startsWith(KUGOU_CATALOG_UNAVAILABLE);
   const [renewingUid, setRenewingUid] = useState<string | null>(null);
   const renewing = platform === 'kugou' && !!account && renewingUid === account.uid;
   const [smsPhone, setSmsPhone] = useState('');
@@ -144,6 +148,7 @@ export function PlatformConnectPane({
   const loadQr = useCallback(async () => {
     stopPolling();
     const generation = ++qrGeneration.current;
+    setPreview(null);
     setQrSession(null);
     pollFinished.current = false;
     returnCheck.current = 0;
@@ -191,19 +196,31 @@ export function PlatformConnectPane({
         } else if (res.status === 'confirmed' && res.account) {
           stopPolling();
           if (renewingUid && platform === 'kugou') {
-            if (res.account.uid !== renewingUid) {
+            const different = res.account.uid !== renewingUid;
+            if (different && !recoveringCatalog) {
               setQrStatus('扫码账号与当前账号不一致');
               setErrorMsg('请使用原酷狗账号扫码。如需切换账号，请先取消并退出原账号。');
               return;
             }
             setBusy(true);
+            setQrStatus('正在核对酷狗歌单…');
             try {
               const synced = await syncPlatformAccount(res.account);
               if (generation !== qrGeneration.current) return;
+              if (different) {
+                // The SMS and app accounts can be different. Keep this read-only
+                // result in the modal until the owner explicitly selects it.
+                if (synced.account.uid !== res.account.uid || !synced.trackCount) {
+                  throw new Error('未能核对扫码账号的歌单，已保留当前账号。');
+                }
+                setPreview(synced);
+                return;
+              }
               callbacksRef.current.onAccountConnected(synced.account, synced);
               setRenewingUid(null);
             } catch (err) {
               if (generation === qrGeneration.current) {
+                setQrStatus('未能同步，已保留当前账号');
                 setErrorMsg(err instanceof Error ? err.message : '歌单同步未完成，已保留原账号和歌单。');
               }
             } finally {
@@ -236,7 +253,7 @@ export function PlatformConnectPane({
         }
       }
     },
-    [meta.name, platform, renewingUid, stopPolling],
+    [meta.name, platform, recoveringCatalog, renewingUid, stopPolling],
   );
 
   const prevPlatformRef = useRef(platform);
@@ -244,6 +261,7 @@ export function PlatformConnectPane({
     setErrorMsg(null);
     if (prevPlatformRef.current !== platform) {
       prevPlatformRef.current = platform;
+      setPreview(null);
       setRenewingUid(null);
       setSmsPhone('');
       setSmsCode('');
@@ -415,8 +433,9 @@ export function PlatformConnectPane({
   };
 
   const handleSendKuGouSms = async () => {
-    if (smsSending || smsCountdown > 0 || !smsPhone.trim()) return;
+    if (busy || smsSending || smsCountdown > 0 || !smsPhone.trim()) return;
     setSmsSending(true);
+    setSmsCode('');
     setErrorMsg(null);
     try {
       const res = await sendKuGouSmsCode(smsPhone);
@@ -430,7 +449,7 @@ export function PlatformConnectPane({
   };
 
   const handleKuGouSmsLogin = async () => {
-    if (busy || !smsPhone.trim() || !smsCode.trim()) return;
+    if (busy || smsSending || !smsPhone.trim() || !smsCode.trim()) return;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -463,6 +482,46 @@ export function PlatformConnectPane({
     }
   };
 
+  const cancelRenewal = () => {
+    setPreview(null);
+    setRenewingUid(null);
+    setSmsCode('');
+    setErrorMsg(renewalReason);
+  };
+
+  if (renewing && account && preview && mode === 'qr') {
+    return (
+      <div className="space-y-3 rounded-2xl border border-white/12 bg-black/20 p-4 text-white">
+        <p className="text-[11px] text-white/65">扫码账号与当前酷狗账号不同</p>
+        <div>
+          <h3 className="truncate text-[16px] font-semibold">{preview.account.nickname}</h3>
+          <p className="text-[12px] text-white/80">
+            读到 {preview.playlists.length} 个歌单 · {preview.trackCount} 首
+          </p>
+        </div>
+        {preview.account.syncWarning && <p className="text-[11px] text-amber-200">{preview.account.syncWarning}</p>}
+        <p className="text-[11px] text-white/65">
+          切换后将退出「{account.nickname}」，替换本机的酷狗同步副本。云端歌单不受影响。
+        </p>
+        <div className="flex flex-wrap gap-2 text-[12px]">
+          <button type="button" className="apple-glass-pill rounded-full px-3 py-2" onClick={cancelRenewal}>
+            保留当前账号
+          </button>
+          <button type="button" className="rounded-full bg-white px-3 py-2 font-semibold text-black"
+            onClick={() => {
+              onAccountLogout('kugou');
+              onAccountConnected(preview.account, preview);
+              setPreview(null);
+              setRenewingUid(null);
+              setErrorMsg(null);
+            }}>
+            切换并导入
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (account && !renewing) {
     const reason = errorMsg || account.syncWarning || '';
     const verification = platform === 'kugou' && reason.startsWith(KUGOU_VERIFICATION_REQUIRED);
@@ -482,7 +541,7 @@ export function PlatformConnectPane({
         return {
           cls: 'border-amber-300/35 bg-amber-500/15 text-amber-200',
           dot: 'bg-amber-300',
-          label: verification ? '已登录 · 酷狗要求验证' : catalogUnavailable ? '已登录 · 未读取到歌单目录' : '歌单需要重新授权',
+          label: verification ? (account.syncedTrackCount ? '已登录 · 部分歌单待验证' : '已登录 · 酷狗要求验证') : catalogUnavailable ? '已登录 · 未读取到歌单目录' : '歌单需要重新授权',
         };
       }
       if (authStatus === 'expired') {
@@ -573,6 +632,12 @@ export function PlatformConnectPane({
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 sm:justify-start">
+              {catalogUnavailable && onImportPlaylist && (
+                <button type="button" disabled={busy} onClick={onImportPlaylist}
+                  className="apple-glass-pill inline-flex h-8.5 items-center rounded-full px-3.5 text-[11.5px] font-medium text-white">
+                  导入歌单链接
+                </button>
+              )}
               {needsGrant || catalogUnavailable || verification ? (
                 <button type="button" disabled={busy}
                   onClick={() => {
@@ -636,7 +701,11 @@ export function PlatformConnectPane({
         </div>
 
         {account.syncWarning && !errorMsg && (
-          <p role="status" className="text-xs text-amber-100">{account.syncWarning}</p>
+          <p role="status" className="text-[11.5px] leading-relaxed text-amber-100">
+            {verification && account.syncedTrackCount && !account.syncWarning.includes('待验证')
+              ? '部分歌单需要酷狗验证（20028）。已同步的歌曲可以继续使用。'
+              : account.syncWarning}
+          </p>
         )}
         {errorMsg && (
           <p role="alert" className="rounded-xl border border-rose-400/28 bg-rose-500/12 px-3 py-2 text-[11.5px] text-rose-200">
@@ -652,7 +721,11 @@ export function PlatformConnectPane({
       {/* Platform-tailored login tabs: SMS first for KuGou, direct one-tap Web/App login for NetEase & QQ */}
       {renewing ? (
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="w-full">请使用原酷狗账号验证，成功后自动同步歌单。</span>
+          <span className="w-full">
+            {recoveringCatalog && mode === 'qr'
+              ? '请用有歌单的酷狗 App 扫码。若账号不同，核对歌单后再决定是否切换。'
+              : '请使用原酷狗账号验证，成功后自动同步歌单。'}
+          </span>
           {(['sms', 'qr', 'web'] as const).map(method => (
             <button type="button" key={method} disabled={busy || smsSending}
               aria-pressed={mode === method}
@@ -663,11 +736,7 @@ export function PlatformConnectPane({
           ))}
           <button type="button" disabled={busy || smsSending}
             className="apple-glass-pill shrink-0 rounded-full px-3 py-1.5"
-            onClick={() => {
-              setRenewingUid(null);
-              setSmsCode('');
-              setErrorMsg(renewalReason);
-            }}>取消重新授权</button>
+            onClick={cancelRenewal}>取消重新授权</button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -774,13 +843,15 @@ export function PlatformConnectPane({
               inputMode="tel"
               aria-label="酷狗手机号"
               value={smsPhone}
-              onChange={(e) => setSmsPhone(e.target.value)}
+              disabled={busy || smsSending}
+              autoComplete="tel-national"
+              onChange={(e) => { setSmsPhone(e.target.value); setSmsCode(''); }}
               placeholder="输入手机号"
               className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
             />
             <button
               type="button"
-              disabled={smsSending || smsCountdown > 0 || !smsPhone.trim()}
+              disabled={busy || smsSending || smsCountdown > 0 || !smsPhone.trim()}
               onClick={() => void handleSendKuGouSms()}
               className="apple-glass-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-[11.5px] font-medium text-white/90 disabled:opacity-45"
             >
@@ -792,6 +863,8 @@ export function PlatformConnectPane({
               type="text"
               inputMode="numeric"
               aria-label="短信验证码"
+              autoComplete="one-time-code"
+              disabled={busy}
               value={smsCode}
               onChange={(e) => setSmsCode(e.target.value)}
               placeholder="输入短信验证码"
@@ -799,7 +872,7 @@ export function PlatformConnectPane({
             />
             <button
               type="button"
-              disabled={busy || !smsPhone.trim() || !smsCode.trim()}
+              disabled={busy || smsSending || !smsPhone.trim() || !smsCode.trim()}
               onClick={() => void handleKuGouSmsLogin()}
               className="inline-flex h-9 shrink-0 items-center rounded-full bg-white px-5 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
             >

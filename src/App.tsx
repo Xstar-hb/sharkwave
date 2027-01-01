@@ -93,6 +93,7 @@ import {
 import { useAccountStore } from './store/useAccountStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
+import { KUGOU_VERIFICATION_REQUIRED } from './services/platforms/types';
 import type { AlbumCard, AudioQuality, PlayMode, PlaybackSource, Track } from './types/music';
 
 const PRE_RESOLVE_CONCURRENCY = 2;
@@ -1520,6 +1521,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         syncPlatformLibrary(acceptedAccount.platform, syncResult.playlists, syncResult.albums, Boolean(liveAccount && syncResult.account.syncWarning));
         setActiveTab('albums');
         setStatusMessage(
+          syncResult.account.syncWarning?.startsWith(KUGOU_VERIFICATION_REQUIRED) ? null :
           syncResult.account.syncWarning || `已同步 ${acceptedAccount.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
         );
       } else {
@@ -1566,6 +1568,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         Boolean(syncResult.account.syncWarning),
       );
       setStatusMessage(
+        syncResult.account.syncWarning?.startsWith(KUGOU_VERIFICATION_REQUIRED) ? null :
         syncResult.account.syncWarning || `已同步 ${syncResult.account.nickname}：${syncResult.playlists.length} 个歌单 · ${syncResult.trackCount} 首曲目`,
       );
     },
@@ -2862,6 +2865,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       <FullScreenStage
         stageRef={stageRef}
+        sleeveArtwork={detailAlbum?.artwork || detailAlbumTracks[0]?.artwork}
         open={lyricsOpen && !standbyOpen}
         track={currentTrack}
         albumTitle={stageAlbumCard?.title}

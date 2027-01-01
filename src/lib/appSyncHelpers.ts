@@ -1,4 +1,4 @@
-import type { CloudPlatformId, PlatformAccount } from '../services/platforms/types';
+import { KUGOU_VERIFICATION_REQUIRED, type CloudPlatformId, type PlatformAccount } from '../services/platforms/types';
 import type { Track } from '../types/music';
 import { loadJson, saveJson } from './storage';
 
@@ -161,6 +161,7 @@ export function isAutoSyncEligibleAccount(
   return Boolean(
     account &&
       account.authStatus !== 'expired' &&
+      !(account.platform === 'kugou' && account.syncWarning?.startsWith(KUGOU_VERIFICATION_REQUIRED)) &&
       (account.cookie || account.token || account.uid),
   );
 }

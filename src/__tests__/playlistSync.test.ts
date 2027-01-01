@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { useAccountStore } from '../store/useAccountStore';
 import type { AlbumCard } from '../types/music';
 import type { HttpRequestConfig, HttpRequester, HttpResponse } from '../plugins/httpBridge';
 import { PluginManager } from '../plugins/pluginManager';
@@ -132,6 +133,64 @@ describe('parsePlaylistInput', () => {
 });
 
 describe('syncExternalPlaylist & resyncPlaylist', () => {
+  it('keeps public KuGou special IDs separate from account-local IDs', async () => {
+    const previous = useAccountStore.getState().accounts;
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      paths.push(new URL(cfg.url).pathname);
+      return { status: 200, headers: {}, data: { status: 1, data: { info: [
+        { hash: '11111111', filename: '示例' },
+      ] } } as never };
+    };
+    try {
+      useAccountStore.setState({ accounts: { ...previous, kugou: {
+        platform: 'kugou', uid: '12345', loginMethod: 'qr', token: 'fixture',
+        nickname: 'Test', visible: true, connectedAt: 1,
+      } } });
+      await syncExternalPlaylist('https://www.kugou.com/yy/special/single/234567.html', new PluginManager(), request);
+      expect(paths).toEqual(['/api/v3/special/song']);
+    } finally {
+      useAccountStore.setState({ accounts: previous });
+    }
+  });
+
+  it('imports the collection named by an official KuGou short link, never its short code', async () => {
+    const input = '酷狗分享《旅行》https://t1.kugou.com/testShare';
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      const url = new URL(cfg.url);
+      paths.push(url.pathname);
+      if (url.hostname === 't1.kugou.com') {
+        expect(cfg.followRedirects).toBe(false);
+        expect(cfg.headers?.Cookie).toBeUndefined();
+        return { status: 302, headers: { location: 'https://www.kugou.com/songlist/gcid_abc123/' } as Record<string, string>, data: '' as never };
+      }
+      expect(url.searchParams.get('global_collection_id')).toBe('gcid_abc123');
+      return { status: 200, headers: {}, data: { status: 1, data: { info: [
+        { hash: '11111111', filename: '示例' },
+      ] } } as never };
+    };
+    const card = await syncExternalPlaylist(input, new PluginManager(), request);
+    expect(card.id).toBe('synced:kugou:gcid_abc123');
+    expect(card.tracks[0].title).toBe('示例');
+    expect(paths).toEqual(['/testShare', '/pubsongs/v2/get_other_list_file_nofilt']);
+  });
+
+  it('does not follow a foreign KuGou short link or retry a denied collection as a special ID', async () => {
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      paths.push(new URL(cfg.url).hostname);
+      if (cfg.url.includes('t1.kugou.com')) {
+        return { status: 302, headers: { location: 'https://example.org/gcid_abc/' } as Record<string, string>, data: '' as never };
+      }
+      return { status: 200, headers: {}, data: { status: 0, error_code: 20028 } as never };
+    };
+    await expect(syncExternalPlaylist('https://t1.kugou.com/testShare', new PluginManager(), request))
+      .rejects.toThrow(/分享链接/);
+    await expect(syncExternalPlaylist('gcid_test', new PluginManager(), request)).rejects.toThrow(/20028/);
+    expect(paths).toEqual(['t1.kugou.com', 'gateway.kugou.com']);
+  });
+
   it('prefers matching enabled plugin importMusicSheet when available', async () => {
     const manager = new PluginManager();
     manager.importFromSource(`

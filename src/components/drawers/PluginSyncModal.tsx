@@ -256,6 +256,7 @@ export function PluginSyncModal({
                 onAccountConnected={onAccountConnected}
                 onAccountSynced={onAccountSynced}
                 onAccountLogout={onAccountLogout}
+                onImportPlaylist={() => setSection('sync')}
                 onSelectScope={onSetSourceScope}
                 onStatusMessage={onStatusMessage}
               />

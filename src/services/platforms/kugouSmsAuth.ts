@@ -215,21 +215,45 @@ function buildLiteQuery(
   };
 }
 
-function unwrapKuGouResponseError(
-  headers: Record<string, string> | undefined,
-  payload: Record<string, unknown> | undefined,
-  fallback: string,
-): void {
-  const ssaCode = headers?.['ssa-code'] || headers?.['SSA-CODE'];
-  if (ssaCode) {
-    throw new Error('酷狗触发安全风控验证，请稍后重试或改用扫码登录');
+// Both endpoints may return JSON with a text content type in Android WebView.
+// Classify provider errors without printing raw messages, phone numbers or codes.
+class SmsResponseError extends Error {}
+
+function readSmsResponse(res: HttpResponse<unknown>, action: '发送验证码' | '短信登录') {
+  let body = res.data;
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { body = null; }
   }
-  const status = payload?.status;
-  const errCode = Number(payload?.error_code ?? payload?.errcode ?? 0);
-  if (status === 0 || (Number.isFinite(errCode) && errCode !== 0)) {
-    const rawMsg = String(payload?.msg || payload?.message || payload?.error || '').trim();
-    throw new Error(rawMsg || fallback);
+  const payload = body && typeof body === 'object' ? body as Record<string, unknown> : {};
+  const code = Number(payload.error_code ?? payload.errcode ?? 0);
+  const suffix = Number.isSafeInteger(code) && code ? '（' + code + '）' : '';
+  const gate = Object.entries(res.headers ?? {}).find(([name]) => name.toLowerCase() === 'ssa-code')?.[1];
+  const detail = [payload.error_msg, payload.errmsg, payload.msg, payload.message, payload.error].join(' ');
+  if ((gate && gate !== '0') || code === 20028) {
+    throw new SmsResponseError('酷狗要求安全验证' + suffix + '，请在酷狗完成验证后再试');
   }
+  if (res.status === 429 || /频繁|次数上限|too many/i.test(detail)) {
+    throw new SmsResponseError(action === '发送验证码' ? '发送过于频繁，请稍后再试' : '登录过于频繁，请稍后再试');
+  }
+  if (action === '发送验证码' && res.status >= 500 && !code && !detail.trim()) {
+    throw new Error('验证码服务异常');
+  }
+  if (res.status < 200 || res.status >= 300) {
+    throw new SmsResponseError('酷狗' + action + '暂不可用（HTTP ' + res.status + '）');
+  }
+  if (Number(payload.status) === 0 || code) {
+    if (/验证码.{0,6}(过期|失效)|code expired/i.test(detail)) {
+      throw new SmsResponseError('验证码已过期，请重新获取');
+    }
+    if (/验证码.{0,4}(错误|不正确|不匹配)/.test(detail)) {
+      throw new SmsResponseError('酷狗未通过验证码校验，请使用最新短信中的验证码' + suffix);
+    }
+    throw new SmsResponseError('酷狗未完成' + action + suffix + '，请稍后再试或扫码登录');
+  }
+  if (Number(payload.status) !== 1 && !payload.data) {
+    throw new SmsResponseError('酷狗' + action + '响应无效，请稍后再试');
+  }
+  return payload;
 }
 
 export async function sendKuGouSmsCode(
@@ -256,29 +280,16 @@ export async function sendKuGouSmsCode(
         responseType: 'json',
         timeout: 15_000,
       });
-      if (res.status >= 500) {
-        lastError = new Error(`验证码服务异常 (${res.status})`);
-        continue;
-      }
-      const data = (res.data ?? {}) as Record<string, unknown>;
-      unwrapKuGouResponseError(res.headers, data, '发送验证码失败，请稍后重试');
+      const data = readSmsResponse(res, '发送验证码');
       const issued = issuedKuGouDeviceId(res, (data.data ?? data) as Record<string, unknown>);
       if (issued) saveJson(DEVICE_STORAGE_KEY, { ...device, dfid: issued, issued: true });
-      return {
-        message: String(data.msg || data.message || '验证码已发送至手机'),
-      };
+      return { message: '验证码已发送' };
     } catch (err) {
-      lastError = err instanceof Error ? err : new Error('发送验证码失败');
-      if (resErrorIsSemantic(lastError.message)) {
-        throw lastError;
-      }
+      if (err instanceof SmsResponseError) throw err;
+      lastError = new Error('验证码服务连接失败，请稍后再试');
     }
   }
   throw lastError ?? new Error('发送验证码失败，请稍后重试');
-}
-
-function resErrorIsSemantic(msg: string): boolean {
-  return /风控|频繁|手机|格式|次数|上限/.test(msg);
 }
 
 export async function loginKuGouWithSmsCode(
@@ -343,8 +354,7 @@ export async function loginKuGouWithSmsCode(
     timeout: 15_000,
   });
 
-  const payload = (res.data ?? {}) as Record<string, unknown>;
-  unwrapKuGouResponseError(res.headers, payload, '手机号或验证码错误，请重试');
+  const payload = readSmsResponse(res, '短信登录');
 
   const body = (payload.data ?? {}) as Record<string, unknown>;
   let secure: Record<string, unknown> = {};
@@ -353,9 +363,9 @@ export async function loginKuGouWithSmsCode(
     secure = typeof decoded === 'object' && decoded ? decoded : { token: decoded };
   }
   const merged = { ...body, ...secure };
-  const uid = String(merged.userid ?? '').replace(/\D/g, '');
+  const uid = String(merged.userid ?? merged.user_id ?? merged.userId ?? '').trim();
   const token = String(merged.token ?? '').trim();
-  if (!uid || uid === '0' || !token) {
+  if (!/^[1-9]\d*$/.test(uid) || !token) {
     throw new Error('酷狗登录未返回有效用户凭据，请稍后重试');
   }
 

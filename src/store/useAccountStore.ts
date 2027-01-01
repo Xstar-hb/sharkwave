@@ -138,6 +138,10 @@ export function normalizePlatformAccount(
     account.statusReason = statusReason;
   }
 
+  if (typeof raw.syncWarning === 'string' && raw.syncWarning) {
+    account.syncWarning = raw.syncWarning;
+  }
+
   const lastSyncedAt = raw.lastSyncedAt;
   if (lastSyncedAt !== undefined) {
     if (!isFiniteNonNegativeNumber(lastSyncedAt)) return null;

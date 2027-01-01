@@ -1,6 +1,8 @@
 import type { HttpRequester } from '../../plugins/httpBridge';
 import type { AlbumCard, Track } from '../../types/music';
 
+export const KUGOU_VERIFICATION_REQUIRED = '酷狗需要进一步验证（20028）';
+
 export type CloudPlatformId = 'netease' | 'qq' | 'kugou';
 
 export type AccountLoginMethod = 'qr' | 'cookie' | 'uid' | 'sms' | 'web';

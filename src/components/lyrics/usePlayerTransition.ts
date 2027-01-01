@@ -67,14 +67,15 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     const picture = source?.element.matches('[data-album-sleeve]')
       ? source.element.querySelector('img') : null;
     const face = table.querySelector<HTMLElement>('[data-sleeve-face]');
-    if (picture && face) {
+    // On entry the vinyl sleeve itself retains the album art while the
+    // selected track decodes. Only the reverse flight needs an overlay.
+    if (exit && picture && face) {
       const previous = picture.cloneNode(false) as HTMLImageElement;
       previous.alt = '';
       previous.className = 'pointer-events-none absolute inset-0 z-10 h-full w-full rounded-[6px] object-cover';
       face.appendChild(previous);
-      const blend = play(previous, [{ opacity: 1 }, { opacity: 0 }], exit ? 210 : 275, exit ? 220 : 145);
+      const blend = play(previous, [{ opacity: 1 }, { opacity: 0 }], 210, 220);
       blend.oncancel = () => previous.remove();
-      if (!exit) blend.onfinish = () => previous.remove();
     }
     const disc = table.querySelector<HTMLElement>('[data-platter-slide]');
     const arm = table.querySelector<HTMLElement>('[data-tonearm]');

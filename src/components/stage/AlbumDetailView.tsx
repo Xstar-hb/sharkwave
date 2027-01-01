@@ -154,7 +154,7 @@ export function AlbumDetailView({
         </div>
 
         {/* Right: Compact centered metadata, slim outline glass pills, airy tracklist directly over flowing backdrop */}
-        <div data-album-tracks="" className="flex min-h-0 w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
+        <div data-album-tracks="" className="flex min-h-0 min-w-0 min-[560px]:max-h-full w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
           <div className="text-center">
             <h2 className="truncate text-[clamp(14px,2.5vh,18px)] font-semibold tracking-wide text-white/95 drop-shadow-[0_1px_10px_rgba(0,0,0,0.4)]">
               {album.title}
@@ -216,7 +216,7 @@ export function AlbumDetailView({
           </div>
 
           {/* Airy numbered tracklist directly over the visible flowing backdrop */}
-          <div ref={tracks.length ? albumEntrance : undefined} className="glass-scroll mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-1">
+          <div ref={tracks.length ? albumEntrance : undefined} data-testid="album-track-scroll" className="glass-scroll mt-1 min-h-0 flex-1 touch-pan-y space-y-0.5 overflow-y-auto overscroll-y-contain pr-1">
             {tracks.length === 0 ? (
               <p className="py-6 text-center text-[11px] text-white/55">该专辑暂无可播放曲目</p>
             ) : (

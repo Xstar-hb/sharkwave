@@ -39,6 +39,7 @@ interface FullScreenStageProps {
   stageRef?: React.Ref<HTMLElement>;
   open: boolean;
   track: Track | null;
+  sleeveArtwork?: string;
   albumTitle?: string;
   albumTracks?: Track[];
   publishYear?: string;
@@ -86,6 +87,7 @@ export function FullScreenStage({
   stageRef,
   open,
   track,
+  sleeveArtwork,
   albumTitle,
   albumTracks = [],
   publishYear,
@@ -394,6 +396,7 @@ export function FullScreenStage({
         >
           <div className="flex shrink-0 items-center justify-center landscape:h-full landscape:w-[46%] sm:h-full sm:w-[46%]">
             <VinylTurntableCenter
+              sleeveArtwork={sleeveArtwork}
               track={track}
               albumTitle={albumTitle || track?.album || ''}
               albumTracks={effectiveAlbumTracks}
@@ -426,6 +429,7 @@ export function FullScreenStage({
           style={{ transform: 'translate3d(0, 0, 0)' }}
         >
           <VinylTurntableCenter
+            sleeveArtwork={sleeveArtwork}
             track={track}
             albumTitle={albumTitle || track?.album || ''}
             albumTracks={effectiveAlbumTracks}

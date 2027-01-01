@@ -17,6 +17,7 @@ import {
   type KuGouEditionFlavor,
 } from './kugouGateway';
 import { issuedKuGouDeviceId, loginKuGouWithSmsCode, sendKuGouSmsCode } from './kugouSmsAuth';
+import { KUGOU_VERIFICATION_REQUIRED } from './types';
 import type {
   PlatformAccount,
   PlatformLoginStatusInfo,
@@ -386,7 +387,7 @@ function songRows(data: unknown): Record<string, unknown>[] {
 
 export const KUGOU_SYNC_REAUTH = '酷狗歌单目录请求失败（20017）';
 export const KUGOU_CATALOG_UNAVAILABLE = '酷狗歌单目录请求失败（30227）';
-export const KUGOU_VERIFICATION_REQUIRED = '酷狗需要进一步验证（20028）';
+export { KUGOU_VERIFICATION_REQUIRED };
 const DETAIL_REJECTED = '酷狗歌单详情请求失败（20017）';
 
 // A directory without a diagnostic may be unavailable even when the same account's
@@ -418,6 +419,12 @@ function cloudErrorCode(response: CloudListResponse | null) {
 
 // Classify only known response terms. Never surface raw server text: it
 // may echo account identifiers, request URLs, or other sensitive values.
+function bareMissingDirectory(result: CloudListResponse | null) {
+  return cloudErrorCode(result) === 30227 &&
+    ![result?.error_msg, result?.errmsg, result?.msg, result?.message, result?.error]
+      .some(value => typeof value === 'string' && value.trim());
+}
+
 function catalogDiagnostic(result: CloudListResponse | null) {
   const message = [result?.error_msg, result?.errmsg, result?.msg, result?.message, result?.error].join(' ');
   if (/参数|param|格式|json/i.test(message)) return '参数格式';
@@ -442,18 +449,25 @@ export async function getKuGouUserPlaylists(
   // Keep IDs above INT32_MAX intact without coercing them to signed 32-bit values.
   const numericId = Number(creds.uid);
   const userId = Number.isSafeInteger(numericId) ? numericId : creds.uid;
-  const result = await kugouGatewayRequest<CloudListResponse>({
+  const readDirectory = (version: number) => kugouGatewayRequest<CloudListResponse>({
     path: '/v7/get_all_list',
     method: 'POST',
     router: 'cloudlist.service.kugou.com',
     params: { plat: 1, userid: creds.uid },
     data: {
-      userid: userId, token: creds.token, total_ver: 979,
+      userid: userId, token: creds.token, total_ver: version,
       type: 2, page: 1, pagesize: 100,
     },
     creds,
     requester,
   });
+  let result = await readDirectory(979);
+  if (bareMissingDirectory(result)) {
+    // We don't have a per-account revision. Try the same catalogue once
+    // without assuming the default revision. Never retry an explicit denial.
+    const fresh = await readDirectory(0);
+    if (cloudErrorCode(fresh) || fresh?.status === 0 || sheetRows(fresh?.data).length) result = fresh;
+  }
   const code = cloudErrorCode(result);
   if (code === 20028) throw new Error(KUGOU_VERIFICATION_REQUIRED);
   if (code || result?.status === 0) {
@@ -465,9 +479,7 @@ export async function getKuGouUserPlaylists(
       ? '。本地歌单已保留，未更新同步时间。'
       : '。已保留原歌单，可重新授权。';
     const message = msg + detail + device + next;
-    const diagnostic = [result?.error_msg, result?.errmsg, result?.msg, result?.message, result?.error]
-      .some(value => typeof value === 'string' && value.trim() !== '');
-    if (code === 30227 && !diagnostic) throw new MissingKuGouDirectory(message);
+    if (bareMissingDirectory(result)) throw new MissingKuGouDirectory(message);
     throw new Error(message);
   }
   if (result?.data == null) throw new Error('酷狗歌单目录未返回，请检查网络后重试');
@@ -586,15 +598,19 @@ export async function fetchKuGouPlaylistCard(
     let path = '/v4/get_list_all_file_v3';
     for (let page = 1; page <= 25; page++) {
       let response = await readPage(path, page);
-      const emptyPage = response?.status !== 0 && !cloudErrorCode(response) && !songRows(response?.data).length;
-      if (page === 1 && (!response || (emptyPage && metaHint?.trackCount && !gcid))) {
+      const emptyPage = Number(response?.status) !== 0 && !cloudErrorCode(response) && !songRows(response?.data).length;
+      // When the directory itself was unavailable, the default list has no
+      // trustworthy count. An empty v3 result can still have a legacy copy.
+      const tryLegacy = !gcid && (metaHint?.trackCount || (metaHint && listid === '2'));
+      if (page === 1 && (!response || (emptyPage && tryLegacy))) {
         path = '/v4/get_list_all_file';
         response = await readPage(path, page);
       }
       const code = cloudErrorCode(response);
       if (code === 20028) throw new Error(KUGOU_VERIFICATION_REQUIRED);
       if (code === 20017) throw new Error(DETAIL_REJECTED);
-      if (code || response?.status === 0) {
+      if (!response) throw new Error('酷狗歌单详情请求超时或响应无效');
+      if (code || Number(response.status) === 0) {
         throw new Error('酷狗歌单详情请求失败（' + (code || '无错误码') + '）');
       }
       const data = response?.data;
@@ -688,14 +704,18 @@ export async function syncKuGouAccount(
 
   const playlists: AlbumCard[] = [];
   const issues = new Set<string>();
+  const pending: string[] = [];
   for (let i = 0; i < summaries.length; i += 4) {
     const batch = await Promise.allSettled(summaries.slice(i, i + 4).map(sheet =>
       fetchKuGouPlaylistCard(sheet.id, account, requester, {
         name: sheet.name, coverUrl: sheet.coverUrl, globalCollectionId: sheet.globalCollectionId, trackCount: sheet.trackCount,
       })));
-    for (const item of batch) {
+    for (const [index, item] of batch.entries()) {
       if (item.status === 'rejected' && item.reason instanceof Error) {
-        if (item.reason.message === KUGOU_VERIFICATION_REQUIRED) issues.add(KUGOU_VERIFICATION_REQUIRED);
+        if (item.reason.message === KUGOU_VERIFICATION_REQUIRED) {
+          issues.add(KUGOU_VERIFICATION_REQUIRED);
+          pending.push(summaries[i + index].name.slice(0, 32));
+        }
         if (item.reason.message.startsWith('酷狗歌单详情')) issues.add(item.reason.message);
         if (item.reason.message === DETAIL_REJECTED) warning = DETAIL_REJECTED + '，未覆盖无法读取的歌单';
       }
@@ -714,13 +734,16 @@ export async function syncKuGouAccount(
     const expected = summaries.reduce((n, sheet) => n + sheet.trackCount, 0);
     const summary = '已获取酷狗歌单目录（' + summaries.length + ' 个，标注 ' + expected + ' 首）';
     if (warning === KUGOU_CATALOG_UNAVAILABLE) {
-      throw new Error(warning + '。当前账号的「我喜欢」也没有返回歌曲，请核对酷狗账号。');
+      const detail = [...issues][0];
+      if (detail) throw new Error(warning + '。「我喜欢」' + detail.replace('酷狗歌单详情', '') + '，本地歌单已保留。');
+      throw new Error(warning + '。「我喜欢」未读到歌曲。点「更换登录方式」扫码核对，或导入歌单链接。');
     }
     throw new Error(warning || summary + '，' + ([...issues].join('，') || '曲目详情为空'));
   }
 
   if (!warning && playlists.length < summaries.length) warning = '部分歌单为空或详情不可用';
-  const profileAcc = await getKuGouUserProfile(account, requester).catch(() => account);
+  // A verification challenge ends this sync. Do not issue even a profile refresh.
+  const profileAcc = pending.length ? account : await getKuGouUserProfile(account, requester).catch(() => account);
   const albums = buildAlbumsFromPlaylists(playlists, 'kugou', 80);
   const uniqueIds = new Set<string>();
   playlists.forEach((p) => p.tracks.forEach((t) => uniqueIds.add(t.id)));
@@ -728,7 +751,9 @@ export async function syncKuGouAccount(
   return {
     account: {
       ...profileAcc,
-      syncWarning: favouritesOnly
+      syncWarning: pending.length
+        ? KUGOU_VERIFICATION_REQUIRED + '。「' + pending.join('」「') + '」待验证。完成后点「同步数据」。'
+        : favouritesOnly
         ? '已同步「我喜欢」' + uniqueIds.size + ' 首，其他歌单目录未返回。'
         : warning ? warning + '。已读取 ' + playlists.length + ' 个歌单，可点“同步数据”重试。' : undefined,
       authStatus: 'authenticated',

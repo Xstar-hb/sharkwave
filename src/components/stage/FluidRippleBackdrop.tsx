@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { watchSpectrum } from '../../audio/spectrumMeter';
 import { useForeground } from '../../lib/useMusicGlow';
 import { MusicEnvelope } from '../../lib/musicEnvelope';
@@ -25,6 +25,71 @@ export function FluidRippleBackdrop({
   isPlaying = true,
   backdropStyle = 'ambient',
 }: FluidRippleBackdropProps) {
+  const reduced = usePrefersReducedMotion();
+  const visible = useForeground();
+  const running = isPlaying && visible && !reduced;
+  const tiny = backdropStyle === 'ambient' ? getOptimizedArtworkUrl(artwork, 96) : '';
+  const requested = useMemo(() => ({
+    id: backdropStyle + ':' + dominantColor + ':' + tiny, backdropStyle, dominantColor, tinyArtwork: tiny,
+  }), [backdropStyle, dominantColor, tiny]);
+  const [base, setBase] = useState(requested);
+  const [incoming, setIncoming] = useState<typeof requested | null>(null);
+  const front = useRef<HTMLDivElement>(null);
+
+  // Keep the last fully painted scene beneath the incoming one. Rapid taps coalesce
+  // into the latest request while fading, so at most two surfaces exist at once.
+  useLayoutEffect(() => {
+    if (incoming || requested.id === base.id) return;
+    if (reduced || typeof HTMLElement.prototype.animate !== 'function') setBase(requested);
+    else setIncoming(requested);
+  }, [base, incoming, reduced, requested]);
+
+  useLayoutEffect(() => {
+    if (!incoming || !front.current) return;
+    const finish = () => {
+      setBase(incoming);
+      setIncoming(null);
+    };
+    if (reduced) return finish();
+    const fade = front.current.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: 320, easing: 'cubic-bezier(.32,.04,.22,1)',
+    });
+    fade.onfinish = finish;
+    return () => {
+      fade.onfinish = null;
+      fade.cancel();
+    };
+  }, [incoming, reduced]);
+
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="fluid-ripple-backdrop"
+      data-backdrop-style={backdropStyle}
+      data-motion-state={running ? 'running' : 'paused'}
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+      style={{ contain: 'layout paint' }}
+    >
+      {(incoming ? [base, incoming] : [base]).map(scene => (
+        <div
+          key={scene.id}
+          ref={scene === incoming ? front : undefined}
+          className="absolute inset-0"
+        >
+          <BackdropLayer {...scene} active={!incoming || scene === incoming} running={running} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function BackdropLayer({ dominantColor, tinyArtwork, backdropStyle, running, active }: {
+  dominantColor: string;
+  tinyArtwork: string;
+  backdropStyle: StageBackdropStyle;
+  running: boolean;
+  active: boolean;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elapsedRef = useRef(0);
 
@@ -34,35 +99,23 @@ export function FluidRippleBackdrop({
   const deepR = Math.max(8, Math.round(base.r * 0.22));
   const deepG = Math.max(10, Math.round(base.g * 0.22));
   const deepB = Math.max(14, Math.round(base.b * 0.26));
-  const tinyArtwork = getOptimizedArtworkUrl(artwork, 96);
-  const reduced = usePrefersReducedMotion();
   const ambientRef = useRef<HTMLDivElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const lastStyle = useRef(backdropStyle);
-  const visible = useForeground();
-  const running = isPlaying && visible && !reduced;
-  const playState = running ? 'running' : 'paused';
+  const playState = running && active ? 'running' : 'paused';
   const rippleMode = backdropStyle !== 'ambient';
   const width = backdropStyle === 'veil' ? 320 : backdropStyle === 'silk' ? 192 : 240;
   const height = width * 9 / 16;
 
+  // Paint before the first composite. Freezing an outgoing canvas must not
+  // replace its music-reactive pixels with a newly sampled, unmodulated frame.
   useLayoutEffect(() => {
-    if (lastStyle.current === backdropStyle) return;
-    lastStyle.current = backdropStyle;
-    if (reduced) return;
-    const fade = rootRef.current?.animate?.([{ opacity: 0.42 }, { opacity: 1 }], {
-      duration: 380, easing: 'cubic-bezier(.2,.7,.2,1)',
-    });
-    return () => fade?.cancel();
-  }, [backdropStyle, reduced]);
-
-  useEffect(() => {
+    if (!active) return;
     const ambient = ambientRef.current;
     let present: ReturnType<typeof createWaterMotion> | undefined;
     if (backdropStyle !== 'ambient') {
       const ctx = canvasRef.current?.getContext('2d');
       if (!ctx) return;
       if (!running) {
+        if (elapsedRef.current > 0) return;
         renderWaterCausticFrame(ctx, width, height, elapsedRef.current, dominantColor, backdropStyle);
         return;
       }
@@ -99,27 +152,21 @@ export function FluidRippleBackdrop({
       stop();
       window.cancelAnimationFrame(rafId);
     };
-  }, [dominantColor, running, backdropStyle, width, height]);
+  }, [active, dominantColor, running, backdropStyle, width, height]);
 
   return (
     <div
-      ref={rootRef}
-      aria-hidden="true"
-      data-testid="fluid-ripple-backdrop"
-      data-backdrop-style={backdropStyle}
-      data-motion-state={playState}
-      className="pointer-events-none absolute inset-0 overflow-hidden"
+      className="absolute inset-0 overflow-hidden"
       style={{
-        contain: 'layout paint',
         background: `radial-gradient(ellipse 110% 95% at 36% 42%, rgb(${Math.round(base.r * 0.32)}, ${Math.round(base.g * 0.3)}, ${Math.round(base.b * 0.34)}) 0%, rgb(${deepR}, ${deepG}, ${deepB}) 58%, #05070a 100%)`,
       }}
     >
       {rippleMode ? (
-        <div data-testid="water-ripple-layer" className="absolute inset-0">
+        <div data-testid={active ? 'water-ripple-layer' : undefined} className="absolute inset-0">
           {/* Low-res canvas bilinear-upscaled by GPU -> soft silk highlights */}
           <canvas
             ref={canvasRef}
-            data-testid="water-ripple-canvas"
+            data-testid={active ? 'water-ripple-canvas' : undefined}
             width={width}
             height={height}
             className="h-full w-full object-cover opacity-95"

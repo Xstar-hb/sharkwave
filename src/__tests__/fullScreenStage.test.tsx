@@ -146,6 +146,25 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     expect(screen.queryByTestId('album-detail-view')).not.toBeInTheDocument();
   });
 
+  it('keeps the originating sleeve until the visible song image loads and finishes fading', async () => {
+    const album = DEMO_ALBUMS[1];
+    const song = { ...album.tracks[0], artwork: 'https://example.com/slow.jpg' };
+    useLibraryStore.setState({ albums: [{ ...album, tracks: [song] }], wallView: true });
+    render(<App />);
+    fireEvent.click(screen.getAllByRole('button', { name: '播放 ' + album.title })[0]);
+    fireEvent.click(screen.getByTestId('album-track-scroll').querySelector('button')!);
+    const sleeve = screen.getByTestId('vinyl-left-cover');
+    const [incoming, origin] = sleeve.querySelectorAll('img');
+    expect(origin).toHaveAttribute('src', album.artwork);
+    expect(origin).not.toHaveClass('sleeve-handoff');
+    Object.defineProperty(incoming, 'naturalWidth', { value: 600 });
+    await act(async () => { fireEvent.load(incoming); });
+    expect(origin).toHaveClass('sleeve-handoff');
+    fireEvent.animationEnd(origin);
+    expect(origin.isConnected).toBe(false);
+    expect(incoming.isConnected).toBe(true);
+  });
+
   it('syncs a pasted NetEase/QQ/KuGou playlist share link into useLibraryStore.playlists', async () => {
     const syncedCard: AlbumCard = {
       id: 'playlist-netease-987654321',

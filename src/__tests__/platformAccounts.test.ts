@@ -38,6 +38,8 @@ import {
   kugouRsaNoPaddingHex,
   signatureKuGouLiteAndroid,
 } from '../services/platforms/kugouSmsAuth';
+import { normalizePlatformAccount } from '../store/useAccountStore';
+import { selectAutoSyncTargets } from '../lib/appSyncHelpers';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 import { syncPlatformTrackFavorite } from '../services/platforms';
@@ -772,6 +774,63 @@ describe('anonymous catalog and account regressions', () => {
     expect(paths.filter(p => p.includes('special') || p.includes('pubsongs'))).toEqual([]);
   });
 
+  it('requests a fresh snapshot for a bare 30227 without changing KuGou identity or edition', async () => {
+    const snapshots: number[] = [];
+    const request: HttpRequester = async cfg => {
+      const url = new URL(cfg.url);
+      const body = JSON.parse(String(cfg.data ?? '{}'));
+      let data: unknown = {};
+      if (url.pathname.endsWith('get_all_list')) {
+        snapshots.push(body.total_ver);
+        expect(body.userid).toBe(3000000011);
+        if (body.total_ver !== 0) return { status: 200, headers: {}, data: { status: 0, errcode: 30227 } as never };
+        data = { info: [{ listid: 15, name: '自建', count: 1 }] };
+      } else if (url.pathname.includes('get_list_all_file')) {
+        data = { info: body.listid === 15 ? [{ file_hash: '12345678', filename: '示例' }] : [] };
+      }
+      return { status: 200, headers: {}, data: { status: 1, data } as never };
+    };
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '3000000011', loginMethod: 'sms', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(snapshots).toEqual([979, 0]);
+    expect(result.playlists[0].title).toBe('自建');
+    expect(result.account.syncWarning).toBeUndefined();
+  });
+
+  it('reads the legacy same-account favourites when v3 succeeds empty with no directory count', async () => {
+    const personal: number[] = [];
+    const request: HttpRequester = async cfg => {
+      const path = new URL(cfg.url).pathname;
+      if (path.endsWith('get_all_list')) return { status: 200, headers: {}, data: { status: 0, error_code: 30227 } as never };
+      if (path.includes('get_list_all_file')) personal.push(JSON.parse(String(cfg.data)).listid);
+      const info = path.endsWith('get_list_all_file') ? [{ hash: '12345678', filename: '示例' }] : [];
+      return { status: 200, headers: {}, data: { status: 1, data: { info } } as never };
+    };
+    const synced = await syncKuGouAccount({
+      platform: 'kugou', uid: '3000000011', loginMethod: 'qr', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(personal).toEqual([2, 2]);
+    expect(synced.account.syncWarning).toContain('已同步「我喜欢」1 首');
+  });
+
+  it('preserves the actual favourites failure when the KuGou directory returned 30227', async () => {
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      const path = new URL(cfg.url).pathname;
+      paths.push(path);
+      const errcode = path.endsWith('get_all_list') ? 30227 : 503;
+      return { status: 200, headers: {}, data: { status: 0, errcode } as never };
+    };
+    await expect(syncKuGouAccount({
+      platform: 'kugou', uid: '3000000011', loginMethod: 'sms', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request)).rejects.toThrow(/30227.*503/);
+    expect(paths.filter(path => path.includes('get_list_all_file'))).toHaveLength(1);
+  });
+
   it('paginates canonical KuGou collections and uses only the local ID for a private playlist', async () => {
     const pages: number[] = [];
     const personal: number[] = [];
@@ -819,6 +878,44 @@ describe('anonymous catalog and account regressions', () => {
     }, request);
     expect(result.playlists.map(p => p.title)).toEqual(['我喜欢']);
     expect(result.account.syncWarning).toMatch(/详情.*20017/);
+  });
+
+  it('does not blame a phone or SMS code on a generic provider refusal or repeat SMS requests', async () => {
+    const login = (data: unknown) => loginKuGouWithSmsCode('13800138000', '012345',
+      async () => ({ status: 200, headers: {}, data: data as never }));
+    await expect(login({ status: 0, error_code: 20028 })).rejects.toThrow(/验证.*20028/);
+    await expect(login({ status: 0, error_code: 5001 })).rejects.toThrow(/短信登录.*5001/);
+    await expect(login({ status: '0', error_msg: '验证码已过期 012345' })).rejects.toThrow(/^验证码已过期，请重新获取$/);
+    await expect(login(JSON.stringify({ status: 1, data: { user_id: '121212', token: 'fixture' } })))
+      .resolves.toMatchObject({ uid: '121212' });
+    const sent = vi.fn(async () => ({ status: 200, headers: {}, data: { status: 0, errcode: 20028 } as never }));
+    await expect(sendKuGouSmsCode('13800138000', sent)).rejects.toThrow(/验证/);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the exact pending list and pauses automatic sync until a verified refresh', async () => {
+    let pending = true;
+    const request: HttpRequester = async cfg => {
+      const id = JSON.parse(String(cfg.data ?? '{}')).listid;
+      if (pending && id === 3) return { status: 200, headers: {}, data: { status: 0, errcode: 20028 } as never };
+      const info = cfg.url.includes('get_all_list')
+        ? [{ listid: 2, name: '我喜欢', count: 1 }, { listid: 3, name: '旅行', count: 1 }]
+        : [{ hash: '0000012' + id, filename: '示例' }];
+      return { status: 200, headers: {}, data: { status: 1, data: { info } } as never };
+    };
+    const first = await syncKuGouAccount({
+      platform: 'kugou', uid: '23456', loginMethod: 'qr', token: 'demo', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(first.trackCount).toBe(1);
+    const restored = normalizePlatformAccount('kugou', first.account)!;
+    expect(restored.syncWarning).toMatch(/20028.*旅行/);
+    expect(selectAutoSyncTargets([restored], Date.now())).toEqual([]);
+    pending = false;
+    const recovered = await syncKuGouAccount(restored, request);
+    expect(recovered.trackCount).toBe(2);
+    expect(recovered.account.syncWarning).toBeUndefined();
+    expect(selectAutoSyncTargets([recovered.account], Date.now())).toHaveLength(1);
   });
 
   it('stops after a verification challenge without claiming the catalog count as imported tracks', async () => {
