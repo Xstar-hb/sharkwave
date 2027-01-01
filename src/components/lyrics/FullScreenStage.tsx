@@ -290,7 +290,7 @@ export function FullScreenStage({
           e.stopPropagation();
           setAppearanceMenuOpen(false);
         }}
-        className="hud-top-pad will-change-opacity relative z-20 flex shrink-0 items-center justify-between gap-3 pb-1"
+        className="hud-top-pad will-change-[opacity] relative z-20 flex shrink-0 items-center justify-between gap-3 pb-1"
       >
         <div className="flex items-center gap-2">
           <button
@@ -455,7 +455,7 @@ export function FullScreenStage({
               setAppearanceMenuOpen(false);
               setFullLyricsMode(true);
             }}
-            className="flex will-change-opacity min-h-[26px] max-w-[80vw] cursor-pointer flex-col items-center rounded-lg px-2 py-0.5 text-center transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/50"
+            className="flex will-change-[opacity] min-h-[26px] max-w-[80vw] cursor-pointer flex-col items-center rounded-lg px-2 py-0.5 text-center transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-white/50"
           >
             {activeLyricLine ? (
               <>
