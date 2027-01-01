@@ -41,7 +41,7 @@ interface FilterSlice {
   colorFilter: ColorBucketId;
 }
 
-function selectVisibleCards(state: FilterSlice): AlbumCard[] {
+export function selectVisibleCards(state: FilterSlice): AlbumCard[] {
   let cards: AlbumCard[];
   switch (state.activeTab) {
     case 'playlists':

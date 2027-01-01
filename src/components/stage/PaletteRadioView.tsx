@@ -2,7 +2,7 @@ import { useListEntrance } from '../../lib/useListEntrance';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Disc3, Play, Shuffle } from 'lucide-react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
-import { COLOR_BUCKETS, computePaletteRingMarkers } from '../../lib/colorPalette';
+import { COLOR_BUCKETS, computePaletteRingMarkers, PALETTE_ANGLES, uniquePaletteTracks } from '../../lib/colorPalette';
 import type { AlbumCard, ColorBucketId } from '../../types/music';
 
 interface PaletteRadioViewProps {
@@ -19,48 +19,48 @@ interface PaletteRadioViewProps {
 
 const BUCKET_META: Record<
   ColorBucketId,
-  { title: string; tagline: string; angleDeg: number; tintHex: string }
+  { title: string; tagline: string; label: string; tintHex: string }
 > = {
   all: {
     title: '全彩漫游',
     tagline: '全色系氛围电台',
-    angleDeg: 35,
+    label: '全部',
     tintHex: '#D97706',
   },
   crimson: {
     title: '绯红律动',
     tagline: '热烈张力，脉搏明晰',
-    angleDeg: 350,
+    label: '暖红心动',
     tintHex: '#C8324B',
   },
   amber: {
     title: '琥珀暖光',
     tagline: '落日胶片与醇厚原声',
-    angleDeg: 42,
+    label: '琥珀怀旧',
     tintHex: '#D97706',
   },
   emerald: {
     title: '翠林秘境',
     tagline: '清透自然，微风弦音',
-    angleDeg: 145,
+    label: '翠绿舒心',
     tintHex: '#16A36E',
   },
   ocean: {
     title: '深海蓝调',
     tagline: '静谧辽阔夜间潮汐',
-    angleDeg: 205,
+    label: '深海静谧',
     tintHex: '#0E78A8',
   },
   violet: {
     title: '紫罗兰梦',
     tagline: '霓虹折射与慢板合成',
-    angleDeg: 275,
+    label: '暮紫微醺',
     tintHex: '#7C3AED',
   },
   obsidian: {
     title: '极夜黑白',
     tagline: '克制沉静深夜独白',
-    angleDeg: 315,
+    label: '夜灰沉思',
     tintHex: '#475569',
   },
 };
@@ -108,7 +108,9 @@ export function PaletteRadioView({
   const lastBucketRef = useRef<ColorBucketId>(activeColor);
   const [dragAngleDeg, setDragAngleDeg] = useState<number | null>(null);
 
-  const effectiveAngleDeg = dragAngleDeg ?? meta.angleDeg;
+  const songCount = useMemo(() => activeColor === 'all'
+    ? uniquePaletteTracks(cards).length : bucketCounts[activeColor], [activeColor, bucketCounts, cards]);
+  const effectiveAngleDeg = dragAngleDeg ?? (activeColor === 'all' ? 0 : PALETTE_ANGLES[activeColor]);
   const rad = ((effectiveAngleDeg - 90) * Math.PI) / 180;
   const dotX = 50 + Math.cos(rad) * 41;
   const dotY = 50 + Math.sin(rad) * 41;
@@ -222,7 +224,7 @@ export function PaletteRadioView({
               aria-valuemin={0}
               aria-valuemax={360}
               aria-valuenow={Math.round(effectiveAngleDeg)}
-              aria-valuetext={meta.title}
+              aria-valuetext={`${meta.title}，${songCount} 首`}
               data-testid="palette-color-wheel"
               onPointerDown={handleWheelPointerDown}
               onPointerMove={handleWheelPointerMove}
@@ -259,37 +261,25 @@ export function PaletteRadioView({
                   'conic-gradient(from 0deg, #E11D48 0deg, #F59E0B 65deg, #10B981 145deg, #0EA5E9 215deg, #8B5CF6 285deg, #475569 325deg, #E11D48 360deg)',
               }}
             >
-              {/* Concentration markers sitting strictly inside the 32%..50% colored band */}
-              {ringMarkers.map((marker) => {
-                const mRad = ((marker.angleDeg - 90) * Math.PI) / 180;
-                const dotRadii =
-                  marker.dotCount === 3
-                    ? [36.5, 41.5, 46]
-                    : marker.dotCount === 2
-                      ? [38.5, 44.5]
-                      : [41.5];
-                return dotRadii.map((rPct, dIdx) => {
-                  const mx = 50 + Math.cos(mRad) * rPct;
-                  const my = 50 + Math.sin(mRad) * rPct;
-                  const dotSize = dIdx === 0 ? 3.2 + marker.density * 2.0 : 2.5 + marker.density * 1.2;
-                  return (
-                    <span
-                      key={`${marker.sector}-${dIdx}`}
-                      aria-hidden="true"
-                      data-testid="palette-density-dot"
-                      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/35"
-                      style={{
-                        left: `${mx.toFixed(2)}%`,
-                        top: `${my.toFixed(2)}%`,
-                        width: `${dotSize.toFixed(1)}px`,
-                        height: `${dotSize.toFixed(1)}px`,
-                        backgroundColor: 'rgba(255, 255, 255, 0.94)',
-                        opacity: +(0.52 + marker.density * 0.44).toFixed(2),
-                        boxShadow: `0 0 6px ${marker.color}`,
-                      }}
-                    />
-                  );
-                });
+              {/* One dot per selectable hue. The disc area follows the song count. */}
+              {ringMarkers.map(marker => {
+                const angle = (marker.angleDeg - 90) * Math.PI / 180;
+                const size = Math.sqrt(9 + 91 * marker.density);
+                return (
+                  <span
+                    key={marker.bucket}
+                    aria-hidden="true"
+                    data-testid="palette-density-dot"
+                    data-count={marker.count}
+                    className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_3px_#0006]"
+                    style={{
+                      left: `${50 + Math.cos(angle) * 41}%`,
+                      top: `${50 + Math.sin(angle) * 41}%`,
+                      width: size,
+                      height: size,
+                    }}
+                  />
+                );
               })}
 
               {/* Clickable wheel center hub: clean count + one-tap reset to 'all' */}
@@ -308,25 +298,25 @@ export function PaletteRadioView({
                 className="relative z-10 flex h-[62%] w-[62%] cursor-pointer flex-col items-center justify-center rounded-full border border-white/16 bg-[#111117]/95 px-1 text-center shadow-inner transition-transform hover:scale-[1.03] active:scale-[0.95]"
               >
                 <span className="text-[16px] leading-none font-bold tracking-tight text-white tabular-nums">
-                  {cards.length}
+                  {songCount}<span className="ml-0.5 text-[9px]">首</span>
                 </span>
                 <span className="mt-1 text-[8px] font-medium tracking-wide text-white/56">
-                  {activeColor === 'all' ? '张 · 全彩' : '点击复原'}
+                  {activeColor === 'all' ? '全部色系' : '点击复原'}
                 </span>
               </button>
 
               {/* Luminous draggable ring thumb */}
-              <span
+              {(dragAngleDeg !== null || activeColor !== 'all') && <span
                 aria-hidden="true"
                 data-testid="palette-wheel-thumb"
-                className="pointer-events-none absolute z-20 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/45 shadow-[0_0_12px_rgba(255,255,255,0.95)]"
+                className="pointer-events-none absolute z-20 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-white shadow-[0_0_12px_rgba(255,255,255,0.95)]"
                 style={{ left: `${dotX}%`, top: `${dotY}%` }}
-              />
+              />}
             </div>
 
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-1">
-                <p className="text-[9.5px] tracking-wide text-white/50">滑动色轮切色</p>
+                <p className="text-[9.5px] tracking-wide text-white/50">点越大歌越多</p>
                 {activeColor !== 'all' && (
                   <button
                     type="button"
@@ -369,25 +359,26 @@ export function PaletteRadioView({
                   key={bucket.id}
                   type="button"
                   aria-pressed={isActive}
+                  aria-label={`${BUCKET_META[bucket.id].label} ${count} 首`}
                   onClick={() => {
                     lastBucketRef.current = bucket.id;
                     onSelectColor(bucket.id);
                     onHapticTick?.();
                   }}
                   className={[
-                    'apple-glass-chip flex items-center justify-between gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium whitespace-nowrap transition-all active:scale-96',
+                    'apple-glass-chip flex items-center justify-between gap-0.5 rounded-full px-1.5 py-1 text-[10px] font-medium whitespace-nowrap transition-all active:scale-96',
                     isActive
                       ? 'border-white/42 bg-white/22 text-white shadow-sm'
                       : 'text-white/72 hover:text-white',
                   ].join(' ')}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex min-w-0 items-center gap-1">
                     <span
                       aria-hidden="true"
                       className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/30"
                       style={{ background: bucket.swatch }}
                     />
-                    <span className="truncate">{bucket.label}</span>
+                    <span className="truncate">{BUCKET_META[bucket.id].label}</span>
                   </span>
                   <span className="shrink-0 text-[9px] text-white/48 tabular-nums">
                     {count}
@@ -401,7 +392,7 @@ export function PaletteRadioView({
           <div data-testid="palette-action-grid" className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              disabled={cards.length === 0}
+              disabled={songCount === 0}
               onClick={() => onPlayAllColorCards(cards)}
               style={{
                 background: `linear-gradient(180deg, ${meta.tintHex}5c 0%, ${meta.tintHex}2a 100%)`,
@@ -429,7 +420,7 @@ export function PaletteRadioView({
           <div className="flex items-center gap-2 px-0.5">
             <h3 className="text-[12px] font-semibold text-white/88">同色系唱片</h3>
             <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-white/60 tabular-nums">
-              {cards.length}
+              {cards.length} 张
             </span>
           </div>
 

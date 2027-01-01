@@ -469,9 +469,11 @@ class VinylAudioPlugin : Plugin() {
                 return@runOnUiThread
             }
             try {
-                val dialog = KuGouVerificationDialog(host, event) { retry ->
+                val dialog = KuGouVerificationDialog(host, event) { action ->
                     verificationDialog = null
-                    call.resolve(JSObject().put("retry", retry && !destroyed))
+                    call.resolve(JSObject()
+                        .put("retry", !destroyed && action == VerificationAction.RETRY)
+                        .put("sms", !destroyed && action == VerificationAction.SMS))
                 }
                 verificationDialog = dialog
                 dialog.show()

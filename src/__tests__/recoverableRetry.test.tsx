@@ -98,7 +98,7 @@ describe('recoverable stream error retry (real event order)', () => {
     expect(direct.mock.invocationCallOrder[0]).toBeLessThan(rescue.mock.invocationCallOrder[0]);
     expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(original, expect.objectContaining(alternate));
     expect(usePlayerStore.getState().queue).toEqual([original]);
-    expect(usePlayerStore.getState().statusMessage).toContain('LX 在线音源');
+    expect(usePlayerStore.getState().statusMessage).toBeNull();
   });
 
   it.each([

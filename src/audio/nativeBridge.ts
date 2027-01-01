@@ -78,7 +78,7 @@ export interface VinylAudioNativePlugin {
     dataUrl: string;
     fileName?: string;
   }): Promise<{ uri: string; fileName: string }>;
-  openKuGouVerification?(opts: { eventId: string }): Promise<{ retry: boolean }>;
+  openKuGouVerification?(opts: { eventId: string }): Promise<{ retry: boolean; sms?: boolean }>;
   openWebLogin?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<{ cookie: string }>;
   clearWebLoginSession?(opts: { platform: 'netease' | 'qq' | 'kugou' }): Promise<void>;
   setGravitySensor?(opts: { enabled: boolean }): Promise<{ active: boolean }>;

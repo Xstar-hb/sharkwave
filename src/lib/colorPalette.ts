@@ -1,4 +1,4 @@
-import type { ColorBucketId } from '../types/music';
+import type { AlbumCard, ColorBucketId, Track } from '../types/music';
 
 export interface ColorBucketInfo {
   id: ColorBucketId;
@@ -129,150 +129,36 @@ export function classifyColorBucket(hex: string): Exclude<ColorBucketId, 'all'> 
   return 'violet';
 }
 
-export interface PaletteRingMarker {
-  sector: number;
-  angleDeg: number;
-  count: number;
-  density: number;
-  dotCount: 1 | 2 | 3;
-  bucket: Exclude<ColorBucketId, 'all'>;
-  color: string;
-}
+type Hue = Exclude<ColorBucketId, 'all'>;
 
-export interface PaletteRingSummary {
-  markers: PaletteRingMarker[];
-  bucketCounts: Record<Exclude<ColorBucketId, 'all'>, number>;
-}
-
-const BUCKET_FALLBACK_HUE: Record<Exclude<ColorBucketId, 'all'>, number> = {
-  crimson: 350,
-  amber: 42,
-  emerald: 145,
-  ocean: 205,
-  violet: 275,
-  obsidian: 315,
+export const PALETTE_ANGLES: Record<Hue, number> = {
+  crimson: 350, amber: 42, emerald: 145, ocean: 205, violet: 275, obsidian: 315,
 };
 
-const BUCKET_MARKER_COLOR: Record<Exclude<ColorBucketId, 'all'>, string> = {
-  crimson: '#F43F5E',
-  amber: '#F59E0B',
-  emerald: '#10B981',
-  ocean: '#0EA5E9',
-  violet: '#8B5CF6',
-  obsidian: '#94A3B8',
-};
-
-/**
- * Extracts a 0..360 hue angle for placing a card along the conic palette wheel.
- * Low-saturation / neutral covers are placed cleanly in the obsidian slate sector (315 deg).
- */
-export function hexToPaletteWheelAngle(hex: string): number {
-  if (typeof hex !== 'string') {
-    return BUCKET_FALLBACK_HUE.obsidian;
-  }
-  const match = HEX_COLOR_RE.exec(hex.trim());
-  if (!match) {
-    return BUCKET_FALLBACK_HUE.obsidian;
-  }
-  const digits = match[1];
-  const full =
-    digits.length === 3
-      ? `${digits[0]}${digits[0]}${digits[1]}${digits[1]}${digits[2]}${digits[2]}`
-      : digits;
-  const r = Number.parseInt(full.slice(0, 2), 16);
-  const g = Number.parseInt(full.slice(2, 4), 16);
-  const b = Number.parseInt(full.slice(4, 6), 16);
-  const { h, s, l } = rgbToHsl(r, g, b);
-  if (s < 0.14 || l < 0.08 || l > 0.94) {
-    return BUCKET_FALLBACK_HUE.obsidian;
-  }
-  // Map HSL hue into our conic-gradient wheel order (crimson ~0, amber ~42, emerald ~145, ocean ~205, violet ~275)
-  if (h >= 335 || h < 20) {
-    return (h >= 335 ? h - 335 : h + 25) * (40 / 45) + 340;
-  }
-  if (h < 70) {
-    return 20 + ((h - 20) / 50) * 65;
-  }
-  if (h < 168) {
-    return 85 + ((h - 70) / 98) * 90;
-  }
-  if (h < 252) {
-    return 175 + ((h - 168) / 84) * 70;
-  }
-  return 245 + ((h - 252) / 83) * 60;
-}
-
-/**
- * Bins cards into 24 angular sectors (15 deg each) around the hue ring so users
- * can see at a glance where their music collection concentrates.
- */
-export function computePaletteRingMarkers(
-  cards: ReadonlyArray<{ dominantColor: string; colorBucket: ColorBucketId }>,
-): PaletteRingSummary {
-  const bucketCounts: Record<Exclude<ColorBucketId, 'all'>, number> = {
-    crimson: 0,
-    amber: 0,
-    emerald: 0,
-    ocean: 0,
-    violet: 0,
-    obsidian: 0,
-  };
-  const sectorCounts = new Array<number>(24).fill(0);
-  const sectorBuckets: Array<Record<Exclude<ColorBucketId, 'all'>, number>> = Array.from(
-    { length: 24 },
-    () => ({
-      crimson: 0,
-      amber: 0,
-      emerald: 0,
-      ocean: 0,
-      violet: 0,
-      obsidian: 0,
-    }),
-  );
-
+// The same song can appear on an album and on several playlists. Preserve
+// first-seen order for playback, and count it once per selectable colour.
+export function uniquePaletteTracks(cards: readonly Pick<AlbumCard, 'tracks'>[]): Track[] {
+  const tracks = new Map<string, Track>();
   for (const card of cards) {
-    const bucket: Exclude<ColorBucketId, 'all'> =
-      card.colorBucket === 'all' ? classifyColorBucket(card.dominantColor) : card.colorBucket;
-    bucketCounts[bucket] += 1;
-
-    const rawAngle =
-      bucket === 'obsidian'
-        ? BUCKET_FALLBACK_HUE.obsidian
-        : hexToPaletteWheelAngle(card.dominantColor);
-    const norm = ((rawAngle % 360) + 360) % 360;
-    const sector = Math.min(23, Math.floor(norm / 15));
-    sectorCounts[sector] += 1;
-    sectorBuckets[sector][bucket] += 1;
-  }
-
-  const maxCount = Math.max(1, ...sectorCounts);
-  const markers: PaletteRingMarker[] = [];
-
-  for (let s = 0; s < 24; s += 1) {
-    const count = sectorCounts[s];
-    if (count <= 0) continue;
-    const density = count / maxCount;
-    const dotCount: 1 | 2 | 3 = density >= 0.72 && count >= 3 ? 3 : density >= 0.36 && count >= 2 ? 2 : 1;
-    let dominantBucket: Exclude<ColorBucketId, 'all'> = 'obsidian';
-    let bestBucketCount = -1;
-    for (const [bKey, bVal] of Object.entries(sectorBuckets[s]) as Array<
-      [Exclude<ColorBucketId, 'all'>, number]
-    >) {
-      if (bVal > bestBucketCount) {
-        bestBucketCount = bVal;
-        dominantBucket = bKey;
-      }
+    for (const track of card.tracks) {
+      if (!tracks.has(track.id)) tracks.set(track.id, track);
     }
-    markers.push({
-      sector: s,
-      angleDeg: s * 15 + 7.5,
-      count,
-      density: +density.toFixed(3),
-      dotCount,
-      bucket: dominantBucket,
-      color: BUCKET_MARKER_COLOR[dominantBucket],
-    });
   }
+  return [...tracks.values()];
+}
 
-  return { markers, bucketCounts };
+export function computePaletteRingMarkers(cards: readonly Pick<AlbumCard, 'tracks' | 'colorBucket'>[]) {
+  const buckets = Object.keys(PALETTE_ANGLES) as Hue[];
+  const bucketCounts = {} as Record<Hue, number>;
+  for (const bucket of buckets) {
+    bucketCounts[bucket] = uniquePaletteTracks(cards.filter(card => card.colorBucket === bucket)).length;
+  }
+  const max = Math.max(1, ...Object.values(bucketCounts));
+  const markers = buckets.filter(bucket => bucketCounts[bucket] > 0).map(bucket => ({
+    bucket,
+    angleDeg: PALETTE_ANGLES[bucket],
+    count: bucketCounts[bucket],
+    density: bucketCounts[bucket] / max,
+  }));
+  return { bucketCounts, markers };
 }

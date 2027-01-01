@@ -55,7 +55,15 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     // Fade the scene around the moving cover, so it stays opaque from the first frame.
     const fade = [{ opacity: 0 }, { opacity: 1 }];
     const background = stage.querySelector<HTMLElement>('[data-backdrop-style]');
-    if (background) play(background, fade, exit ? 285 : 380, exit ? 115 : 15, 'ease-in-out');
+    if (background) {
+      // Fade a separate solid backing on the stage itself. WebView can drop
+      // the canvas layer for one frame when its opacity animation starts or ends.
+      // Keep the backing opaque across both boundaries, transparent at the source.
+      const solid = getComputedStyle(stage).backgroundColor;
+      play(stage, [{ backgroundColor: 'transparent' }, { backgroundColor: solid }],
+        exit ? 235 : 330, exit ? 165 : 15, 'ease-in-out');
+      play(background, fade, exit ? 285 : 380, exit ? 115 : 15, 'ease-in-out');
+    }
     for (const item of stage.querySelectorAll<HTMLElement>(':scope > header, :scope > footer, [data-stage-caption], [data-album-tracks]')) {
       play(item, fade, exit ? 160 : 285, exit ? 0 : 155);
     }

@@ -534,7 +534,7 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
         { hash: '1111111' + id, filename: '示例' },
       ] } } as never };
     });
-    const open = vi.spyOn(audioEngine, 'openKuGouVerification').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const open = vi.spyOn(audioEngine, 'openKuGouVerification').mockResolvedValueOnce(false).mockResolvedValueOnce('sms').mockResolvedValueOnce(true);
     const sync = vi.fn();
     const account: PlatformAccount = { platform: 'kugou', uid: '90001', loginMethod: 'qr',
       token: 'fixture', nickname: 'Test', connectedAt: 5, visible: true };
@@ -556,6 +556,10 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     await click('去验证');
     expect(open).toHaveBeenCalledWith(event);
     expect(reads).toBe(1);
+    await click('去验证');
+    expect(screen.getByTestId('kugou-sms-login-card')).toBeInTheDocument();
+    expect(reads).toBe(1);
+    await click('取消重新授权');
     await click('去验证');
     expect(reads).toBe(2);
     expect(sync.mock.calls[1][0].trackCount).toBe(2);

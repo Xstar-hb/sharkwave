@@ -1,4 +1,4 @@
-import { localLxRoute, onlineLxRoute, sourceEnabled, sourceRoutesChangedEvent } from './plugins/sourceRoutes';
+import { localLxRoute, sourceEnabled, sourceRoutesChangedEvent } from './plugins/sourceRoutes';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/audioEngine';
 import {
@@ -91,7 +91,8 @@ import {
   type PlatformSyncResult,
 } from './services/platforms';
 import { useAccountStore } from './store/useAccountStore';
-import { useLibraryStore } from './store/useLibraryStore';
+import { uniquePaletteTracks } from './lib/colorPalette';
+import { selectVisibleCards, useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
 import { clearKuGouVerification } from './services/platforms/kugouService';
 import { KUGOU_VERIFICATION_REQUIRED } from './services/platforms/types';
@@ -330,9 +331,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     return currentTrack.rawLrc || hydratedLyrics[currentTrack.id];
   }, [currentTrack, hydratedLyrics]);
 
+  const paletteCards = useMemo(() => activeTab === 'palette'
+    ? selectVisibleCards({ albums, playlists, exploreCards, plugins, activeTab, sourceScope, colorFilter: 'all' })
+    : [], [albums, playlists, exploreCards, plugins, activeTab, sourceScope]);
   const totalTrackCount = useMemo(
-    () => visibleCards.reduce((sum, card) => sum + card.tracks.length, 0),
-    [visibleCards],
+    () => activeTab === 'palette' ? uniquePaletteTracks(visibleCards).length
+      : visibleCards.reduce((sum, card) => sum + card.tracks.length, 0),
+    [activeTab, visibleCards],
   );
 
   const baseDominantColor = activeCard?.dominantColor ?? '#4a3d34';
@@ -883,7 +888,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       const accounts = useAccountStore.getState().accounts;
       const accountKey = accountFingerprint(accounts);
       usePlayerStore.getState().setStatusMessage('正在加载…');
-      const playResolved = async (stream: ResolvedMediaSource, label?: string, accountBound = false) => {
+      const playResolved = async (stream: ResolvedMediaSource, accountBound = false) => {
         if (!stillCurrent(accountKey)) return;
         resolveAbortRef.current = null;
         loadedTrackIdRef.current = track.id;
@@ -893,7 +898,8 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           accountKey: accountBound ? accountKey : undefined,
         });
         setTopPlayed(recordTrackPlay(track));
-        usePlayerStore.getState().setStatusMessage(label ? `「${track.title}」· ${label}` : null);
+        const player = usePlayerStore.getState();
+        if (player.statusMessage === '正在加载…') player.setStatusMessage(null);
         syncNativeQueueContext();
         preResolveUpcomingPluginTrack(track.id, quality);
         await audioEngine.loadAndPlay(track, stream);
@@ -924,7 +930,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         const direct = await directLookup(Math.min(6000, remainingMs()));
         if (!stillCurrent(accountKey)) return;
         if (sourceEnabled(track.platform) && isFullStream(direct)) {
-          await playResolved({ ...direct, quality, source: track.platform }, undefined, true);
+          await playResolved({ ...direct, quality, source: track.platform }, true);
           return;
         }
       }
@@ -939,13 +945,13 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         if (!stream) throw new Error('No playable fallback');
         return stream;
       };
-      let resolved: (ResolvedMediaSource & { label?: string; accountBound?: boolean }) | null;
+      let resolved: (ResolvedMediaSource & { accountBound?: boolean }) | null;
       try {
         resolved = await withResolveBudget(() => Promise.any([
           requireStream(sharedPluginManager.resolveMediaSourceWithFallback(track, quality, options)),
           requireStream(sharedPluginManager.rescueTrack(track, quality, options)),
           requireStream(rescueTrackAcrossPlatforms(track, accounts, quality, undefined, options)).then(stream => ({
-            ...stream, quality, label: `${onlineLxRoute.label} · ${stream.matchedPlatformLabel}`, accountBound: true,
+            ...stream, quality, accountBound: true,
           })),
         ]), { timeoutMs: remainingMs(), signal }).catch(() => null);
       } finally {
@@ -954,7 +960,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       }
       if (!stillCurrent(accountKey)) return;
       if (resolved) {
-        await playResolved(resolved, resolved.label, resolved.accountBound);
+        await playResolved(resolved, resolved.accountBound);
         return;
       }
 
@@ -964,7 +970,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       );
       if (!stillCurrent(accountKey)) return;
       if (local) {
-        await playResolved(local, localLxRoute.label);
+        await playResolved(local);
         return;
       }
       if (refreshFailedSource && remainingMs() > 1 && failedSource !== localLxRoute.id) {
@@ -979,7 +985,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         ).catch(() => null);
         if (!stillCurrent(accountKey)) return;
         if (isFullStream(retry) && retry.source === failedSource) {
-          await playResolved(retry, undefined, failedSource === track.platform);
+          await playResolved(retry, failedSource === track.platform);
           return;
         }
       }
@@ -1072,16 +1078,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handlePlayAllColorCards = useCallback(
     (cardsToPlay: AlbumCard[]) => {
-      const seen = new Set<string>();
-      const combined: Track[] = [];
-      for (const card of cardsToPlay) {
-        for (const t of card.tracks) {
-          if (!seen.has(t.id)) {
-            seen.add(t.id);
-            combined.push(t);
-          }
-        }
-      }
+      const combined = uniquePaletteTracks(cardsToPlay);
       if (combined.length === 0) {
         setStatusMessage('当前色调下暂无可播放曲目');
         return;
@@ -2757,7 +2754,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       ) : activeTab === 'palette' ? (
         <PaletteRadioView
           cards={visibleCards}
-          allCards={albums.length > 0 ? albums : playlists}
+          allCards={paletteCards}
           activeColor={colorFilter}
           currentCardId={currentCardId}
           isPlaying={isPlaying}

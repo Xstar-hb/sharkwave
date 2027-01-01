@@ -12,6 +12,13 @@ import {
 } from '../../lib/waterCausticRenderer';
 import type { StageBackdropStyle } from '../../types/music';
 
+// Independent of the canvas surface, so a missed compositor tile never
+// exposes a different screen underneath the player or album detail.
+export function stageBaseColor(color: string) {
+  const { r, g, b } = hexToRgb(color);
+  return `rgb(${Math.max(8, Math.round(r * .32))}, ${Math.max(10, Math.round(g * .3))}, ${Math.max(14, Math.round(b * .34))})`;
+}
+
 interface FluidRippleBackdropProps {
   dominantColor: string;
   artwork?: string;
@@ -68,7 +75,7 @@ export function FluidRippleBackdrop({
       data-backdrop-style={backdropStyle}
       data-motion-state={running ? 'running' : 'paused'}
       className="pointer-events-none absolute inset-0 overflow-hidden"
-      style={{ contain: 'layout paint' }}
+      style={{ contain: 'layout paint', willChange: 'opacity' }}
     >
       {(incoming ? [base, incoming] : [base]).map(scene => (
         <div

@@ -1386,7 +1386,7 @@
 }
 
 .sleeve-handoff {
-  animation: sleeve-handoff 265ms cubic-bezier(.32,.08,.18,1) 145ms both;
+  animation: sleeve-handoff 230ms cubic-bezier(.32,.08,.18,1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

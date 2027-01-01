@@ -131,11 +131,14 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     const detail = screen.getByTestId('album-detail-view');
     expect(detail).toBeInTheDocument();
     expect(detail).toHaveTextContent(DEMO_ALBUMS[1].title);
+    // The backdrop surface may be absent for one composite at either end of the fade.
+    expect(getComputedStyle(detail).backgroundColor).toMatch(/^rgb\(/);
 
     // Click Play inside Fig-2 -> directly opens Fig-3 Vinyl Turntable Player with Wall & Home shortcuts
     fireEvent.click(screen.getByTestId('album-detail-play-btn'));
     expect(usePlayerStore.getState().lyricsOpen).toBe(true);
     expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[1].id);
+    expect(getComputedStyle(screen.getByTestId('vinyl-fullscreen-stage')).backgroundColor).toMatch(/^rgb\(/);
     expect(screen.getByRole('button', { name: '快捷前往专辑墙' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '快捷返回主页' })).toBeInTheDocument();
 
@@ -157,8 +160,15 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     const [incoming, origin] = sleeve.querySelectorAll('img');
     expect(origin).toHaveAttribute('src', album.artwork);
     expect(origin).not.toHaveClass('sleeve-handoff');
+    let land!: () => void;
+    const finished = new Promise<void>(resolve => { land = resolve; });
+    Object.defineProperty(screen.getByTestId('vinyl-turntable-center'), 'getAnimations', {
+      value: () => [{ finished }],
+    });
     Object.defineProperty(incoming, 'naturalWidth', { value: 600 });
     await act(async () => { fireEvent.load(incoming); });
+    expect(origin).not.toHaveClass('sleeve-handoff');
+    await act(async () => land());
     expect(origin).toHaveClass('sleeve-handoff');
     fireEvent.animationEnd(origin);
     expect(origin.isConnected).toBe(false);

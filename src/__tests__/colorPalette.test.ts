@@ -1,9 +1,10 @@
+import { DEMO_ALBUMS } from '../data/demoLibrary';
 import { describe, expect, it } from 'vitest';
 import {
   COLOR_BUCKETS,
   classifyColorBucket,
   computePaletteRingMarkers,
-  hexToPaletteWheelAngle,
+  uniquePaletteTracks,
 } from '../lib/colorPalette';
 
 describe('colorPalette', () => {
@@ -56,23 +57,21 @@ describe('colorPalette', () => {
     expect(classifyColorBucket('')).toBe('obsidian');
   });
 
-  it('computes ring concentration markers and bucket counts accurately', () => {
+  it('scales a single marker per hue and counts a shared track once per queue', () => {
+    const [a, b, c] = DEMO_ALBUMS.map(card => card.tracks[0]);
     const sample = [
-      { dominantColor: '#C8324B', colorBucket: 'crimson' as const },
-      { dominantColor: '#CC334F', colorBucket: 'crimson' as const },
-      { dominantColor: '#D03452', colorBucket: 'crimson' as const },
-      { dominantColor: '#0E78A8', colorBucket: 'ocean' as const },
-      { dominantColor: '#6B7280', colorBucket: 'obsidian' as const },
+      { colorBucket: 'crimson' as const, tracks: [a, b] },
+      { colorBucket: 'crimson' as const, tracks: [b, c] },
+      { colorBucket: 'ocean' as const, tracks: [c] },
+      { colorBucket: 'obsidian' as const, tracks: [] },
     ];
-    const summary = computePaletteRingMarkers(sample);
-    expect(summary.bucketCounts.crimson).toBe(3);
-    expect(summary.bucketCounts.ocean).toBe(1);
-    expect(summary.bucketCounts.obsidian).toBe(1);
-    expect(summary.markers.length).toBeGreaterThanOrEqual(3);
-    const peak = summary.markers.reduce((a, b) => (a.count >= b.count ? a : b));
-    expect(peak.bucket).toBe('crimson');
-    expect(peak.density).toBe(1);
-    expect(peak.dotCount).toBe(3);
-    expect(hexToPaletteWheelAngle('#6B7280')).toBe(315);
+    const { markers, bucketCounts } = computePaletteRingMarkers(sample);
+    expect(uniquePaletteTracks(sample)).toEqual([a, b, c]);
+    expect(bucketCounts).toMatchObject({ crimson: 3, ocean: 1, obsidian: 0 });
+    expect(markers).toEqual([
+      { bucket: 'crimson', angleDeg: 350, count: 3, density: 1 },
+      { bucket: 'ocean', angleDeg: 205, count: 1, density: 1 / 3 },
+    ]);
+    expect(computePaletteRingMarkers([]).markers).toEqual([]);
   });
 });

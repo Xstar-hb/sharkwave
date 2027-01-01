@@ -88,7 +88,7 @@ export function VinylTurntableCenter({
       {/* Left Square Sleeve / Frosted Album Tracklist (Fig 3 <-> Fig 4) */}
       <div
         data-sleeve-face=""
-        className="relative z-20 shrink-0"
+        className="relative z-20 shrink-0 will-change-transform"
         style={{
           width: 'clamp(160px, 50vh, 268px)',
           height: 'clamp(160px, 50vh, 268px)',
@@ -197,7 +197,14 @@ export function VinylTurntableCenter({
                   } catch {
                     return;
                   }
-                  if (image.isConnected && image.naturalWidth) setPaintedSrc(coverSrc);
+                  // Keep the sleeve intact while WebView is still moving its tiles.
+                  // A thumbnail can upgrade to HD during the same flight.
+                  const table = image.closest('[data-vinyl-mode]');
+                  const flight = table?.getAnimations?.() ?? [];
+                  await Promise.allSettled(flight.map(animation => animation.finished));
+                  if (image.isConnected && image.naturalWidth && image.getAttribute('src') === coverSrc) {
+                    setPaintedSrc(coverSrc);
+                  }
                 } : undefined}
                 alt={track?.title || albumTitle}
                 draggable={false}

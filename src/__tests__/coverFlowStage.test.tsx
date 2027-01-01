@@ -168,6 +168,24 @@ describe('CoverFlow Main Stage & Apple Liquid Glass HUD', () => {
     expect(screen.queryByTestId('dock-index-readout')).not.toBeInTheDocument();
   });
 
+  it('counts unique songs across scoped albums and playlists, even with different cover hues', () => {
+    const [one, two, three, other] = DEMO_ALBUMS.map(card => card.tracks[0]);
+    const album: AlbumCard = { ...DEMO_ALBUMS[0], colorBucket: 'amber', dominantColor: '#e6a83a',
+      platform: 'qq', tracks: [one, two] };
+    const list: AlbumCard = { ...album, id: 'mix', kind: 'playlist', dominantColor: '#c26115', tracks: [two, three] };
+    useLibraryStore.setState({ albums: [album, { ...album, id: 'other', platform: 'netease', tracks: [other] }],
+      playlists: [list], activeTab: 'palette', sourceScope: 'qq' });
+    render(<App />);
+    const button = screen.getByRole('button', { name: /琥珀.*3 首/ });
+    fireEvent.click(button);
+    expect(screen.getByTestId('palette-wheel-reset-btn')).toHaveTextContent('3首');
+    expect(screen.getByTestId('palette-color-wheel')).toHaveAttribute('aria-valuetext', '琥珀暖光，3 首');
+    expect(screen.getByTestId('palette-density-dot')).toHaveAttribute('data-count', '3');
+    expect(screen.getByText('3 首')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '播放同色系' }));
+    expect(usePlayerStore.getState().queue.map(track => track.id)).toEqual([one.id, two.id, three.id]);
+  });
+
   it('empty library renders serene empty state and displays 00 / 00 without NaN', () => {
     act(() => {
       useLibraryStore.setState({ albums: [], playlists: [], exploreCards: [] });

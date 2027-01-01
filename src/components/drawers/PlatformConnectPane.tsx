@@ -390,6 +390,15 @@ export function PlatformConnectPane({
     }
   };
 
+  const startRenewal = (method: 'sms' | 'qr', reason: string) => {
+    if (!account) return;
+    setMode(method);
+    setSmsCode('');
+    setErrorMsg(null);
+    setRenewalReason(reason);
+    setRenewingUid(account.uid);
+  };
+
   const handleSyncNow = async (verify = false) => {
     if (!account || busy) return;
     setBusy(true);
@@ -402,7 +411,9 @@ export function PlatformConnectPane({
         }
         // Closing or completing the page alone never grants access. Only a
         // fresh successful response from KuGou can clear the warning.
-        if (!await audioEngine.openKuGouVerification(eventId)) return;
+        const action = await audioEngine.openKuGouVerification(eventId);
+        if (action === 'sms') return startRenewal('sms', account.syncWarning || KUGOU_VERIFICATION_REQUIRED);
+        if (!action) return;
       }
       setErrorMsg(null);
       const result = await syncPlatformAccount(account);
@@ -687,13 +698,9 @@ export function PlatformConnectPane({
               )}
               {needsGrant || catalogUnavailable || verification || incomplete ? (
                 <button type="button" disabled={busy}
-                  onClick={() => {
-                    setMode(catalogUnavailable || (incomplete && account.loginMethod === 'sms') ? 'qr' : 'sms');
-                    setSmsCode('');
-                    setErrorMsg(null);
-                    setRenewalReason(reason);
-                    setRenewingUid(account.uid);
-                  }}
+                  onClick={() => startRenewal(
+                    catalogUnavailable || (incomplete && account.loginMethod === 'sms') ? 'qr' : 'sms', reason,
+                  )}
                   className={`inline-flex h-8.5 items-center rounded-full px-3.5 text-[11.5px] font-semibold ${canVerify ? 'apple-glass-pill text-white/90' : 'bg-white text-[#111115]'}`}>
                   {verification || catalogUnavailable || incomplete ? '更换登录方式' : '重新授权'}
                 </button>
