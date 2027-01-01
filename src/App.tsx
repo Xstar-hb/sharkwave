@@ -93,6 +93,7 @@ import {
 import { useAccountStore } from './store/useAccountStore';
 import { useLibraryStore } from './store/useLibraryStore';
 import { usePlayerStore } from './store/usePlayerStore';
+import { clearKuGouVerification } from './services/platforms/kugouService';
 import { KUGOU_VERIFICATION_REQUIRED } from './services/platforms/types';
 import type { AlbumCard, AudioQuality, PlayMode, PlaybackSource, Track } from './types/music';
 
@@ -1577,6 +1578,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
   const handleAccountLogout = useCallback(
     (platform: CloudPlatformId) => {
+      if (platform === 'kugou') clearKuGouVerification();
       accountSyncGuardRef.current?.noteLogout(platform);
       void audioEngine.clearPlatformWebSession(platform);
       removeAccount(platform);

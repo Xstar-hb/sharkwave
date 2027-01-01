@@ -922,6 +922,59 @@ describe('anonymous catalog and account regressions', () => {
     expect(result.trackCount).toBe(1);
   });
 
+  it('KuGou skips only an explicitly empty default and compares a shorter collection to the signed-in list', async () => {
+    const personal: number[] = [];
+    const request: HttpRequester = async cfg => {
+      const url = new URL(cfg.url);
+      const reply = (data: unknown) => ({ status: 200, headers: {}, data: data as never });
+      if (url.pathname.endsWith('get_all_list')) return reply({ status: 1, data: { info: [
+        { listid: 1, is_def: 1, name: '默认收藏', count: 0 },
+        { listid: 2, is_def: 2, name: '我喜欢', count: 167, global_collection_id: 'gcid_liked' },
+        { listid: 8, name: '收藏歌单', count: 82, is_collect: 1, list_create_gid: 'gcid_saved' },
+      ] } });
+      if (url.pathname.includes('pubsongs')) {
+        const liked = url.searchParams.get('global_collection_id') === 'gcid_liked';
+        const total = liked ? 156 : 82;
+        const start = Number(url.searchParams.get('begin_idx'));
+        return reply({ status: 1, data: { total, info: Array.from({ length: Math.min(100, total-start) },
+          (_, i) => ({ audio_info: { hash_128: 'h' + (i + start + (liked ? 0 : 200)), songname: '示例' } })) } });
+      }
+      if (url.pathname.includes('get_list_all_file')) {
+        const id = JSON.parse(String(cfg.data)).listid;
+        personal.push(id);
+        if (id !== 2) return reply({ status: 0, errcode: 20028 });
+        return reply({ status: 1, info: Array.from({ length: 167 },
+          (_, i) => ({ hash: 'h' + i, filename: '示例' + i })) });
+      }
+      return reply({ status: 1, data: {} });
+    };
+    const result = await syncKuGouAccount({ platform: 'kugou', uid: '12345', loginMethod: 'sms',
+      token: 'fixture', nickname: 'Test', connectedAt: 1, visible: true }, request);
+    expect(personal).toEqual([2]);
+    expect(result.playlists.map(p => p.tracks.length)).toEqual([167, 82]);
+    expect(result.account.syncWarning).toBeUndefined();
+    expect(result.trackCount).toBe(249);
+    expect(normalizePlatformAccount('kugou', result.account)?.syncedPlaylistEntryCount).toBe(249);
+  });
+
+  it('KuGou retains valid rows and the real challenge if the larger personal copy needs verification', async () => {
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      const path = new URL(cfg.url).pathname;
+      paths.push(path);
+      const data = path.endsWith('get_all_list') ? { status: 1, data: { info: [
+        { listid: 1, is_def: 1, name: '默认收藏', global_collection_id: 'gcid_list', count: 2 },
+      ] } } : path.includes('pubsongs') ? { status: 1, data: { total: 1, info: [{ hash: '12345678', filename: '示例' }] } }
+        : { status: 0, error_code: 20028 };
+      return { status: 200, headers: {}, data: data as never };
+    };
+    const result = await syncKuGouAccount({ platform: 'kugou', uid: '12345', loginMethod: 'sms',
+      token: 'fixture', nickname: 'Test', connectedAt: 1, visible: true }, request);
+    expect(paths).toHaveLength(3);
+    expect(result.account.syncWarning).toMatch(/20028.*默认收藏/);
+    expect(result.trackCount).toBe(1);
+  });
+
   it('reports the exact pending list and pauses automatic sync until a verified refresh', async () => {
     let pending = true;
     const request: HttpRequester = async cfg => {

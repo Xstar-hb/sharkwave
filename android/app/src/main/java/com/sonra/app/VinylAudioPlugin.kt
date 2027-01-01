@@ -53,6 +53,7 @@ class VinylAudioPlugin : Plugin() {
     @Volatile
     private var destroyed = false
     private var loginDialog: PlatformWebLoginDialog? = null
+    private var verificationDialog: KuGouVerificationDialog? = null
     private var sensorManager: SensorManager? = null
     private var gravityListener: SensorEventListener? = null
     private var gravityRequested = false
@@ -455,6 +456,29 @@ class VinylAudioPlugin : Plugin() {
             call.resolve(result)
         } catch (err: Exception) {
             call.reject(err.localizedMessage ?: "保存二维码到相册失败")
+        }
+    }
+
+    @PluginMethod
+    fun openKuGouVerification(call: PluginCall) {
+        val host = activity ?: return call.reject("当前页面不可用")
+        val event = call.getString("eventId").orEmpty()
+        host.runOnUiThread {
+            if (destroyed || host.isFinishing || host.isDestroyed || verificationDialog != null) {
+                call.reject("验证页面暂不可用")
+                return@runOnUiThread
+            }
+            try {
+                val dialog = KuGouVerificationDialog(host, event) { retry ->
+                    verificationDialog = null
+                    call.resolve(JSObject().put("retry", retry && !destroyed))
+                }
+                verificationDialog = dialog
+                dialog.show()
+            } catch (_: Exception) {
+                verificationDialog = null
+                call.reject("酷狗验证页面未能打开，请重新同步")
+            }
         }
     }
 
@@ -893,6 +917,8 @@ class VinylAudioPlugin : Plugin() {
             stopGravitySensorInternal()
             loginDialog?.dismiss()
             loginDialog = null
+            verificationDialog?.dismiss()
+            verificationDialog = null
             val queued = ArrayList(pendingActions)
             pendingActions.clear()
             queued.forEach { (pendingCall, _) ->

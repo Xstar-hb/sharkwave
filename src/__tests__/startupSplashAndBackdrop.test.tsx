@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlatformAccount } from '../services/platforms';
 import App from '../App';
 import { audioEngine } from '../audio/audioEngine';
 import { PlatformConnectPane } from '../components/drawers/PlatformConnectPane';
@@ -510,6 +511,56 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
 
     expect(screen.getByRole('button', { name: '直接登录QQ音乐' })).toBeInTheDocument();
     expect(screen.getByTestId('direct-login-card')).not.toHaveTextContent('官方授权页');
+  });
+
+  it('KuGou 20028 opens the current official challenge only on tap and resyncs only on confirmation', async () => {
+    let reads = 0;
+    const event = 'gz_tx_event_' + 'a'.repeat(32);
+    vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async cfg => {
+      const path = new URL(cfg.url).pathname;
+      if (path.endsWith('get_all_list')) {
+        reads++;
+        return { status: 200, headers: {}, data: { status: 1, data: { info: [
+          { listid: 1, name: '默认收藏', count: 1 }, { listid: 2, name: '我喜欢', count: 1 },
+        ] } } as never };
+      }
+      if (path.endsWith('get_verify_info')) {
+        return { status: 200, headers: {}, data: { status: 1, data: { v_type: 23 } } as never };
+      }
+      const id = JSON.parse(String(cfg.data ?? '{}')).listid;
+      if (reads === 1 && id === 1) return { status: 200, headers: { 'ssa-code': event } as Record<string, string>,
+        data: { status: 0, errcode: 20028 } as never };
+      return { status: 200, headers: {}, data: { status: 1, data: { info: [
+        { hash: '1111111' + id, filename: '示例' },
+      ] } } as never };
+    });
+    const open = vi.spyOn(audioEngine, 'openKuGouVerification').mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const sync = vi.fn();
+    const account: PlatformAccount = { platform: 'kugou', uid: '90001', loginMethod: 'qr',
+      token: 'fixture', nickname: 'Test', connectedAt: 5, visible: true };
+    const pane = (a: PlatformAccount) => <PlatformConnectPane platform="kugou"
+      account={a} isActiveScope={false} onAccountConnected={vi.fn()} onAccountSynced={sync}
+      onAccountLogout={vi.fn()} onSelectScope={vi.fn()} onStatusMessage={vi.fn()} />;
+    const { rerender } = render(pane(account));
+    const click = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    };
+    await click('同步数据');
+    const partial = sync.mock.calls[0][0].account;
+    expect(JSON.stringify(partial)).not.toContain(event);
+    rerender(pane({ ...partial, uid: '90002' }));
+    expect(screen.queryByRole('button', { name: '去验证' })).toBeNull();
+    rerender(pane(partial));
+    expect(open).not.toHaveBeenCalled();
+    await click('去验证');
+    expect(open).toHaveBeenCalledWith(event);
+    expect(reads).toBe(1);
+    await click('去验证');
+    expect(reads).toBe(2);
+    expect(sync.mock.calls[1][0].trackCount).toBe(2);
+    rerender(pane(sync.mock.calls[1][0].account));
+    expect(screen.queryByRole('button', { name: '去验证' })).toBeNull();
   });
 
   it('KuGou 34175 waits for account selection and confirms only the chosen identity', async () => {

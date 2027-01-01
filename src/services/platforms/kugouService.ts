@@ -378,7 +378,7 @@ function songRows(data: unknown): Record<string, unknown>[] {
   if (Array.isArray(data)) return data.filter(item => item && typeof item === 'object');
   if (!data || typeof data !== 'object') return [];
   const object = data as Record<string, unknown>;
-  for (const key of ['data', 'info', 'lists', 'list', 'files', 'songs', 'songlist', 'song_list', 'file_list']) {
+  for (const key of ['data', 'info', 'lists', 'list', 'files', 'songs', 'songlist', 'song_list', 'file_list', 'items']) {
     const rows = songRows(object[key]);
     if (rows.length) return rows;
   }
@@ -420,6 +420,21 @@ function cloudErrorCode(response: CloudListResponse | null) {
   return Number(response?.error_code ?? response?.errcode ?? 0);
 }
 
+// This is a short-lived handle for the provider's own verification page.
+// Never place it on PlatformAccount, which is serialized and may be exported.
+let pendingVerification: { uid: string; connectedAt: number; event: string; expires: number } | undefined;
+
+export function clearKuGouVerification() {
+  pendingVerification = undefined;
+}
+
+export function pendingKuGouVerification(account: PlatformAccount) {
+  if (pendingVerification && pendingVerification.expires <= Date.now()) clearKuGouVerification();
+  return pendingVerification && account.platform === 'kugou' &&
+    pendingVerification.uid === account.uid && pendingVerification.connectedAt === account.connectedAt
+    ? pendingVerification.event : undefined;
+}
+
 // Keep the challenge tied to the request that received it. Its handle is
 // short-lived and must never reach UI text, persistent state or logs.
 class KuGouListChallenge extends Error {
@@ -432,6 +447,11 @@ class KuGouListChallenge extends Error {
 
   async describe(account: PlatformAccount, requester: HttpRequester) {
     if (!this.#event) return this.stage + '，未提供验证入口';
+    if (/^[a-z0-9]{1,16}_[a-z0-9]{1,16}_event_[a-z0-9_-]{8,128}$/i.test(this.#event)) {
+      pendingVerification = {
+        uid: account.uid, connectedAt: account.connectedAt, event: this.#event, expires: Date.now() + 300_000,
+      };
+    }
     const creds = inspectKuGouCredentials(account);
     const reply = await kugouGatewayRequest<{
       status?: number; data?: { v_type?: number; url?: unknown; txappid?: unknown };
@@ -552,8 +572,13 @@ export async function getKuGouUserPlaylists(
 
     const rawCover = String(pl.pic || pl.img || pl.cover || pl.list_pic || '').trim();
     const coverUrl = rawCover ? toHttps(rawCover.replace('{size}', '400')) : '';
-    const trackCount =
-      Number(pl.count ?? pl.total ?? pl.file_count ?? pl.song_count ?? 0) || 0;
+    const count = pl.count ?? pl.total ?? pl.file_count ?? pl.song_count;
+    // A zero-length default folder is still listed by the cloud directory.
+    // Missing counts are not evidence of an empty folder.
+    const emptyDefault = Number(pl.is_def) === 1 || (listid === '1' && name === '默认收藏');
+    if (emptyDefault && (count === 0 || String(count) === '0') &&
+        ![pl.total, pl.file_count, pl.song_count].some(n => Number(n) > 0)) continue;
+    const trackCount = Number(count ?? 0) || 0;
     const isFav = Number(pl.is_def) === 2 || listid === '2' || name === '我喜欢' || name.includes('我喜欢');
 
     summaries.push({
@@ -614,7 +639,7 @@ export async function fetchKuGouPlaylistCard(
       if (!result || code || Number(result.status) === 0) {
         throw new Error('酷狗歌单详情请求失败（' + (code || '无错误码') + '）');
       }
-      const rows = songRows(result.data);
+      const rows = songRows(result);
       const expected = Number(result.data?.total || result.data?.count || metaHint?.trackCount || 0);
       if (!rows.length) {
         if (page && expected > rawSongs.length) throw new Error('酷狗歌单分页未返回');
@@ -648,7 +673,7 @@ export async function fetchKuGouPlaylistCard(
     let path = '/v4/get_list_all_file_v3';
     for (let page = 1; page <= 25; page++) {
       let response = await readPage(path, page);
-      const emptyPage = Number(response?.status) !== 0 && !cloudErrorCode(response) && !songRows(response?.data).length;
+      const emptyPage = Number(response?.status) !== 0 && !cloudErrorCode(response) && !songRows(response).length;
       // When the directory itself was unavailable, the default list has no
       // trustworthy count. An empty v3 result can still have a legacy copy.
       const tryLegacy = !gcid && (metaHint?.trackCount || (metaHint && listid === '2'));
@@ -663,7 +688,7 @@ export async function fetchKuGouPlaylistCard(
         throw new Error('酷狗歌单详情请求失败（' + (code || '无错误码') + '）');
       }
       const data = response?.data;
-      const rows = songRows(data);
+      const rows = songRows(response);
       if (!rows.length) {
         if (page > 1) throw new Error('酷狗歌单分页未返回');
         break;
@@ -733,6 +758,7 @@ export async function syncKuGouAccount(
   account: PlatformAccount,
   requester: HttpRequester = httpRequest,
 ): Promise<PlatformSyncResult> {
+  clearKuGouVerification();
   let warning = '';
   const summaries = await getKuGouUserPlaylists(account, requester).catch(async (err: unknown) => {
     if (err instanceof KuGouListChallenge) {
@@ -759,11 +785,27 @@ export async function syncKuGouAccount(
   const pending: string[] = [];
   let challenge: KuGouListChallenge | undefined;
   let challengeDetail = '';
+  const shortfalls: string[] = [];
   for (let i = 0; i < summaries.length; i += 4) {
-    const batch = await Promise.allSettled(summaries.slice(i, i + 4).map(sheet =>
-      fetchKuGouPlaylistCard(sheet.id, account, requester, {
-        name: sheet.name, coverUrl: sheet.coverUrl, globalCollectionId: sheet.globalCollectionId, trackCount: sheet.trackCount,
-      })));
+    const batch = await Promise.allSettled(summaries.slice(i, i + 4).map(async sheet => {
+      const meta = { name: sheet.name, coverUrl: sheet.coverUrl, trackCount: sheet.trackCount };
+      const card = await fetchKuGouPlaylistCard(sheet.id, account, requester, {
+        ...meta, globalCollectionId: sheet.globalCollectionId,
+      });
+      // A successful collection response can be a shorter view than the
+      // account's saved list. Compare complete lists, never append by position.
+      // Explicit errors and challenges above must never trigger a second route.
+      if (sheet.globalCollectionId && /^\d+$/.test(sheet.id) && card.tracks.length < sheet.trackCount) {
+        try {
+          const saved = await fetchKuGouPlaylistCard(sheet.id, account, requester, meta);
+          if (saved.tracks.length > card.tracks.length) return { card: saved };
+        } catch (error) {
+          if (error instanceof KuGouListChallenge) return { card, challenge: error };
+          // Keep the usable collection. Report its actual size below.
+        }
+      }
+      return { card };
+    }));
     for (const [index, item] of batch.entries()) {
       if (item.status === 'rejected' && item.reason instanceof Error) {
         if (item.reason instanceof KuGouListChallenge) {
@@ -773,7 +815,22 @@ export async function syncKuGouAccount(
         if (item.reason.message.startsWith('酷狗歌单详情')) issues.add(item.reason.message);
         if (item.reason.message === DETAIL_REJECTED) warning = DETAIL_REJECTED + '，未覆盖无法读取的歌单';
       }
-      if (item.status === 'fulfilled' && item.value.tracks.length) playlists.push(item.value);
+      const sheet = summaries[i + index];
+      if (item.status === 'fulfilled') {
+        const { card, challenge: blocked } = item.value;
+        if (blocked) {
+          challenge ??= blocked;
+          pending.push(sheet.name.slice(0, 32));
+        }
+        playlists.push(card);
+        if (card.tracks.length < sheet.trackCount) {
+          shortfalls.push('「' + sheet.name.slice(0, 16) + '」' + card.tracks.length + '/' + sheet.trackCount + ' 首');
+        }
+      } else if (!(item.reason instanceof KuGouListChallenge)) {
+        const code = item.reason instanceof Error && /^酷狗歌单详情请求失败（\d+）$/.test(item.reason.message)
+          ? item.reason.message.slice('酷狗歌单详情请求失败'.length) : '';
+        shortfalls.push('「' + sheet.name.slice(0, 16) + '」未读取到曲目' + code);
+      }
     }
     if (challenge) {
       challengeDetail = await challenge.describe(account, requester);
@@ -797,7 +854,7 @@ export async function syncKuGouAccount(
     throw new Error(warning || summary + '，' + ([...issues].join('，') || '曲目详情为空'));
   }
 
-  if (!warning && playlists.length < summaries.length) warning = '部分歌单为空或详情不可用';
+  if (!warning && shortfalls.length) warning = '部分歌曲未同步。' + shortfalls.slice(0, 3).join('，');
   // A verification challenge ends this sync. Do not issue even a profile refresh.
   const profileAcc = pending.length ? account : await getKuGouUserProfile(account, requester).catch(() => account);
   const albums = buildAlbumsFromPlaylists(playlists, 'kugou', 80);
@@ -818,6 +875,7 @@ export async function syncKuGouAccount(
       canPlayFormalTracks: true,
       lastSyncedAt: Date.now(),
       syncedPlaylistCount: playlists.length,
+      syncedPlaylistEntryCount: playlists.reduce((count, p) => count + p.tracks.length, 0),
       syncedTrackCount: uniqueIds.size,
     },
     playlists,

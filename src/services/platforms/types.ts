@@ -67,6 +67,7 @@ export interface PlatformAccount {
   syncWarning?: string;
   syncedPlaylistCount?: number;
   syncedTrackCount?: number;
+  syncedPlaylistEntryCount?: number;
   visible: boolean;
 }
 

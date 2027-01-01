@@ -245,11 +245,12 @@ export function mapRawKuGouSongToTrack(
   fallbackAlbum: string,
   fallbackCover: string,
 ): Track | null {
+  const audio = raw.audio_info && typeof raw.audio_info === 'object' ? raw.audio_info as Record<string, unknown> : {};
   const hash = String(
-    raw.FileHash || raw.hash || raw.file_hash || raw.filehash || raw.HQFileHash || raw.SQFileHash || '',
+    raw.FileHash || raw.hash || raw.file_hash || raw.filehash || raw.HQFileHash || raw.SQFileHash || audio.hash_128 || audio.hash || '',
   ).trim();
   const audioId = String(
-    raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.mixsong_id || raw.audioid || raw.Audioid || '',
+    raw.ID || raw.audio_id || raw.album_audio_id || raw.mixsongid || raw.mixsong_id || raw.audioid || raw.Audioid || audio.audio_id || audio.mixsongid || '',
   ).trim();
   const albumId = String(raw.AlbumID || raw.album_id || raw.albumid || '').trim();
 
@@ -260,7 +261,7 @@ export function mapRawKuGouSongToTrack(
     raw.SingerName ||
       raw.singername || raw.singer_name ||
       raw.author_name ||
-      raw.singer ||
+      raw.singer || audio.author_name || audio.singername ||
       singerInfo
         .map((s) => s?.name || s?.singername || s?.author_name)
         .filter(Boolean)
@@ -269,7 +270,8 @@ export function mapRawKuGouSongToTrack(
   ).trim();
 
   const rawName = String(
-    raw.SongName || raw.songname || raw.song_name || raw.songName || raw.name || raw.file_name || raw.filename || raw.fileName || '',
+    raw.SongName || raw.songname || raw.song_name || raw.songName || raw.name || raw.file_name || raw.filename || raw.fileName ||
+      raw.audio_name || raw.ori_audio_name || audio.songname || audio.filename || audio.name || '',
   )
     .replace(/\.(mp3|flac|m4a|ape|wav)$/i, '')
     .trim();
@@ -302,7 +304,7 @@ export function mapRawKuGouSongToTrack(
       raw.Pic ||
       raw.cover ||
       raw.album_img ||
-      raw.imgUrl ||
+      raw.imgUrl || audio.img ||
       albumInfo.sizable_cover ||
       albumInfo.imgurl ||
       albumInfo.cover ||
@@ -313,7 +315,7 @@ export function mapRawKuGouSongToTrack(
     : fallbackCover;
 
   const rawDur = Number(
-    raw.Duration ?? raw.duration ?? raw.TimeLength ?? raw.timelen ?? 0,
+    raw.Duration ?? raw.duration ?? raw.TimeLength ?? raw.timelen ?? raw.timelength ?? audio.timelength ?? audio.duration ?? 0,
   ) || 0;
   const duration = rawDur > 10_000 ? Math.round(rawDur / 1000) : Math.max(0, Math.round(rawDur));
 

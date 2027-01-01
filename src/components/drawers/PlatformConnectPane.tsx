@@ -24,7 +24,7 @@ import {
   type PlatformSyncResult,
   type QrSession,
 } from '../../services/platforms';
-import { KUGOU_CATALOG_UNAVAILABLE, KUGOU_SYNC_REAUTH, KUGOU_VERIFICATION_REQUIRED } from '../../services/platforms/kugouService';
+import { KUGOU_CATALOG_UNAVAILABLE, KUGOU_SYNC_REAUTH, KUGOU_VERIFICATION_REQUIRED, pendingKuGouVerification } from '../../services/platforms/kugouService';
 import { KuGouSmsSelectionRequired, type KuGouSmsChoice } from '../../services/platforms/kugouSmsAuth';
 
 type ConnectMode = 'web' | 'sms' | 'cookie' | 'uid' | 'qr';
@@ -390,11 +390,21 @@ export function PlatformConnectPane({
     }
   };
 
-  const handleSyncNow = async () => {
+  const handleSyncNow = async (verify = false) => {
     if (!account || busy) return;
     setBusy(true);
-    setErrorMsg(null);
     try {
+      if (verify) {
+        const eventId = pendingKuGouVerification(account);
+        if (!eventId) {
+          setErrorMsg(KUGOU_VERIFICATION_REQUIRED + '。验证已过期，请点「同步数据」获取新请求。');
+          return;
+        }
+        // Closing or completing the page alone never grants access. Only a
+        // fresh successful response from KuGou can clear the warning.
+        if (!await audioEngine.openKuGouVerification(eventId)) return;
+      }
+      setErrorMsg(null);
       const result = await syncPlatformAccount(account);
       onAccountSynced(result);
     } catch (err) {
@@ -552,6 +562,7 @@ export function PlatformConnectPane({
   if (account && !renewing) {
     const reason = errorMsg || account.syncWarning || '';
     const verification = platform === 'kugou' && reason.startsWith(KUGOU_VERIFICATION_REQUIRED);
+    const canVerify = verification && !!pendingKuGouVerification(account);
     const catalogUnavailable = platform === 'kugou' && reason.startsWith(KUGOU_CATALOG_UNAVAILABLE);
     const needsGrant = platform === 'kugou' && (reason.startsWith(KUGOU_SYNC_REAUTH) ||
       reason.startsWith('酷狗歌单详情请求失败（20017）'));
@@ -648,8 +659,10 @@ export function PlatformConnectPane({
               <p className="mt-0.5 text-[11px] text-white/55">
                 {meta.name} · UID {account.uid}
                 {account.syncedPlaylistCount
-                  ? ` · ${account.syncedPlaylistCount} 歌单 / ${account.syncedTrackCount ?? 0} 首`
+                  ? ` · ${account.syncedPlaylistCount} 歌单 / ${account.syncedPlaylistEntryCount ?? account.syncedTrackCount ?? 0} 首`
                   : ''}
+                {account.syncedPlaylistEntryCount != null && account.syncedTrackCount != null &&
+                  account.syncedPlaylistEntryCount > account.syncedTrackCount && `（去重后 ${account.syncedTrackCount} 首）`}
               </p>
               {account.statusReason && (
                 <p className="mt-1 text-[10.5px] text-amber-200/85">
@@ -665,6 +678,12 @@ export function PlatformConnectPane({
                   导入歌单链接
                 </button>
               )}
+              {canVerify && (
+                <button type="button" disabled={busy} onClick={() => void handleSyncNow(true)}
+                  className="inline-flex h-8.5 items-center rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115]">
+                  去验证
+                </button>
+              )}
               {needsGrant || catalogUnavailable || verification ? (
                 <button type="button" disabled={busy}
                   onClick={() => {
@@ -674,7 +693,7 @@ export function PlatformConnectPane({
                     setRenewalReason(reason);
                     setRenewingUid(account.uid);
                   }}
-                  className="inline-flex h-8.5 items-center rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115]">
+                  className={`inline-flex h-8.5 items-center rounded-full px-3.5 text-[11.5px] font-semibold ${canVerify ? 'apple-glass-pill text-white/90' : 'bg-white text-[#111115]'}`}>
                   {verification || catalogUnavailable ? '更换登录方式' : '重新授权'}
                 </button>
               ) : (authStatus === 'expired' || authStatus === 'partial') && (
@@ -729,7 +748,9 @@ export function PlatformConnectPane({
 
         {account.syncWarning && !errorMsg && (
           <p role="status" className="text-[11.5px] leading-relaxed text-amber-100">
-            {verification && account.syncedTrackCount && !account.syncWarning.includes('待验证')
+            {canVerify ? account.syncWarning.replace('完成后点「同步数据」。', '点「去验证」打开酷狗安全验证页。')
+              : verification && account.syncWarning.includes('待验证') ? account.syncWarning.replace('完成后点「同步数据」。', '点「同步数据」重新检查。')
+              : verification && account.syncedTrackCount && !account.syncWarning.includes('待验证')
               ? '部分歌单需要酷狗验证（20028）。已同步的歌曲可以继续使用。'
               : account.syncWarning}
           </p>

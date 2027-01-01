@@ -764,6 +764,14 @@ export class AudioEngine {
     }
   }
 
+  async openKuGouVerification(eventId: string): Promise<boolean> {
+    if (!this.checkNative() || !this.vinylAudio.openKuGouVerification) {
+      throw new Error('请在 Android 客户端内完成酷狗验证');
+    }
+    const result = await this.vinylAudio.openKuGouVerification({ eventId });
+    return result.retry === true;
+  }
+
   async openPlatformWebLogin(platform: 'netease' | 'qq' | 'kugou'): Promise<string> {
     if (
       this.checkNative() &&

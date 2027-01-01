@@ -154,6 +154,9 @@ export function normalizePlatformAccount(
     account.syncedPlaylistCount = syncedPlaylistCount;
   }
 
+  if (isFiniteNonNegativeNumber(raw.syncedPlaylistEntryCount)) {
+    account.syncedPlaylistEntryCount = raw.syncedPlaylistEntryCount;
+  }
   const syncedTrackCount = raw.syncedTrackCount;
   if (syncedTrackCount !== undefined) {
     if (!isFiniteNonNegativeNumber(syncedTrackCount)) return null;
