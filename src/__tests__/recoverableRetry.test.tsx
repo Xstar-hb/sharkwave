@@ -7,6 +7,7 @@ import { PluginManager } from '../plugins/pluginManager';
 import type { ResolvedMediaSource } from '../plugins/pluginSandbox';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { usePlayerStore } from '../store/usePlayerStore';
+import * as netease from '../services/platforms/neteaseService';
 import * as platforms from '../services/platforms';
 import * as onlineLx from '../services/platforms/crossPlatformRescue';
 import type { Track } from '../types/music';
@@ -98,6 +99,32 @@ describe('recoverable stream error retry (real event order)', () => {
     expect(audioEngine.loadAndPlay).toHaveBeenCalledWith(original, expect.objectContaining(alternate));
     expect(usePlayerStore.getState().queue).toEqual([original]);
     expect(usePlayerStore.getState().statusMessage).toContain('LX 在线音源');
+  });
+
+  it.each([
+    ['netease:2659565914', 'vip', 'VIP 歌曲，请先登录网易云'],
+    ['netease:186016', 'unavailable', '网易云暂时无法播放这个版本'],
+  ] as const)('shows a brief catalog-based notice after full playback fails for %s', async (id, reason, expected) => {
+    let ended: (() => void) | undefined;
+    vi.spyOn(audioEngine, 'onEnded').mockImplementation(cb => {
+      ended = cb;
+      return () => { ended = undefined; };
+    });
+    const song = { ...PLUGIN_TRACK, id, platform: 'netease' as const };
+    vi.spyOn(platforms, 'resolveDirectPlatformTrack').mockImplementation(async (_t, _a, _q, _r, lookup) => {
+      lookup?.onIssue?.('preview');
+      return { url: 'https://example.invalid/preview', isTrial: true };
+    });
+    vi.spyOn(netease, 'neteaseCatalogIssue').mockResolvedValue(reason);
+    vi.spyOn(onlineLx, 'rescueTrackAcrossPlatforms').mockResolvedValue(null);
+    vi.spyOn(PluginManager.prototype, 'resolveMediaSourceWithFallback').mockResolvedValue(null);
+    vi.spyOn(PluginManager.prototype, 'rescueTrack').mockResolvedValue(null);
+    usePlayerStore.setState({ currentTrack: song, queue: [song], queueIndex: 0, playMode: 'sequence' });
+    render(<App />);
+    await act(async () => { ended?.(); await flush(); });
+    expect(netease.neteaseCatalogIssue).toHaveBeenCalledWith(id);
+    expect(usePlayerStore.getState().statusMessage).toBe(expected);
+    expect(audioEngine.loadAndPlay).not.toHaveBeenCalled();
   });
 
   it('re-resolves the current track once and resumes real progress when stateChange(false) precedes the error', async () => {

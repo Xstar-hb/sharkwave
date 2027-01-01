@@ -210,7 +210,10 @@ export async function pollNeteaseQr(
     return {
       status: 'confirmed',
       message: `已连接 ${account.nickname}`,
-      account: { ...account, loginMethod: 'qr' },
+      account: {
+        ...account, loginMethod: 'qr', authStatus: 'authenticated',
+        canReadPlaylists: true, canPlayFormalTracks: true, playbackKeyReady: true,
+      },
     };
   }
   return { status: 'waiting', message: res.data?.message || '等待扫码...' };
@@ -409,6 +412,29 @@ const NETEASE_QUALITY_MAP: Record<AudioQuality, string> = {
   standard: 'higher',
   low: 'standard',
 };
+
+// Ask for metadata only when a failed player response did not explain the restriction.
+// A public listing cannot prove a user's membership or why a particular release is unavailable.
+export async function neteaseCatalogIssue(
+  trackId: string,
+  requester: HttpRequester = httpRequest,
+): Promise<PlaybackIssue | undefined> {
+  const id = trackId.replace(/^netease:/, '');
+  if (!/^\d+$/.test(id)) return;
+  const response = await requester<{
+    privileges?: { id: number; st?: number; fee?: number }[];
+  }>({
+    url: 'https://music.163.com/api/v3/song/detail',
+    params: { c: JSON.stringify([{ id: Number(id) }]) },
+    method: 'GET',
+    responseType: 'json',
+    timeout: 1500,
+  }).catch(() => null);
+  if (response?.status !== 200 || !Array.isArray(response.data?.privileges)) return;
+  const privilege = response.data.privileges.find(item => String(item?.id) === id);
+  if (privilege?.st === -200) return 'unavailable';
+  if (privilege?.fee === 1) return 'vip';
+}
 
 interface SongResponse {
   code?: number;
@@ -648,6 +674,7 @@ export async function searchNeteaseTracks(
       id?: number;
       name?: string;
       dt?: number;
+      alia?: string[];
       ar?: Array<{ name?: string }>;
       al?: { id?: number; name?: string; picUrl?: string };
     }> };
@@ -679,6 +706,6 @@ export async function searchNeteaseTracks(
       duration: typeof s.dt === 'number' && s.dt > 0 ? Math.round(s.dt / 1000) : 0,
       platform: 'netease' as const,
       dominantColor: pickColorForSeed(`netease:${s.al?.id || s.id}`),
-      rawPluginItem: { id: s.id, albumId: s.al?.id },
+      rawPluginItem: { id: s.id, albumId: s.al?.id, alia: s.alia },
     }));
 }

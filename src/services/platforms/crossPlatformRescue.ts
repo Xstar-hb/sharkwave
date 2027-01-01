@@ -97,6 +97,25 @@ export function scoreTrackMatch(target: Track, candidate: Track): number {
   );
 }
 
+function matchesCatalogCredit(track: Track, candidate: Track): boolean {
+  if (isSameRecording(track, candidate)) return true;
+  if (candidate.platform !== 'netease' || !(track.duration > 0 && candidate.duration > 0)) return false;
+
+  // Only try the exact subtitle supplied by the catalog. Never strip arbitrary version
+  // markers (e.g. Live or instrumental) or relax the duration and artist checks.
+  const raw = candidate.rawPluginItem as { alia?: unknown } | undefined;
+  const titles = [candidate.title];
+  if (Array.isArray(raw?.alia)) {
+    for (const alias of raw.alia) {
+      if (typeof alias === 'string' && alias.trim()) titles.push(`${candidate.title} (${alias})`);
+    }
+  }
+  const artists = [candidate.artist];
+  const credit = candidate.artist.match(/^[^/,&、;；()（）]+[（(]([^/,&、;；()（）]+)[）)]$/u);
+  if (credit) artists.push(credit[1]);
+  return titles.some(title => artists.some(artist => isSameRecording(track, { ...candidate, title, artist })));
+}
+
 async function resolveCandidateUrl(
   candidate: Track,
   cookie: string,
@@ -197,7 +216,7 @@ export async function rescueTrackAcrossPlatforms(
     send(EVENT_NAMES.inited, { sources: { [code]: { actions: ['musicUrl'] } } });
     for (const candidate of candidates.slice(0, 6)) {
       if (!available()) break;
-      if (candidate.platform !== platform || !isSameRecording(track, candidate)) continue;
+      if (candidate.platform !== platform || !matchesCatalogCredit(track, candidate)) continue;
       const type = lxQualities[quality];
       if (!protocol.supports(code, type)) break;
       const result = await withResolveBudget(async () => protocol.dispatch({

@@ -1,6 +1,6 @@
 import type { PlatformAccount } from './types';
 
-export type PlaybackIssue = 'login' | 'copyright' | 'purchase' | 'vip' | 'preview' | 'network' | 'timeout' | 'disabled';
+export type PlaybackIssue = 'unavailable' | 'login' | 'copyright' | 'purchase' | 'vip' | 'preview' | 'network' | 'timeout' | 'disabled';
 
 export function playbackNotice(issue?: PlaybackIssue, account?: PlatformAccount): string {
   switch (issue) {
@@ -8,6 +8,7 @@ export function playbackNotice(issue?: PlaybackIssue, account?: PlatformAccount)
     case 'network': return '连接失败，请检查网络';
     case 'timeout': return '连接超时，请重试';
     case 'login': return '请重新登录网易云';
+    case 'unavailable': return '网易云暂时无法播放这个版本';
     case 'copyright': return '网易云提示这首歌暂无版权';
     case 'purchase': return '网易云提示这首歌需单独购买';
     case 'vip':

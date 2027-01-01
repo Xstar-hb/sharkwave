@@ -62,6 +62,7 @@ import {
 import { RecoverableRetryGuard, isRecoverablePlaybackError, isNativeRecoveryMessage, isNativeStallMessage } from './plugins/recoverablePlayback';
 import { ResolveCancelledError, withResolveBudget } from './plugins/pluginManager';
 import { resolveLocalLx } from './plugins/localLxSource';
+import { neteaseCatalogIssue } from './services/platforms/neteaseService';
 import { playbackNotice, type PlaybackIssue } from './services/platforms/playbackNotice';
 import { isFullStream, streamExpiry } from './plugins/streamAvailability';
 import type { ResolvedMediaSource } from './plugins/pluginSandbox';
@@ -891,19 +892,21 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         resumeIfNeeded();
       };
 
-      let issue: PlaybackIssue | undefined = sourceEnabled(track.platform) ? undefined : 'disabled';
+      const feedback: { issue?: PlaybackIssue } = {
+        issue: sourceEnabled(track.platform) ? undefined : 'disabled',
+      };
       const directLookup = async (timeoutMs: number) => {
         const attempt = new AbortController();
         try {
           return await withResolveBudget(
             () => resolveDirectPlatformTrack(track, accounts, quality, undefined, {
               signal: attempt.signal,
-              onIssue: reason => { issue = reason; },
+              onIssue: reason => { feedback.issue = reason; },
             }),
             { timeoutMs, signal },
           );
         } catch (err) {
-          if (err instanceof ResolveCancelledError && !signal.aborted) issue ??= 'timeout';
+          if (err instanceof ResolveCancelledError && !signal.aborted) feedback.issue ??= 'timeout';
           return null;
         } finally {
           attempt.abort();
@@ -972,8 +975,16 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           return;
         }
       }
+      if (track.platform === 'netease' && sourceEnabled(track.platform) &&
+          (!feedback.issue || feedback.issue === 'preview') && remainingMs() > 1) {
+        const catalog = await withResolveBudget(() => neteaseCatalogIssue(track.id), {
+          timeoutMs: Math.min(1500, remainingMs()), signal,
+        }).catch(() => undefined);
+        if (!stillCurrent(accountKey)) return;
+        feedback.issue = catalog ?? feedback.issue;
+      }
       resolveAbortRef.current = null;
-      reportUnavailableTrack(track, issue);
+      reportUnavailableTrack(track, feedback.issue);
     },
     [
       reportUnavailableTrack,

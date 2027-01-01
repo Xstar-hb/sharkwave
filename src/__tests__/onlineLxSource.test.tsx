@@ -78,6 +78,23 @@ describe('built-in online LX', () => {
       .toBe(true);
   });
 
+  it('accepts the catalog subtitle and credited stage name only for the same recording', async () => {
+    const original = { ...track, title: '天亮以前说再见 (雪花多舍不得冬天)', artist: '四熹丸子', duration: 233 };
+    const hit = { id: 2659565914, name: '天亮以前说再见', alia: ['雪花多舍不得冬天'],
+      ar: [{ name: '徐化文（四熹丸子）' }], dt: 233296 };
+    const lookup = async (row: typeof hit) => {
+      const { requester } = mockHttp(config => config.url.includes('/cloudsearch/')
+        ? reply({ result: { songs: [row] } })
+        : reply({ data: [{ url: 'https://m7.music.126.net/fixture.mp3' }] }));
+      return rescueTrackAcrossPlatforms(original, { netease: account('netease') }, 'high', requester);
+    };
+    expect(await lookup(hit)).toMatchObject({ matchedPlatform: 'netease' });
+    expect(await lookup({ ...hit, name: hit.name + ' (Live)' })).toBeNull();
+    expect(await lookup({ ...hit, alia: [] })).toBeNull();
+    expect(await lookup({ ...hit, dt: 290000 })).toBeNull();
+    expect(await lookup({ ...hit, ar: [{ name: '另一位歌手' }] })).toBeNull();
+  });
+
   it('uses NetEase account requests without the address override and stops on authorization denial', async () => {
     const search = reply({ result: { songs: [{ id: 12345, name: track.title, dt: 180000, ar: [{ name: track.artist }] }] } });
     const { request, requester } = mockHttp(config => config.url.includes('/cloudsearch/')

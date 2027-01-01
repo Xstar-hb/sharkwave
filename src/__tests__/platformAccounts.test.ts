@@ -10,6 +10,7 @@ import {
   fetchPublicChart,
   createNeteaseQr,
   fetchNeteaseSongUrl,
+  neteaseCatalogIssue,
   pollNeteaseQr,
   syncNeteaseAccount,
 } from '../services/platforms/neteaseService';
@@ -103,6 +104,7 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
     expect(poll.account?.nickname).toBe('星稀_XStar');
     expect(poll.account?.avatarUrl).toBe('https://p1.music.126.net/avatar.jpg');
     expect(poll.account?.vip).toBe(true);
+    expect(poll.account).toMatchObject({ authStatus: 'authenticated', canPlayFormalTracks: true });
     expect(poll.account?.cookie).toContain('MUSIC_U=secret_token_val');
   });
 
@@ -264,6 +266,20 @@ describe('platform account sync (NetEase / QQ / KuGou)', () => {
     expect(playbackNotice('vip', account)).toBe('VIP 歌曲，网易云暂未提供完整版');
     expect(playbackNotice('vip', { ...account, loginMethod: 'uid' })).toContain('请先登录');
     expect(playbackNotice(undefined, account)).not.toMatch(/VIP|版权/);
+  });
+
+  it('distinguishes the two catalog statuses by exact ID without inferring a rights cause', async () => {
+    const request: HttpRequester = vi.fn(async () => ({
+      status: 200, headers: {}, data: { privileges: [
+        { id: 2659565914, fee: 1, st: 0 },
+        { id: 186016, fee: 0, st: -200 },
+      ] } as never,
+    }));
+    expect(await neteaseCatalogIssue('netease:2659565914', request)).toBe('vip');
+    const unavailable = await neteaseCatalogIssue('netease:186016', request);
+    expect(unavailable).toBe('unavailable');
+    expect(playbackNotice(unavailable)).not.toMatch(/版权|VIP/);
+    expect(await neteaseCatalogIssue('netease:42', request)).toBeUndefined();
   });
 
   it('stops the lookup when the current song changes', async () => {
