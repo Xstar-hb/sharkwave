@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import {
+  createWaterMotion,
   hexToRgb,
   renderWaterCausticFrame,
   shiftHueColor,
@@ -14,15 +15,14 @@ interface FluidRippleBackdropProps {
   backdropStyle?: StageBackdropStyle;
 }
 
-const CAUSTIC_WIDTH = 240;
-const CAUSTIC_HEIGHT = 135;
-const CAUSTIC_FRAME_INTERVAL_MS = 1000 / 24;
+const CAUSTIC_WIDTH = 320;
+const CAUSTIC_HEIGHT = 180;
 
 /**
- * Apple Music-inspired dynamic ambient fluid backdrop & flowing fluid-mist ripple mode:
+ * Apple Music-inspired dynamic ambient fluid backdrop & album-tinted liquid silk:
  * - 'ambient': dual rotating blurred 96px cover meshes + soft harmonic aurora orbs (no mix-blend-screen FBO).
- * - 'ripple': single low-res GPU-upscaled canvas rendering organic billowing album-colored fluid plumes
- *   at ~24fps with zero CSS blur rings, eliminating Android WebView Skia tile clipping & dock flicker.
+ * - 'ripple': single low-res GPU-upscaled canvas rendering softly lit fabric folds
+ *   interpolated at display cadence without large blur layers.
  */
 export function FluidRippleBackdrop({
   dominantColor,
@@ -32,7 +32,6 @@ export function FluidRippleBackdrop({
 }: FluidRippleBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const elapsedRef = useRef(0);
-  const lastFrameTsRef = useRef<number | null>(null);
 
   const base = hexToRgb(dominantColor);
   const warmAccent = shiftHueColor(base, 26, 0.14);
@@ -56,42 +55,24 @@ export function FluidRippleBackdrop({
     }
     if (!ctx) return;
 
-    // Render an immediate static frame on mount, color change, or pause
-    renderWaterCausticFrame(ctx, CAUSTIC_WIDTH, CAUSTIC_HEIGHT, elapsedRef.current, dominantColor);
-
     if (!isPlaying) {
-      lastFrameTsRef.current = null;
+      renderWaterCausticFrame(ctx, CAUSTIC_WIDTH, CAUSTIC_HEIGHT, elapsedRef.current, dominantColor);
       return;
     }
 
-    let rafId: number | null = null;
-    lastFrameTsRef.current = null;
-
+    const present = createWaterMotion(ctx, CAUSTIC_WIDTH, CAUSTIC_HEIGHT, elapsedRef.current, dominantColor);
+    let previous: number | undefined;
+    let rafId: number;
     const tick = (now: number) => {
-      if (lastFrameTsRef.current === null) {
-        lastFrameTsRef.current = now;
+      if (previous !== undefined && now > previous) {
+        elapsedRef.current += Math.min(now - previous, 100) / 1000;
+        present(elapsedRef.current);
       }
-      const dt = now - lastFrameTsRef.current;
-      if (dt >= CAUSTIC_FRAME_INTERVAL_MS) {
-        elapsedRef.current += Math.min(dt, 120) / 1000;
-        lastFrameTsRef.current = now;
-        renderWaterCausticFrame(
-          ctx!,
-          CAUSTIC_WIDTH,
-          CAUSTIC_HEIGHT,
-          elapsedRef.current,
-          dominantColor,
-        );
-      }
+      previous = now;
       rafId = window.requestAnimationFrame(tick);
     };
-
     rafId = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-    };
+    return () => window.cancelAnimationFrame(rafId);
   }, [dominantColor, isPlaying, rippleMode]);
 
   return (
@@ -108,7 +89,7 @@ export function FluidRippleBackdrop({
     >
       {rippleMode ? (
         <div data-testid="water-ripple-layer" className="absolute inset-0">
-          {/* Low-res canvas bilinear-upscaled by GPU -> silky blurred shimmering pool caustics */}
+          {/* Low-res canvas bilinear-upscaled by GPU -> soft silk highlights */}
           <canvas
             ref={canvasRef}
             data-testid="water-ripple-canvas"
@@ -120,7 +101,7 @@ export function FluidRippleBackdrop({
               willChange: 'auto',
             }}
           />
-          {/* Subtle depth tint veil keeping typography crisp while preserving vivid flowing plumes */}
+          {/* Subtle depth tint veil keeping typography crisp while preserving satin highlights */}
           <div
             className="absolute inset-0"
             style={{

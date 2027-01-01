@@ -49,6 +49,8 @@
 | 导入后设置未刷新 | [备份逻辑](../src/lib/dataBackup.ts)、[本地存储](../src/lib/storage.ts) 和运行中状态 |
 | 滑动或封面异常 | [舞台组件](../src/components/stage)、[唱片架物理计算](../src/lib/coverFlowPhysics.ts) 与封面缓存 |
 
+流动轻纱使用 320 × 180 的纹理。两个采样场之间逐帧插值，下一组褶面按行分摊计算。播放时每次屏幕刷新都提交新画面，暂停后停止请求动画帧。Android 请求当前分辨率下的最高刷新率，实际帧率受系统调度和设备性能影响。
+
 ## 构建边界
 
 [Android 工作流](../.github/workflows/android-apk.yml) 使用 Node 22、JDK 21 和 Android SDK 34。前端测试无法证明后台服务、锁屏控制或设备实际帧率正常。正式包须保持包名和签名连续，候选与公开发布使用同一份校验过的 APK。

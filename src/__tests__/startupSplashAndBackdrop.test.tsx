@@ -237,6 +237,24 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(keepScreenSpy).toHaveBeenLastCalledWith(false);
   });
 
+  it.each([120, 144])('presents each display tick at %i Hz and stops on pause', hz => {
+    let callback: FrameRequestCallback | undefined;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(next => { callback = next; return 1; });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+    const backdrop = (playing: boolean) => (
+      <FluidRippleBackdrop dominantColor="#2c7a8c" isPlaying={playing} backdropStyle="ripple" />
+    );
+    const view = render(backdrop(true));
+    const canvas = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
+    act(() => {
+      for (let tick = 0; tick <= 52; tick++) callback!(tick * 1000 / hz);
+    });
+    expect(getCanvasCalls(canvas, 'putImageData')).toHaveLength(53);
+    expect(getCanvasCalls(canvas, 'createImageData')).toHaveLength(1);
+    view.rerender(backdrop(false));
+    expect(cancel).toHaveBeenCalledWith(1);
+  });
+
   it('FluidRippleBackdrop animates continuously in ambient mode and renders low-res caustic canvas in ripple mode', () => {
     const { rerender, container } = render(
       <FluidRippleBackdrop
@@ -283,19 +301,19 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(container.querySelectorAll('.water-ripple-ring')).toHaveLength(0);
 
     const causticCanvas = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
-    expect(causticCanvas.width).toBe(240);
-    expect(causticCanvas.height).toBe(135);
+    expect(causticCanvas.width).toBe(320);
+    expect(causticCanvas.height).toBe(180);
     expect(getCanvasSurface(causticCanvas)).toBeDefined();
     expect(getCanvasCalls(causticCanvas, 'createImageData')).toEqual([
-      expect.objectContaining({ args: [240, 135] }),
+      expect.objectContaining({ args: [320, 180] }),
     ]);
     const initialFrames = getCanvasCalls(causticCanvas, 'putImageData');
     expect(initialFrames).toHaveLength(1);
     expect(initialFrames[0].args.slice(1)).toEqual([0, 0]);
-    expect(initialFrames[0].args[0]).toMatchObject({ width: 240, height: 135 });
+    expect(initialFrames[0].args[0]).toMatchObject({ width: 320, height: 180 });
 
     const pixels = getCanvasPixels(causticCanvas);
-    expect(pixels).toHaveLength(240 * 135 * 4);
+    expect(pixels).toHaveLength(320 * 180 * 4);
     let sumR = 0;
     let sumG = 0;
     let sumB = 0;

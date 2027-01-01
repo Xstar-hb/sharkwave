@@ -752,7 +752,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     fireEvent.click(screen.getByTestId('stage-appearance-menu-btn'));
     expect(menu).toHaveAttribute('data-state', 'open');
 
-    fireEvent.click(screen.getByRole('button', { name: '专辑水波纹' }));
+    fireEvent.click(screen.getByRole('button', { name: '流动轻纱' }));
     expect(usePlayerStore.getState().stageBackdropStyle).toBe('ripple');
     expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
       'data-backdrop-style',

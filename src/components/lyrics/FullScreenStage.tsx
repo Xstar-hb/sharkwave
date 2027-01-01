@@ -749,7 +749,7 @@ export function FullScreenStage({
                       : 'text-white/58 hover:text-white/90',
                   ].join(' ')}
                 >
-                  专辑水波纹
+                  流动轻纱
                 </button>
               </div>
             </div>
