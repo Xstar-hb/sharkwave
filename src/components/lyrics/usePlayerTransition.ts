@@ -18,6 +18,7 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
   const stageRef = useRef<HTMLElement>(null);
   const origin = useRef<{ element: HTMLElement; rect: DOMRect } | null>(null);
   const closing = useRef(false);
+  const pendingExit = useRef(0);
   const running = useRef<Animation[]>([]);
   const detail = layer === 'detail';
 
@@ -123,6 +124,7 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     if (slot && motion) slot.style.visibility = 'hidden';
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(pendingExit.current);
       if (slot && motion) slot.style.visibility = '';
       if (wall) wall.style.animationPlayState = '';
       for (const animation of running.current) animation.cancel();
@@ -147,10 +149,17 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
       });
       return;
     }
-    const movement = animate(true);
-    if (!movement) return done();
+    if (!stageRef.current?.animate || prefersReducedMotion()) return done();
     closing.current = true;
-    movement.onfinish = done;
+    // After a quiet screen WebView can start an exit from the last painted
+    // timestamp and skip the entire flight. Wake the timeline before creating it.
+    pendingExit.current = requestAnimationFrame(() => {
+      pendingExit.current = requestAnimationFrame(() => {
+        const movement = animate(true);
+        if (!movement) return done();
+        movement.onfinish = done;
+      });
+    });
   }, [animate]);
 
   return { stageRef, capture, dismiss };

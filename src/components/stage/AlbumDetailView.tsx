@@ -111,7 +111,7 @@ export function AlbumDetailView({
       />
 
       {/* Minimal top-left translucent circular back button (Fig 4 style) */}
-      <header className="hud-top-pad relative z-20 flex shrink-0 items-center justify-between">
+      <header className="hud-top-pad will-change-opacity relative z-20 flex shrink-0 items-center justify-between">
         <button
           type="button"
           aria-label="返回上一页"
@@ -132,7 +132,7 @@ export function AlbumDetailView({
         <div className="relative shrink-0">
           <div
             data-album-sleeve=""
-            className="relative aspect-square overflow-hidden rounded-[6px] border border-white/14 bg-[#101218] shadow-[0_24px_60px_-10px_rgba(0,0,0,0.68)]"
+            className="relative aspect-square will-change-transform overflow-hidden rounded-[6px] border border-white/14 bg-[#101218] shadow-[0_24px_60px_-10px_rgba(0,0,0,0.68)]"
             style={{ width: 'clamp(132px, 42vh, 212px)' }}
           >
             {coverSrc ? (
@@ -155,7 +155,7 @@ export function AlbumDetailView({
         </div>
 
         {/* Right: Compact centered metadata, slim outline glass pills, airy tracklist directly over flowing backdrop */}
-        <div data-album-tracks="" className="flex min-h-0 min-w-0 min-[560px]:max-h-full w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
+        <div data-album-tracks="" className="will-change-opacity flex min-h-0 min-w-0 min-[560px]:max-h-full w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
           <div className="text-center">
             <h2 className="truncate text-[clamp(14px,2.5vh,18px)] font-semibold tracking-wide text-white/95 drop-shadow-[0_1px_10px_rgba(0,0,0,0.4)]">
               {album.title}
@@ -274,7 +274,7 @@ export function AlbumDetailView({
       </div>
 
       {/* Compact bottom-center Liquid Glass mini playback dock matching Fig 4 */}
-      <footer className="hud-bottom-pad relative z-20 flex shrink-0 justify-center pt-1">
+      <footer className="hud-bottom-pad will-change-opacity relative z-20 flex shrink-0 justify-center pt-1">
         <div
           data-player-dock=""
           onClick={onOpenStage}
