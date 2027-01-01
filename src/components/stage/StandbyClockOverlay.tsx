@@ -14,6 +14,7 @@ import { fetchCorsFreeArtworkDataUrl } from '../../lib/artworkPixels';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime } from '../../lib/platformMeta';
+import { useMusicGlow } from '../../lib/useMusicGlow';
 import { useDecodedArtwork } from '../../lib/useDecodedArtwork';
 import { paintAlbumCloudAttachment } from '../../lib/vinylCloudAttachment';
 import { usePlayerStore } from '../../store/usePlayerStore';
@@ -194,10 +195,13 @@ const LockscreenProgressRow = memo(function LockscreenProgressRow({
 const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
   artworkUrl,
   atmosphere,
+  isPlaying,
 }: {
+  isPlaying: boolean;
   artworkUrl: string;
   atmosphere: AlbumAtmosphere;
 }) {
+  const glow = useMusicGlow(isPlaying);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isPortrait, setIsPortrait] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false,
@@ -263,8 +267,9 @@ const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
   return (
     <div
       aria-hidden="true"
+      ref={glow}
       data-testid="lockscreen-cloud-bridge"
-      className="lockscreen-cloud-wrap pointer-events-none z-[8]"
+      className="lockscreen-cloud-wrap pointer-events-none z-[8] motion-safe:transition-[transform,opacity] motion-safe:duration-100"
     >
       <canvas ref={canvasRef} className="lockscreen-cloud-drift h-full w-full" />
     </div>
@@ -467,7 +472,7 @@ export function StandbyClockOverlay({
       </div>
 
       {/* Layer 2.5: Cloud-shaped album & vapour wisps clinging OVER the vinyl's overlapping grooves */}
-      <LockscreenAlbumCloudBridge artworkUrl={artworkThumb} atmosphere={atmosphere} />
+      <LockscreenAlbumCloudBridge artworkUrl={artworkThumb} atmosphere={atmosphere} isPlaying={isPlaying} />
 
       <div className="lockscreen-layout">
         <div className="relative z-30 flex shrink-0 items-center justify-between gap-4">

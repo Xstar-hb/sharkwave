@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 
+import { useMusicGlow } from '../../lib/useMusicGlow';
+
 interface AmbientBackdropProps {
+  isPlaying?: boolean;
   dominantColor: string;
 }
 
@@ -57,7 +60,8 @@ function buildGradientLayer(dominantColor: string): GradientLayer {
   };
 }
 
-export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
+export function AmbientBackdrop({ dominantColor, isPlaying = false }: AmbientBackdropProps) {
+  const glow = useMusicGlow(isPlaying);
   const [layerState, setLayerState] = useState<{
     slots: [GradientLayer, GradientLayer];
     front: 0 | 1;
@@ -84,20 +88,22 @@ export function AmbientBackdrop({ dominantColor }: AmbientBackdropProps) {
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#050507]"
     >
-      {/* Two-layer opacity cross-fade so dominantColor radial spotlight transitions smoothly over 700ms */}
-      {layerState.slots.map((layer, slotIdx) => (
-        <div
-          key={slotIdx}
-          data-testid={`ambient-spotlight-layer-${slotIdx}`}
-          className="absolute inset-0 transition-opacity duration-700 ease-out"
-          style={{
-            background: layer.spotlightBg,
-            opacity: layerState.front === slotIdx ? 1 : 0,
-            transform: 'translate3d(0, 0, 0)',
-            willChange: 'opacity',
-          }}
-        />
-      ))}
+      <div ref={glow} className="absolute inset-0 motion-safe:transition-[transform,opacity] motion-safe:duration-100">
+        {/* Two-layer opacity cross-fade so dominantColor radial spotlight transitions smoothly over 700ms */}
+        {layerState.slots.map((layer, slotIdx) => (
+          <div
+            key={slotIdx}
+            data-testid={`ambient-spotlight-layer-${slotIdx}`}
+            className="absolute inset-0 transition-opacity duration-700 ease-out"
+            style={{
+              background: layer.spotlightBg,
+              opacity: layerState.front === slotIdx ? 1 : 0,
+              transform: 'translate3d(0, 0, 0)',
+              willChange: 'opacity',
+            }}
+          />
+        ))}
+      </div>
 
       {/* Soft glossy obsidian floor separation locked to album shelf plane */}
       <div

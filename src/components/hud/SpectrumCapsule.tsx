@@ -1,5 +1,6 @@
-import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
-import { audioEngine } from '../../audio/audioEngine';
+import { memo, useEffect, useRef, type CSSProperties } from 'react';
+import { watchSpectrum } from '../../audio/spectrumMeter';
+import { useForeground } from '../../lib/useMusicGlow';
 import { usePrefersReducedMotion } from '../../lib/motionPreference';
 import { buildTopHudTabTint } from '../../lib/topHudAccent';
 
@@ -18,37 +19,19 @@ export const SpectrumCapsule = memo(function SpectrumCapsule({
 }: Props) {
   const reduced = usePrefersReducedMotion();
   const bars = useRef<HTMLSpanElement>(null);
-  const [foreground, setForeground] = useState(() => !document.hidden);
-  useEffect(() => {
-    const sync = () => setForeground(!document.hidden);
-    document.addEventListener('visibilitychange', sync);
-    return () => document.removeEventListener('visibilitychange', sync);
-  }, []);
-
+  const foreground = useForeground();
   useEffect(() => {
     const strip = bars.current;
     if (!strip || reduced || !visible || !foreground || !trackId || !playing) return;
     const nodes = Array.from(strip.children) as HTMLElement[];
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
-      try {
-        const { bands } = await audioEngine.readSpectrum(true);
-        if (stopped) return;
-        nodes.forEach((node, i) => {
-          const strength = Math.min(1, Math.max(0, (bands?.[i] ?? 0) / 100));
-          node.style.transform = bands ? 'scaleY(' + (0.09 + strength * 0.91) + ')' : '';
-        });
-      } catch {
-        // An older bridge may not support metering. Playback stays independent.
-        return;
-      }
-      if (!stopped) timer = setTimeout(tick, 42);
-    };
-    void tick();
+    const stop = watchSpectrum(bands => {
+      nodes.forEach((node, i) => {
+        const strength = Math.min(1, Math.max(0, (bands?.[i] ?? 0) / 100));
+        node.style.transform = bands ? 'scaleY(' + (0.09 + strength * 0.91) + ')' : '';
+      });
+    });
     return () => {
-      stopped = true;
-      clearTimeout(timer);
+      stop();
       nodes.forEach(node => { node.style.transform = ''; });
     };
   }, [playing, visible, trackId, foreground, reduced]);

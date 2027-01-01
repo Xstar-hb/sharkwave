@@ -1,3 +1,4 @@
+import { stageBackdrops } from '../../types/music';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -264,6 +265,7 @@ export function FullScreenStage({
       aria-label="黑胶沉浸播放器"
       data-testid="vinyl-fullscreen-stage"
       data-stage-theme={playerTheme}
+      data-stage-scene={backdropStyle}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onClick={handleBlankSpaceClick}
@@ -715,42 +717,30 @@ export function FullScreenStage({
             data-testid="stage-appearance-menu"
             data-state={appearanceMenuOpen ? 'open' : 'closed'}
             onClick={(e) => e.stopPropagation()}
-            className="apple-glass-panel apple-popover-origin-br absolute right-0 bottom-full z-40 mb-2.5 flex w-[196px] flex-col gap-1.5 rounded-[15px] p-2 text-left"
+            className="apple-glass-panel apple-popover-origin-br absolute right-0 bottom-full z-40 mb-2.5 flex max-h-[calc(100dvh-72px)] w-[210px] flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-[15px] p-2 text-left"
           >
             {/* 播放背景 */}
             <div className="flex flex-col gap-1.5">
               <span className="px-0.5 text-[10px] font-medium tracking-wider text-white/55">
-                播放背景
+                播放背景 · 随音乐律动
               </span>
               <div className="grid grid-cols-2 gap-1 rounded-[11px] bg-white/[0.06] p-0.5">
-                <button
-                  type="button"
-                  tabIndex={appearanceMenuOpen ? 0 : -1}
-                  aria-pressed={backdropStyle === 'ambient'}
-                  onClick={() => onChangeBackdropStyle?.('ambient')}
-                  className={[
-                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
-                    backdropStyle === 'ambient'
-                      ? 'apple-glass-segment-active text-white'
-                      : 'text-white/58 hover:text-white/90',
-                  ].join(' ')}
-                >
-                  流光氛围
-                </button>
-                <button
-                  type="button"
-                  tabIndex={appearanceMenuOpen ? 0 : -1}
-                  aria-pressed={backdropStyle === 'ripple'}
-                  onClick={() => onChangeBackdropStyle?.('ripple')}
-                  className={[
-                    'rounded-[9px] py-1.5 text-[11px] font-medium transition-all duration-200 active:scale-95',
-                    backdropStyle === 'ripple'
-                      ? 'apple-glass-segment-active text-white'
-                      : 'text-white/58 hover:text-white/90',
-                  ].join(' ')}
-                >
-                  流动轻纱
-                </button>
+                {stageBackdrops.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    tabIndex={appearanceMenuOpen ? 0 : -1}
+                    aria-pressed={backdropStyle === id}
+                    onClick={() => onChangeBackdropStyle?.(id)}
+                    className={[
+                      'rounded-[9px] py-1.5 text-[11px] font-medium transition-colors duration-200 active:scale-95',
+                      id === 'silk' ? 'col-span-2' : '',
+                      backdropStyle === id ? 'apple-glass-segment-active text-white' : 'text-white/65 hover:text-white/90',
+                    ].join(' ')}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
 

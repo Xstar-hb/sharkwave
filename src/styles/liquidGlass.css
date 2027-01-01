@@ -1361,3 +1361,21 @@
     inset 0 1px 0 rgba(255, 220, 182, 0.34),
     inset 0 -1px 0 rgba(196, 132, 76, 0.14);
 }
+
+/* In the silk scene the light source stays above the turntable as the label spins. */
+[data-stage-scene="silk"] [data-disc-material="vinyl"] .vinyl-rotating-gloss {
+  opacity: 0;
+}
+[data-stage-scene="silk"] [data-disc-material="vinyl"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    conic-gradient(from -18deg, transparent, #fff7 18deg, transparent 38deg,
+      transparent 177deg, #fffaed52 198deg, transparent 218deg),
+    radial-gradient(closest-side, transparent 31%, #fff3 32%, #fff2 89%, #0002 99%),
+    repeating-radial-gradient(closest-side, transparent 0 7.6%, #ffffff36 7.9% 8.45%, transparent 8.8% 10%);
+  mask-image: radial-gradient(closest-side, transparent 29%, #000 32%);
+}

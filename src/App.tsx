@@ -2644,7 +2644,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
       data-palette-open={activeTab === 'palette' ? 'true' : 'false'}
       className="relative h-full w-full overflow-hidden bg-[#050507] text-[#f5f5f7]"
     >
-      <AmbientBackdrop dominantColor={dominantColor} />
+      <AmbientBackdrop
+        dominantColor={dominantColor}
+        isPlaying={isPlaying && !splashOpen && !lyricsOpen && !detailAlbum && !standbyOpen}
+      />
 
       {!wallView && !detailAlbum && (
         <TopHudBar
@@ -2792,7 +2795,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           tracks={detailAlbumTracks}
           publishYear={detailAlbumInfo?.publishYear}
           loadingFullAlbum={albumLoadingId === detailAlbum.id}
-          obscuredByStage={lyricsOpen}
+          obscuredByStage={lyricsOpen || standbyOpen}
           dominantColor={detailCoverColor ?? detailAlbum.dominantColor}
           currentTrack={currentTrack}
           isPlaying={isPlaying}

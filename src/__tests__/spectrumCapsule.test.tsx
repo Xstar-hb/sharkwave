@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { audioEngine } from '../audio/audioEngine';
+import { AmbientBackdrop } from '../components/stage/AmbientBackdrop';
 import { SpectrumCapsule } from '../components/hud/SpectrumCapsule';
 
 afterEach(() => {
@@ -38,4 +39,24 @@ it('discards a late response after the capsule is obscured', async () => {
   rerender(<SpectrumCapsule {...props} visible={false} />);
   await act(async () => { finish({ bands: Array(16).fill(99) }); });
   expect(screen.getByTestId('spectrum-capsule').querySelector('i')?.style.transform).toBe('');
+});
+
+it('shares one spectrum read between the shelf and capsule and stops when hidden', async () => {
+  vi.useFakeTimers();
+  const read = vi.spyOn(audioEngine, 'readSpectrum').mockResolvedValue({ bands: Array(16).fill(90) });
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  render(<>
+    <AmbientBackdrop dominantColor="#cdb654" isPlaying />
+    <SpectrumCapsule color="#cdb654" trackId="local:1" playing visible />
+  </>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(read).toHaveBeenCalledTimes(1);
+  const light = screen.getByTestId('ambient-spotlight-layer-0').parentElement!;
+  expect(light.style.transform).toMatch(/^scale\(1\./);
+  expect(screen.getByTestId('spectrum-capsule').querySelector('i')?.style.transform).toContain('scaleY');
+  hidden.mockReturnValue(true);
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(light.style.transform).toBe('');
 });

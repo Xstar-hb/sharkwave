@@ -752,7 +752,7 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     fireEvent.click(screen.getByTestId('stage-appearance-menu-btn'));
     expect(menu).toHaveAttribute('data-state', 'open');
 
-    fireEvent.click(screen.getByRole('button', { name: '流动轻纱' }));
+    fireEvent.click(screen.getByRole('button', { name: '专辑水波纹' }));
     expect(usePlayerStore.getState().stageBackdropStyle).toBe('ripple');
     expect(screen.getByTestId('fluid-ripple-backdrop')).toHaveAttribute(
       'data-backdrop-style',
@@ -765,6 +765,13 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     expect(getCanvasCalls(rippleCanvas, 'createImageData')).toHaveLength(1);
     expect(getCanvasCalls(rippleCanvas, 'putImageData').length).toBeGreaterThanOrEqual(1);
     expect(getCanvasPixel(rippleCanvas, 120, 67)[3]).toBe(255);
+
+    for (const [name, id] of [['流动轻纱', 'veil'], ['柔光绸缎', 'satin'], ['液态丝绸', 'silk']]) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(usePlayerStore.getState().stageBackdropStyle).toBe(id);
+      expect(localStorage.getItem('sharkwave:stageBackdropStyle')).toBe(JSON.stringify(id));
+    }
+    fireEvent.click(screen.getByRole('button', { name: '专辑水波纹' }));
 
     fireEvent.click(screen.getByRole('button', { name: '胡桃木唱机' }));
     expect(usePlayerStore.getState().stagePlayerTheme).toBe('walnut');

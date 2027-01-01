@@ -1,3 +1,4 @@
+import { isStageBackdrop, stageBackdrops } from '../types/music';
 import { create } from 'zustand';
 import {
   DEFAULT_AUDIO_EFFECTS,
@@ -150,7 +151,7 @@ function loadInitialQuality(): AudioQuality {
 
 function loadInitialBackdropStyle(): StageBackdropStyle {
   const saved = loadJson<string>(BACKDROP_STORAGE_KEY, 'ambient');
-  return saved === 'ripple' ? 'ripple' : 'ambient';
+  return isStageBackdrop(saved) ? saved : 'ambient';
 }
 
 function loadInitialPlayerTheme(): StagePlayerTheme {
@@ -529,8 +530,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   },
   toggleStageBackdropStyle: () =>
     set((state) => {
-      const next: StageBackdropStyle =
-        state.stageBackdropStyle === 'ripple' ? 'ambient' : 'ripple';
+      const index = stageBackdrops.findIndex(item => item.id === state.stageBackdropStyle);
+      const next = stageBackdrops[(index + 1) % stageBackdrops.length].id;
       saveJson(BACKDROP_STORAGE_KEY, next);
       return { stageBackdropStyle: next };
     }),

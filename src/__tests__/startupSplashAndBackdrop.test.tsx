@@ -237,6 +237,41 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(keepScreenSpy).toHaveBeenLastCalledWith(false);
   });
 
+  it.each(['ambient', 'ripple', 'veil', 'satin', 'silk'] as const)(
+    'reacts to changing spectrum levels in %s and stops sampling while paused',
+    async backdropStyle => {
+      const read = vi.spyOn(audioEngine, 'readSpectrum');
+      let callback: FrameRequestCallback | undefined;
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation(next => { callback = next; return 1; });
+      const sample = async (strength: number) => {
+        read.mockResolvedValue({ bands: Array(16).fill(strength) });
+        const element = (playing: boolean) => (
+          <FluidRippleBackdrop dominantColor="#ab414d" isPlaying={playing} backdropStyle={backdropStyle} />
+        );
+        const view = render(element(true));
+        await act(async () => {
+          for (const time of [0, 16, 35, 55, 75]) {
+            callback!(time);
+            await Promise.resolve();
+          }
+        });
+        const canvas = view.container.querySelector('canvas');
+        const result = canvas ? getCanvasPixels(canvas).slice() :
+          view.container.querySelector('.fluid-mesh-orbit-a, .fluid-aurora-glide-a')?.parentElement?.style.transform;
+        view.rerender(element(false));
+        const calls = read.mock.calls.length;
+        callback!(105);
+        expect(read).toHaveBeenCalledTimes(calls);
+        view.unmount();
+        return result;
+      };
+      const silent = await sample(0);
+      const music = await sample(90);
+      expect(read).toHaveBeenCalledWith(true);
+      expect(music).not.toEqual(silent);
+    },
+  );
+
   it.each([120, 144])('presents each display tick at %i Hz and stops on pause', hz => {
     let callback: FrameRequestCallback | undefined;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(next => { callback = next; return 1; });
@@ -301,19 +336,19 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(container.querySelectorAll('.water-ripple-ring')).toHaveLength(0);
 
     const causticCanvas = screen.getByTestId('water-ripple-canvas') as HTMLCanvasElement;
-    expect(causticCanvas.width).toBe(320);
-    expect(causticCanvas.height).toBe(180);
+    expect(causticCanvas.width).toBe(240);
+    expect(causticCanvas.height).toBe(135);
     expect(getCanvasSurface(causticCanvas)).toBeDefined();
     expect(getCanvasCalls(causticCanvas, 'createImageData')).toEqual([
-      expect.objectContaining({ args: [320, 180] }),
+      expect.objectContaining({ args: [240, 135] }),
     ]);
     const initialFrames = getCanvasCalls(causticCanvas, 'putImageData');
     expect(initialFrames).toHaveLength(1);
     expect(initialFrames[0].args.slice(1)).toEqual([0, 0]);
-    expect(initialFrames[0].args[0]).toMatchObject({ width: 320, height: 180 });
+    expect(initialFrames[0].args[0]).toMatchObject({ width: 240, height: 135 });
 
     const pixels = getCanvasPixels(causticCanvas);
-    expect(pixels).toHaveLength(320 * 180 * 4);
+    expect(pixels).toHaveLength(240 * 135 * 4);
     let sumR = 0;
     let sumG = 0;
     let sumB = 0;

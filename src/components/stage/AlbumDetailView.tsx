@@ -103,7 +103,7 @@ export function AlbumDetailView({
         <FluidRippleBackdrop
           dominantColor={dominantColor}
           artwork={coverSrc}
-          isPlaying={true}
+          isPlaying={isPlaying}
           backdropStyle="ripple"
         />
       )}

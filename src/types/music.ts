@@ -15,7 +15,17 @@ export type PlayMode = 'sequence' | 'loop-one' | 'shuffle';
 
 export type PlaybackSource = 'album' | 'playlist';
 
-export type StageBackdropStyle = 'ambient' | 'ripple';
+export const stageBackdrops = [
+  { id: 'ambient', label: '流光氛围' },
+  { id: 'ripple', label: '专辑水波纹' },
+  { id: 'veil', label: '流动轻纱' },
+  { id: 'satin', label: '柔光绸缎' },
+  { id: 'silk', label: '液态丝绸' },
+] as const;
+export type StageBackdropStyle = typeof stageBackdrops[number]['id'];
+export function isStageBackdrop(value: unknown): value is StageBackdropStyle {
+  return stageBackdrops.some(item => item.id === value);
+}
 
 export type StagePlayerTheme = 'classic' | 'walnut';
 

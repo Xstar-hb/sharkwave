@@ -1,3 +1,4 @@
+import { isStageBackdrop } from '../types/music';
 import { AppUpdater, isNativeAndroid } from '../audio/nativeBridge';
 import { DEMO_ALBUMS } from '../data/demoLibrary';
 import { sanitizeAudioEffects } from './audioEffects';
@@ -594,7 +595,7 @@ function normalizeBackupValue(key: BackupStorageKey, value: unknown): unknown {
       }
       return value;
     case 'sharkwave:stageBackdropStyle':
-      if (value !== 'ambient' && value !== 'ripple') {
+      if (!isStageBackdrop(value)) {
         throw invalidBackupData(key, '背景样式设置无效');
       }
       return value;
@@ -855,7 +856,7 @@ function hydrateStoresFromLocalStorage(): void {
   const quality: AudioQuality =
     q === 'low' || q === 'standard' || q === 'high' || q === 'super' ? q : 'high';
   const b = loadJson<string>('sharkwave:stageBackdropStyle', 'ambient');
-  const stageBackdropStyle: StageBackdropStyle = b === 'ripple' ? 'ripple' : 'ambient';
+  const stageBackdropStyle: StageBackdropStyle = isStageBackdrop(b) ? b : 'ambient';
   const t = loadJson<string>('sharkwave_stage_player_theme_v1', 'classic');
   const stagePlayerTheme: StagePlayerTheme = t === 'walnut' ? 'walnut' : 'classic';
   const fx = loadJson<unknown>('sharkwave:audioEffects', null, isPlainRecord);

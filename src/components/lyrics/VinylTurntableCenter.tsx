@@ -265,7 +265,7 @@ export function VinylTurntableCenter({
             {/* Diagonal glossy specular light cones */}
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-[2%] rounded-full"
+              className="vinyl-rotating-gloss pointer-events-none absolute inset-[2%] rounded-full"
               style={{
                 background: isWalnut
                   ? 'conic-gradient(from 18deg, transparent 0deg, rgba(255,222,182,0.22) 28deg, transparent 68deg, transparent 182deg, rgba(255,212,164,0.18) 216deg, transparent 260deg, transparent 360deg)'

@@ -1,4 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { watchSpectrum } from '../../audio/spectrumMeter';
+import { useForeground } from '../../lib/useMusicGlow';
+import { MusicEnvelope } from '../../lib/musicEnvelope';
+import { usePrefersReducedMotion } from '../../lib/motionPreference';
 import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import {
   createWaterMotion,
@@ -15,15 +19,6 @@ interface FluidRippleBackdropProps {
   backdropStyle?: StageBackdropStyle;
 }
 
-const CAUSTIC_WIDTH = 320;
-const CAUSTIC_HEIGHT = 180;
-
-/**
- * Apple Music-inspired dynamic ambient fluid backdrop & album-tinted liquid silk:
- * - 'ambient': dual rotating blurred 96px cover meshes + soft harmonic aurora orbs (no mix-blend-screen FBO).
- * - 'ripple': single low-res GPU-upscaled canvas rendering softly lit fabric folds
- *   interpolated at display cadence without large blur layers.
- */
 export function FluidRippleBackdrop({
   dominantColor,
   artwork,
@@ -40,43 +35,75 @@ export function FluidRippleBackdrop({
   const deepG = Math.max(10, Math.round(base.g * 0.22));
   const deepB = Math.max(14, Math.round(base.b * 0.26));
   const tinyArtwork = getOptimizedArtworkUrl(artwork, 96);
-  const playState: 'running' | 'paused' = isPlaying ? 'running' : 'paused';
-  const rippleMode = backdropStyle === 'ripple';
+  const reduced = usePrefersReducedMotion();
+  const ambientRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lastStyle = useRef(backdropStyle);
+  const visible = useForeground();
+  const running = isPlaying && visible && !reduced;
+  const playState = running ? 'running' : 'paused';
+  const rippleMode = backdropStyle !== 'ambient';
+  const width = backdropStyle === 'veil' ? 320 : backdropStyle === 'silk' ? 192 : 240;
+  const height = width * 9 / 16;
+
+  useLayoutEffect(() => {
+    if (lastStyle.current === backdropStyle) return;
+    lastStyle.current = backdropStyle;
+    if (reduced) return;
+    const fade = rootRef.current?.animate?.([{ opacity: 0.42 }, { opacity: 1 }], {
+      duration: 380, easing: 'cubic-bezier(.2,.7,.2,1)',
+    });
+    return () => fade?.cancel();
+  }, [backdropStyle, reduced]);
 
   useEffect(() => {
-    if (!rippleMode) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    let ctx: CanvasRenderingContext2D | null = null;
-    try {
-      ctx = canvas.getContext('2d');
-    } catch {
-      ctx = null;
+    const ambient = ambientRef.current;
+    let present: ReturnType<typeof createWaterMotion> | undefined;
+    if (backdropStyle !== 'ambient') {
+      const ctx = canvasRef.current?.getContext('2d');
+      if (!ctx) return;
+      if (!running) {
+        renderWaterCausticFrame(ctx, width, height, elapsedRef.current, dominantColor, backdropStyle);
+        return;
+      }
+      present = createWaterMotion(ctx, width, height, elapsedRef.current, dominantColor, backdropStyle);
     }
-    if (!ctx) return;
+    if (!running) return;
 
-    if (!isPlaying) {
-      renderWaterCausticFrame(ctx, CAUSTIC_WIDTH, CAUSTIC_HEIGHT, elapsedRef.current, dominantColor);
-      return;
-    }
-
-    const present = createWaterMotion(ctx, CAUSTIC_WIDTH, CAUSTIC_HEIGHT, elapsedRef.current, dominantColor);
+    const envelope = new MusicEnvelope();
+    let stopped = false;
+    const stop = watchSpectrum(bands => envelope.sample(bands));
     let previous: number | undefined;
     let rafId: number;
     const tick = (now: number) => {
+      if (stopped) return;
       if (previous !== undefined && now > previous) {
-        elapsedRef.current += Math.min(now - previous, 100) / 1000;
-        present(elapsedRef.current);
+        const seconds = Math.min(0.1, (now - previous) / 1000);
+        envelope.advance(seconds);
+        const { bass, treble } = envelope;
+        if (ambient) {
+          ambient.style.transform = 'scale(' + (1 + bass * 0.085) + ')';
+          ambient.style.opacity = String(0.83 + 0.17 * treble);
+        } else if (present) {
+          const speed = backdropStyle === 'silk' ? 0.82 + bass * 1.52 : 0.94 + bass * 0.78;
+          elapsedRef.current += Math.min(0.1, seconds * speed);
+          present(elapsedRef.current, bass, treble);
+        }
       }
       previous = now;
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [dominantColor, isPlaying, rippleMode]);
+    return () => {
+      stopped = true;
+      stop();
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [dominantColor, running, backdropStyle, width, height]);
 
   return (
     <div
+      ref={rootRef}
       aria-hidden="true"
       data-testid="fluid-ripple-backdrop"
       data-backdrop-style={backdropStyle}
@@ -93,8 +120,8 @@ export function FluidRippleBackdrop({
           <canvas
             ref={canvasRef}
             data-testid="water-ripple-canvas"
-            width={CAUSTIC_WIDTH}
-            height={CAUSTIC_HEIGHT}
+            width={width}
+            height={height}
             className="h-full w-full object-cover opacity-95"
             style={{
               transform: 'scale(1.06)',
@@ -110,7 +137,7 @@ export function FluidRippleBackdrop({
           />
         </div>
       ) : (
-        <>
+        <div ref={ambientRef} className="absolute inset-0">
           {/* Layer 1: Primary slow clockwise orbiting blurred cover artwork mesh */}
           {tinyArtwork && (
             <img
@@ -152,14 +179,16 @@ export function FluidRippleBackdrop({
               background: `radial-gradient(ellipse 62% 44% at 68% 62%, rgba(${coolAccent.r}, ${coolAccent.g}, ${coolAccent.b}, 0.42) 0%, rgba(${base.r}, ${base.g}, ${base.b}, 0.15) 46%, transparent 74%)`,
             }}
           />
-        </>
+        </div>
       )}
 
       {/* Soft cinema vignette framing so typography, sleeve art & vinyl stay crisp */}
       <div
         className="absolute inset-0"
         style={{
-          background: rippleMode
+          background: backdropStyle === 'silk'
+            ? 'radial-gradient(ellipse 88% 82% at 50% 48%, transparent 44%, rgba(4,6,10,0.14) 100%)'
+            : rippleMode
             ? 'radial-gradient(ellipse 88% 82% at 50% 48%, rgba(4,6,10,0.03) 0%, rgba(4,6,10,0.28) 100%)'
             : 'radial-gradient(ellipse 84% 78% at 50% 48%, rgba(4,6,10,0.08) 0%, rgba(4,6,10,0.5) 100%)',
         }}
