@@ -24,7 +24,7 @@ import {
   type PlatformSyncResult,
   type QrSession,
 } from '../../services/platforms';
-import { KUGOU_CATALOG_UNAVAILABLE, KUGOU_SYNC_REAUTH } from '../../services/platforms/kugouService';
+import { KUGOU_CATALOG_UNAVAILABLE, KUGOU_SYNC_REAUTH, KUGOU_VERIFICATION_REQUIRED } from '../../services/platforms/kugouService';
 
 type ConnectMode = 'web' | 'sms' | 'cookie' | 'uid' | 'qr';
 
@@ -465,6 +465,7 @@ export function PlatformConnectPane({
 
   if (account && !renewing) {
     const reason = errorMsg || account.syncWarning || '';
+    const verification = platform === 'kugou' && reason.startsWith(KUGOU_VERIFICATION_REQUIRED);
     const catalogUnavailable = platform === 'kugou' && reason.startsWith(KUGOU_CATALOG_UNAVAILABLE);
     const needsGrant = platform === 'kugou' && (reason.startsWith(KUGOU_SYNC_REAUTH) ||
       reason.startsWith('酷狗歌单详情请求失败（20017）'));
@@ -477,11 +478,11 @@ export function PlatformConnectPane({
           label: '授权同步中...',
         };
       }
-      if (needsGrant || catalogUnavailable) {
+      if (needsGrant || catalogUnavailable || verification) {
         return {
           cls: 'border-amber-300/35 bg-amber-500/15 text-amber-200',
           dot: 'bg-amber-300',
-          label: catalogUnavailable ? '已登录 · 未读取到歌单目录' : '歌单需要重新授权',
+          label: verification ? '已登录 · 酷狗要求验证' : catalogUnavailable ? '已登录 · 未读取到歌单目录' : '歌单需要重新授权',
         };
       }
       if (authStatus === 'expired') {
@@ -572,17 +573,17 @@ export function PlatformConnectPane({
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 sm:justify-start">
-              {needsGrant || catalogUnavailable ? (
+              {needsGrant || catalogUnavailable || verification ? (
                 <button type="button" disabled={busy}
                   onClick={() => {
-                    setMode(catalogUnavailable ? 'qr' : 'sms');
+                    setMode(verification ? 'web' : catalogUnavailable ? 'qr' : 'sms');
                     setSmsCode('');
                     setErrorMsg(null);
                     setRenewalReason(reason);
                     setRenewingUid(account.uid);
                   }}
                   className="inline-flex h-8.5 items-center rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115]">
-                  {catalogUnavailable ? '更换登录方式' : '重新授权'}
+                  {verification ? '网页登录' : catalogUnavailable ? '更换登录方式' : '重新授权'}
                 </button>
               ) : (authStatus === 'expired' || authStatus === 'partial') && (
                 <button
@@ -602,7 +603,7 @@ export function PlatformConnectPane({
                 onClick={() => void handleSyncNow()}
                 className={[
                   'inline-flex h-8.5 items-center gap-1.5 rounded-full px-3.5 text-[11.5px] font-semibold transition-transform active:scale-96 disabled:opacity-55',
-                  !needsGrant && authStatus === 'authenticated'
+                  !needsGrant && !verification && authStatus === 'authenticated'
                     ? 'bg-white text-[#111115] shadow-md hover:bg-white/92'
                     : 'apple-glass-pill text-white/90',
                 ].join(' ')}

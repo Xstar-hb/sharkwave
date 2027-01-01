@@ -384,6 +384,7 @@ function songRows(data: unknown): Record<string, unknown>[] {
 
 export const KUGOU_SYNC_REAUTH = '酷狗歌单目录请求失败（20017）';
 export const KUGOU_CATALOG_UNAVAILABLE = '酷狗歌单目录请求失败（30227）';
+export const KUGOU_VERIFICATION_REQUIRED = '酷狗需要进一步验证（20028）';
 const DETAIL_REJECTED = '酷狗歌单详情请求失败（20017）';
 
 interface CloudListResponse {
@@ -448,6 +449,7 @@ export async function getKuGouUserPlaylists(
     requester,
   });
   const code = cloudErrorCode(result);
+  if (code === 20028) throw new Error(KUGOU_VERIFICATION_REQUIRED);
   if (code || result?.status === 0) {
     const reason = catalogDiagnostic(result);
     const msg = '酷狗歌单目录请求失败' + (code ? '（' + code + '）' : '');
@@ -540,6 +542,7 @@ export async function fetchKuGouPlaylistCard(
         response = await readPage(path, page);
       }
       const code = cloudErrorCode(response);
+      if (code === 20028) throw new Error(KUGOU_VERIFICATION_REQUIRED);
       if (code === 20017) throw new Error(DETAIL_REJECTED);
       if (code || response?.status === 0) {
         throw new Error('酷狗歌单详情请求失败（' + (code || '无错误码') + '）');
@@ -560,12 +563,7 @@ export async function fetchKuGouPlaylistCard(
 
   // 2. Collected / global_collection_id playlist files via pubsongs/v2/get_other_list_file_nofilt
   if (rawSongs.length === 0 && gcid) {
-    const pubRes = await kugouGatewayRequest<{
-      data?: {
-        info?: Array<Record<string, unknown>>;
-        songs?: Array<Record<string, unknown>>;
-      };
-    }>({
+    const pubRes = await kugouGatewayRequest<CloudListResponse>({
       path: '/pubsongs/v2/get_other_list_file_nofilt',
       method: 'GET',
       params: {
@@ -582,6 +580,7 @@ export async function fetchKuGouPlaylistCard(
       creds,
       requester,
     });
+    if (cloudErrorCode(pubRes) === 20028) throw new Error(KUGOU_VERIFICATION_REQUIRED);
     rawSongs = songRows(pubRes?.data);
   }
 
@@ -662,10 +661,17 @@ export async function syncKuGouAccount(
       })));
     for (const item of batch) {
       if (item.status === 'rejected' && item.reason instanceof Error) {
+        if (item.reason.message === KUGOU_VERIFICATION_REQUIRED) issues.add(KUGOU_VERIFICATION_REQUIRED);
         if (item.reason.message.startsWith('酷狗歌单详情')) issues.add(item.reason.message);
         if (item.reason.message === DETAIL_REJECTED) warning = DETAIL_REJECTED + '，未覆盖无法读取的歌单';
       }
       if (item.status === 'fulfilled' && item.value.tracks.length) playlists.push(item.value);
+    }
+    if (issues.has(KUGOU_VERIFICATION_REQUIRED)) {
+      const expected = summaries.reduce((n, sheet) => n + sheet.trackCount, 0);
+      warning = KUGOU_VERIFICATION_REQUIRED + '。目录有 ' + summaries.length + ' 个歌单，标注 ' +
+        expected + ' 首，曲目未完整同步。已保留本地歌单';
+      break;
     }
   }
 

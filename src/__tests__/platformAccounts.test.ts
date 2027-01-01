@@ -684,6 +684,23 @@ describe('anonymous catalog and account regressions', () => {
     expect(result.account.syncWarning).toMatch(/详情.*20017/);
   });
 
+  it('stops after a verification challenge without claiming the catalog count as imported tracks', async () => {
+    let details = 0;
+    const request: HttpRequester = async cfg => {
+      if (cfg.url.includes('/get_all_list')) {
+        const info = Array.from({ length: 5 }, (_, i) => ({ listid: 2 + i, name: 'Test ' + i, count: 8 }));
+        return { status: 200, headers: {}, data: { status: 1, data: { info } } as never };
+      }
+      details++;
+      return { status: 200, headers: {}, data: { status: 0, errcode: 20028 } as never };
+    };
+    await expect(syncKuGouAccount({
+      platform: 'kugou', uid: '23456', loginMethod: 'qr', token: 'demo', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request)).rejects.toThrow(/验证（20028）.*5 个歌单.*40 首.*未完整同步/);
+    expect(details).toBe(4);
+  });
+
   it('hydrates the v3 songlist and the original public collection for an empty saved copy', async () => {
     const request: HttpRequester = async cfg => {
       const url = new URL(cfg.url);
