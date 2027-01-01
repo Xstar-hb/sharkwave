@@ -373,7 +373,7 @@ export function PlatformConnectPane({
     } catch (err) {
       const message = err instanceof Error ? err.message : '同步失败，请稍后重试';
       setErrorMsg(message);
-      onStatusMessage(message);
+      if (platform !== 'kugou') onStatusMessage(message);
     } finally {
       setBusy(false);
     }
@@ -496,7 +496,7 @@ export function PlatformConnectPane({
         return {
           cls: 'border-amber-300/35 bg-amber-500/15 text-amber-200',
           dot: 'bg-amber-300',
-          label: '已登录 · 歌单同步未完成',
+          label: account.syncedTrackCount ? '已同步 ' + account.syncedTrackCount + ' 首 · 部分歌单未返回' : '已登录 · 歌单同步未完成',
         };
       }
       if (authStatus === 'partial') {

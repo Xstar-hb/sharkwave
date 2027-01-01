@@ -10,8 +10,6 @@ import {
   type AlbumAtmosphere,
 } from '../../lib/albumAtmosphere';
 import { getCachedArtworkDominantColor } from '../../lib/artworkColor';
-import { fetchCorsFreeArtworkDataUrl } from '../../lib/artworkPixels';
-import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { findActiveLyricIndex, parseLrc } from '../../lib/lrcParser';
 import { formatTime } from '../../lib/platformMeta';
 import { useMusicGlow } from '../../lib/useMusicGlow';
@@ -190,15 +188,13 @@ const LockscreenProgressRow = memo(function LockscreenProgressRow({
 
 /**
  * Cloud-shaped album attachment layered OVER the vinyl's left/upper grooves (`z-[8]`).
- * Loads a CORS-clean image when needed and composites 5-octave FBM cloud wisps onto Canvas.
+ * The wisps take their tint from the album palette without projecting the image again.
  */
 const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
-  artworkUrl,
   atmosphere,
   isPlaying,
 }: {
   isPlaying: boolean;
-  artworkUrl: string;
   atmosphere: AlbumAtmosphere;
 }) {
   const glow = useMusicGlow(isPlaying);
@@ -216,53 +212,8 @@ const LockscreenAlbumCloudBridge = memo(function LockscreenAlbumCloudBridge({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    let cancelled = false;
-
-    const paintWithImg = (img: HTMLImageElement | null) => {
-      if (cancelled || !canvasRef.current) return;
-      try {
-        paintAlbumCloudAttachment(canvasRef.current, img, atmosphere, isPortrait);
-      } catch {
-        // jsdom canvas stub safe ignore
-      }
-    };
-
-    if (!artworkUrl || typeof Image === 'undefined') {
-      paintWithImg(null);
-      return;
-    }
-
-    const loadImg = (src: string, useCors: boolean) =>
-      new Promise<HTMLImageElement | null>((resolve) => {
-        const img = new Image();
-        if (useCors) img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = () => resolve(null);
-        img.src = src;
-      });
-
-    void (async () => {
-      const sampleUrl = getOptimizedArtworkUrl(artworkUrl, 300);
-      if (sampleUrl.startsWith('data:') || sampleUrl.startsWith('blob:')) {
-        const img = await loadImg(sampleUrl, false);
-        paintWithImg(img);
-        return;
-      }
-      let img = await loadImg(sampleUrl, true);
-      if (!img && !cancelled) {
-        const dataUrl = await fetchCorsFreeArtworkDataUrl(artworkUrl, 300);
-        if (dataUrl && !cancelled) {
-          img = await loadImg(dataUrl, false);
-        }
-      }
-      paintWithImg(img);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [artworkUrl, atmosphere, isPortrait]);
+    if (canvas) paintAlbumCloudAttachment(canvas, atmosphere, isPortrait);
+  }, [atmosphere, isPortrait]);
 
   return (
     <div
@@ -472,7 +423,7 @@ export function StandbyClockOverlay({
       </div>
 
       {/* Layer 2.5: Cloud-shaped album & vapour wisps clinging OVER the vinyl's overlapping grooves */}
-      <LockscreenAlbumCloudBridge artworkUrl={artworkThumb} atmosphere={atmosphere} isPlaying={isPlaying} />
+      <LockscreenAlbumCloudBridge atmosphere={atmosphere} isPlaying={isPlaying} />
 
       <div className="lockscreen-layout">
         <div className="relative z-30 flex shrink-0 items-center justify-between gap-4">

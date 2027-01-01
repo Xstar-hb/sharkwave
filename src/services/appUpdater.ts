@@ -32,6 +32,8 @@ interface GitHubReleaseAsset {
 }
 
 interface GitHubReleasePayload {
+  draft?: boolean;
+  prerelease?: boolean;
   tag_name?: string;
   name?: string;
   body?: string;
@@ -154,7 +156,8 @@ export async function checkLatestRelease(
         typeof res.data === 'string'
           ? (JSON.parse(res.data) as GitHubReleasePayload)
           : res.data;
-      if (data && (data.tag_name || data.name)) {
+      if (res.status === 200 && data && !data.draft && !data.prerelease &&
+          /^v?\d+\.\d+\.\d+$/i.test(data.tag_name?.trim() ?? '')) {
         return parseReleasePayload(data, currentVersion);
       }
     } catch (err) {

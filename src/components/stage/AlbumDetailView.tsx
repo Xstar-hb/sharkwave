@@ -21,6 +21,7 @@ import type { AlbumCard, PlayMode, Track } from '../../types/music';
 import { FluidRippleBackdrop } from './FluidRippleBackdrop';
 
 interface AlbumDetailViewProps {
+  detailRef?: React.Ref<HTMLElement>;
   album: AlbumCard;
   tracks: Track[];
   publishYear?: string;
@@ -47,6 +48,7 @@ interface AlbumDetailViewProps {
 }
 
 export function AlbumDetailView({
+  detailRef,
   album,
   tracks,
   publishYear,
@@ -92,21 +94,20 @@ export function AlbumDetailView({
 
   return (
     <section
+      ref={detailRef}
       role="dialog"
       aria-modal="true"
       data-album-detail=""
       data-testid="album-detail-view"
       aria-label={`专辑详情 ${album.title}`}
-      className="stage-reveal-up fixed inset-0 z-[55] flex flex-col overflow-hidden bg-[#06090c] text-[#f5f5f7]"
+      className="fixed inset-0 z-[55] flex flex-col overflow-hidden text-[#f5f5f7]"
     >
-      {!obscuredByStage && (
-        <FluidRippleBackdrop
-          dominantColor={dominantColor}
-          artwork={coverSrc}
-          isPlaying={isPlaying}
-          backdropStyle="ripple"
-        />
-      )}
+      <FluidRippleBackdrop
+        dominantColor={dominantColor}
+        artwork={coverSrc}
+        isPlaying={isPlaying && !obscuredByStage}
+        backdropStyle="ripple"
+      />
 
       {/* Minimal top-left translucent circular back button (Fig 4 style) */}
       <header className="hud-top-pad relative z-20 flex shrink-0 items-center justify-between">
@@ -125,7 +126,7 @@ export function AlbumDetailView({
       </header>
 
       {/* Main Centered Two-Column Album Detail Stage (Fig 4 proportions & open translucent layout) */}
-      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-6 pb-2 min-[560px]:flex-row min-[560px]:gap-10 sm:px-10">
+      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-[820px] flex-1 flex-col items-center justify-center gap-6 px-6 pb-2 min-[560px]:flex-row min-[560px]:gap-10 sm:px-10">
         {/* Left: Crisp square album sleeve */}
         <div className="relative shrink-0">
           <div
@@ -153,7 +154,7 @@ export function AlbumDetailView({
         </div>
 
         {/* Right: Compact centered metadata, slim outline glass pills, airy tracklist directly over flowing backdrop */}
-        <div className="flex min-h-0 w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
+        <div data-album-tracks="" className="flex min-h-0 w-full max-w-[390px] sm:max-w-[420px] flex-1 flex-col gap-2.5 overflow-hidden">
           <div className="text-center">
             <h2 className="truncate text-[clamp(14px,2.5vh,18px)] font-semibold tracking-wide text-white/95 drop-shadow-[0_1px_10px_rgba(0,0,0,0.4)]">
               {album.title}

@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { AmbientVinylDisc } from '../components/stage/AmbientVinylDisc';
 import { deriveAtmosphereFromHex, hexToRgbTuple } from '../lib/albumAtmosphere';
 import { paintHalfVinylRotor } from '../lib/splashRotorPainter';
@@ -33,13 +33,6 @@ function get2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
 function gradientFromCall(call: { result?: unknown }): TestCanvasGradient {
   expect(call.result).toMatchObject({ kind: expect.any(String) });
   return call.result as TestCanvasGradient;
-}
-
-function expectNumbersClose(actual: unknown[], expected: number[]): void {
-  expect(actual).toHaveLength(expected.length);
-  expected.forEach((value, index) => {
-    expect(actual[index]).toBeCloseTo(value, 6);
-  });
 }
 
 describe('Canvas rendering regressions', () => {
@@ -240,36 +233,15 @@ describe('Canvas rendering regressions', () => {
     ]);
   });
 
-  it('paintAlbumCloudAttachment renders feathered album mist, cover passes, and tainted-canvas recovery', () => {
+  it('paints feathered album-coloured mist without copying faces or reading any artwork', () => {
     const atmosphere = deriveAtmosphereFromHex('#2f6b48');
-    const mist = hexToRgbTuple(atmosphere.cloudMist);
-    const sheen = hexToRgbTuple(atmosphere.sheen);
-    const ambient = hexToRgbTuple(atmosphere.ambient);
-
     const canvas = makeCanvas(10, 10);
-    paintAlbumCloudAttachment(canvas, null, atmosphere, false);
+    paintAlbumCloudAttachment(canvas, atmosphere, false);
     expect(canvas.width).toBe(480);
     expect(canvas.height).toBe(300);
-    expect(getCanvasCalls(canvas, 'clearRect')).toEqual([
-      expect.objectContaining({ args: [0, 0, 480, 300] }),
-    ]);
-    const linearCalls = getCanvasCalls(canvas, 'createLinearGradient');
-    expect(linearCalls).toHaveLength(1);
-    expect(linearCalls[0].args).toEqual([0, 0, 480, 0]);
-    const fallbackGradient = gradientFromCall(linearCalls[0]);
-    expect(fallbackGradient.stops).toEqual([
-      { offset: 0, color: `rgb(${mist.join(', ')})` },
-      { offset: 0.65, color: `rgb(${sheen.join(', ')})` },
-      { offset: 1, color: `rgb(${ambient.join(', ')})` },
-    ]);
-    expect(getCanvasCalls(canvas, 'fillRect')).toEqual([
-      expect.objectContaining({ args: [0, 0, 480, 300], fillStyle: fallbackGradient }),
-    ]);
-    expect(getCanvasCalls(canvas, 'getImageData')).toEqual([
-      expect.objectContaining({ args: [0, 0, 480, 300] }),
-    ]);
+    expect(getCanvasCalls(canvas, 'drawImage')).toHaveLength(0);
+    expect(getCanvasCalls(canvas, 'getImageData')).toHaveLength(0);
     expect(getCanvasCalls(canvas, 'putImageData')).toHaveLength(1);
-
     const pixels = getCanvasPixels(canvas);
     expect(pixels).toHaveLength(480 * 300 * 4);
     expect(getCanvasPixel(canvas, 0, 150)[3]).toBe(0); // Album-side entry feather
@@ -289,59 +261,20 @@ describe('Canvas rendering regressions', () => {
     expect(coloredCount).toBe(visibleCount);
     expect(alphaValues.size).toBeGreaterThan(20);
 
-    // Portrait + loaded cover uses two filtered/bloomed drawImage passes with alpha 0.62.
     const portrait = makeCanvas(10, 10);
-    const coverImg = {
-      complete: true,
-      naturalWidth: 64,
-      naturalHeight: 64,
-    } as unknown as HTMLImageElement;
-    paintAlbumCloudAttachment(portrait, coverImg, atmosphere, true);
+    paintAlbumCloudAttachment(portrait, atmosphere, true);
     expect(portrait.width).toBe(320);
     expect(portrait.height).toBe(420);
-    expect(getCanvasCalls(portrait, 'createLinearGradient')).toHaveLength(0);
-    const draws = getCanvasCalls(portrait, 'drawImage');
-    expect(draws).toHaveLength(2);
-    expect(draws[0].args[0]).toBe(coverImg);
-    expectNumbersClose(draws[0].args.slice(1), [-19.2, -75.6, 358.4, 403.2]);
-    expect(draws[0].filter).toBe('blur(9px) saturate(1.12)');
-    expect(draws[0].globalAlpha).toBe(1);
-    expect(draws[1].args[0]).toBe(coverImg);
-    expectNumbersClose(draws[1].args.slice(1), [-6.4, -92.4, 332.8, 369.6]);
-    expect(draws[1].filter).toBe('blur(2px)');
-    expect(draws[1].globalAlpha).toBe(0.62);
-    expect(getCanvasCalls(portrait, 'save')).toHaveLength(1);
-    expect(getCanvasCalls(portrait, 'restore')).toHaveLength(1);
-    const portraitRead = getCanvasCalls(portrait, 'getImageData');
-    expect(portraitRead).toHaveLength(1);
-    expect(portraitRead[0].filter).toBe('none');
-    expect(portraitRead[0].globalAlpha).toBe(1);
-
-    // A SecurityError from tainted getImageData recovers with an untainted mist fill and still sculpts.
-    const tainted = makeCanvas(480, 300);
-    const taintedCtx = get2d(tainted);
-    const originalGetImageData = taintedCtx.getImageData.bind(taintedCtx);
-    const getSpy = vi
-      .spyOn(taintedCtx, 'getImageData')
-      .mockImplementationOnce(() => {
-        throw new DOMException('Tainted canvases may not be exported', 'SecurityError');
-      })
-      .mockImplementation(originalGetImageData);
-    paintAlbumCloudAttachment(tainted, null, atmosphere, false);
-    expect(getSpy).toHaveBeenCalledTimes(2);
-    getSpy.mockRestore();
-    const taintedCalls = getCanvasCalls(tainted);
-    expect(taintedCalls.filter((call) => call.name === 'clearRect')).toHaveLength(2);
-    const taintedFills = taintedCalls.filter((call) => call.name === 'fillRect');
-    expect(taintedFills).toHaveLength(2);
-    const taintedLinear = gradientFromCall(
-      getCanvasCalls(tainted, 'createLinearGradient')[0],
-    );
-    expect(taintedLinear.stops).toEqual(fallbackGradient.stops);
-    expect(taintedFills[0].fillStyle).toBe(taintedLinear);
-    expect(taintedFills[1].fillStyle).toBe(`rgb(${mist.join(', ')})`);
-    expect(getCanvasCalls(tainted, 'putImageData')).toHaveLength(1);
-    expect(getCanvasPixel(tainted, 0, 150)[3]).toBe(0);
+    expect(getCanvasCalls(portrait, 'drawImage')).toHaveLength(0);
+    expect(getCanvasPixel(portrait, 160, 0)[3]).toBe(0);
+    expect(getCanvasPixel(portrait, 160, 419)[3]).toBe(0);
+    const before = getCanvasPixels(portrait).slice();
+    const i = before.findIndex((value, idx) => idx % 4 === 3 && value > 80);
+    expect(i).toBeGreaterThan(0);
+    paintAlbumCloudAttachment(portrait, deriveAtmosphereFromHex('#881d3a'), true);
+    const after = getCanvasPixels(portrait);
+    expect(after[i]).toBe(before[i]);
+    expect(after.slice(i - 3, i)).not.toEqual(before.slice(i - 3, i));
   });
 
   it('paintHalfVinylRotor samples a settled frame, synthesizes the left half, and returns true', () => {

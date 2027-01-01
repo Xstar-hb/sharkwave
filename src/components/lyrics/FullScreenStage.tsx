@@ -271,7 +271,7 @@ export function FullScreenStage({
       onClick={handleBlankSpaceClick}
       style={{ isolation: 'isolate' }}
       className={[
-        'fixed inset-0 z-[60] flex flex-col overflow-hidden bg-[#06080b] text-[#f5f5f7]',
+        'fixed inset-0 z-[60] flex flex-col overflow-hidden text-[#f5f5f7]',
         isWalnut ? 'stage-theme-walnut' : '',
       ].join(' ')}
     >

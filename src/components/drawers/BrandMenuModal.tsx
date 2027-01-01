@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -22,6 +22,7 @@ import '../../styles/glassPolish.css';
 
 interface BrandMenuModalProps {
   open: boolean;
+  showUpdates?: boolean;
   currentVersion?: string;
   accountCount: number;
   syncedAlbumCount: number;
@@ -49,6 +50,7 @@ function formatBytesMb(bytes: number): string {
 
 export function BrandMenuModal({
   open,
+  showUpdates = false,
   currentVersion = APP_VERSION,
   accountCount,
   syncedAlbumCount,
@@ -73,6 +75,17 @@ export function BrandMenuModal({
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const spatial = useSpatialTransition(open, '[data-testid="brand-menu-trigger"]', 'tl');
+
+  const sectionRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !showUpdates || !spatial.shouldRender) return;
+    setUpdatesOpen(true);
+    const section = sectionRef.current;
+    if (section) {
+      section.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+      section.querySelector<HTMLButtonElement>('[data-check-update]')?.focus({ preventScroll: true });
+    }
+  }, [open, showUpdates, spatial.shouldRender]);
 
   if (!spatial.shouldRender) return null;
 
@@ -242,6 +255,7 @@ export function BrandMenuModal({
 
           {/* 3. Version & update */}
           <section
+            ref={sectionRef}
             data-menu-section="update"
             data-testid="brand-menu-update-section"
             aria-labelledby="brand-menu-update-title"
@@ -258,6 +272,7 @@ export function BrandMenuModal({
               </button>
               <button
                 type="button"
+                data-check-update=""
                 disabled={checkingUpdate || isDownloading}
                 onClick={() => { setUpdatesOpen(true); onCheckUpdate(); }}
                 className="apple-glass-chip brand-menu-action inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] text-white/85 disabled:opacity-45"

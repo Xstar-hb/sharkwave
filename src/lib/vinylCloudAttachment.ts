@@ -42,17 +42,12 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Renders an organic cloud-like extension of the album artwork & album-tinted vapour
- * onto `canvas` (`z-[8]`, layered OVER the left/upper grooves of the spinning vinyl disc).
- *
- * Uses pure Canvas RGBA pixel alpha (zero CSS mix-blend-mode / mask-image FBOs -> zero flicker)
- * so real colors & forms of the album billow across the vinyl boundary and cling to the
- * grooves like drifting clouds while leaving the clock/player area crystal-clear.
- */
+// Only palette colours reach the mist layer. Never stretch a second copy of a face
+// or lettering over the grooves. Density depends on geometry, not the album.
+const densities = new Map<boolean, Uint8ClampedArray>();
+
 export function paintAlbumCloudAttachment(
   canvas: HTMLCanvasElement,
-  coverImg: HTMLImageElement | null,
   atmosphere: AlbumAtmosphere,
   isPortrait: boolean,
 ): void {
@@ -71,60 +66,36 @@ export function paintAlbumCloudAttachment(
   const sheenRgb = hexToRgbTuple(atmosphere.sheen);
   const ambientRgb = hexToRgbTuple(atmosphere.ambient);
 
-  // 1. Base colour field: real album cover softly diffused into the vinyl overlap zone
-  if (coverImg && coverImg.complete && coverImg.naturalWidth > 0) {
-    ctx.save();
-    // Soft atmospheric bloom pass extending the cover's imagery onto the vinyl
-    if (typeof ctx.filter === 'string') {
-      ctx.filter = 'blur(9px) saturate(1.12)';
-    }
-    if (isPortrait) {
-      ctx.drawImage(coverImg, -w * 0.06, -h * 0.18, w * 1.12, h * 0.96);
-    } else {
-      ctx.drawImage(coverImg, -w * 0.22, -h * 0.06, w * 1.06, h * 1.12);
-    }
-
-    // Finer texture pass so recognizable album shapes cling inside the cloud lobes
-    if (typeof ctx.filter === 'string') {
-      ctx.filter = 'blur(2px)';
-    }
-    ctx.globalAlpha = 0.62;
-    if (isPortrait) {
-      ctx.drawImage(coverImg, -w * 0.02, -h * 0.22, w * 1.04, h * 0.88);
-    } else {
-      ctx.drawImage(coverImg, -w * 0.26, -h * 0.03, w * 0.98, h * 1.06);
-    }
-    ctx.restore();
-  } else {
-    // Fallback rich album-colored nebula when no cover image is loaded
-    const fallbackGrad = ctx.createLinearGradient(0, 0, isPortrait ? 0 : w, isPortrait ? h : 0);
-    fallbackGrad.addColorStop(0, `rgb(${mistRgb[0]}, ${mistRgb[1]}, ${mistRgb[2]})`);
-    fallbackGrad.addColorStop(0.65, `rgb(${sheenRgb[0]}, ${sheenRgb[1]}, ${sheenRgb[2]})`);
-    fallbackGrad.addColorStop(1, `rgb(${ambientRgb[0]}, ${ambientRgb[1]}, ${ambientRgb[2]})`);
-    ctx.fillStyle = fallbackGrad;
-    ctx.fillRect(0, 0, w, h);
-  }
-
-  // 2. Sculpt RGBA pixels with domain-warped 5-octave FBM cloud plumes & mist tint
-  let imgData: ImageData;
-  try {
-    imgData = ctx.getImageData(0, 0, w, h);
-  } catch {
-    // Guard against unexpected tainted canvas: redraw untainted album mist and sculpt
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = `rgb(${mistRgb[0]}, ${mistRgb[1]}, ${mistRgb[2]})`;
-    ctx.fillRect(0, 0, w, h);
-    imgData = ctx.getImageData(0, 0, w, h);
-  }
-
+  const imgData = ctx.createImageData(w, h);
   const { data } = imgData;
+  let density = densities.get(isPortrait);
+  if (!density) {
+    density = buildDensity(w, h, isPortrait);
+    densities.set(isPortrait, density);
+  }
+  for (let i = 0; i < density.length; i++) {
+    const alpha = density[i];
+    if (!alpha) continue;
+    const distance = isPortrait ? Math.floor(i / w) / h : (i % w) / w;
+    const glow = 0.16 + 0.5 * distance + 0.22 * (1 - alpha / 255);
+    for (let c = 0; c < 3; c++) {
+      const shadow = ambientRgb[c] * 0.52 + sheenRgb[c] * 0.48;
+      data[i * 4 + c] = shadow + (mistRgb[c] - shadow) * glow;
+    }
+    data[i * 4 + 3] = alpha;
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function buildDensity(w: number, h: number, isPortrait: boolean) {
+  const density = new Uint8ClampedArray(w * h);
   const seed = 739;
 
   for (let y = 0; y < h; y += 1) {
     const ny = y / h;
     for (let x = 0; x < w; x += 1) {
       const nx = x / w;
-      const idx = (y * w + x) * 4;
+      const idx = y * w + x;
 
       // Progress `u` from album side (0) across vinyl rim (~0.36) onto vinyl grooves (0.36..0.95)
       const u = isPortrait ? ny : nx;
@@ -133,14 +104,11 @@ export function paintAlbumCloudAttachment(
       // Keep outer top/bottom (or left/right) margins softly feathered, never rectangular
       const crossFade = smoothstep(0.0, 0.14, v) * (1 - smoothstep(0.84, 1.0, v));
       // Entry ramp on album side + smooth vanish before reaching right-side clock & controls
-      const entryRamp = smoothstep(0.02, 0.24, u);
+      const entryRamp = smoothstep(0.08, 0.31, u);
       const clearUiCutoff = 1 - smoothstep(0.76, 0.98, u);
       const spatialEnvelope = crossFade * entryRamp * clearUiCutoff;
 
-      if (spatialEnvelope <= 0.004) {
-        data[idx + 3] = 0;
-        continue;
-      }
+      if (spatialEnvelope <= 0.004) continue;
 
       // Domain-warped FBM creates billowing cloud banks & detached floating wisps over grooves
       const warpX = fbmCloud(nx * 3.1 + 1.7, ny * 3.1 + 0.4, seed);
@@ -150,25 +118,8 @@ export function paintAlbumCloudAttachment(
       // Rising threshold with `u`: dense cloud bridge over the vinyl edge, detached cloud islands further on the vinyl
       const threshold = 0.24 + u * 0.44;
       const cloudDensity = smoothstep(threshold, threshold + 0.26, n);
-      const alpha = spatialEnvelope * cloudDensity * 0.84;
-
-      if (alpha <= 0.005) {
-        data[idx + 3] = 0;
-        continue;
-      }
-
-      // Infuse cloud wisps toward the vinyl side with soft album vapour sheen so they look like luminous mist
-      const vapourMix = smoothstep(0.32, 0.86, u) * (0.42 + (1 - cloudDensity) * 0.28);
-      const tintR = mistRgb[0] * 0.65 + sheenRgb[0] * 0.35;
-      const tintG = mistRgb[1] * 0.65 + sheenRgb[1] * 0.35;
-      const tintB = mistRgb[2] * 0.65 + sheenRgb[2] * 0.35;
-
-      data[idx] = Math.round(data[idx] * (1 - vapourMix) + tintR * vapourMix);
-      data[idx + 1] = Math.round(data[idx + 1] * (1 - vapourMix) + tintG * vapourMix);
-      data[idx + 2] = Math.round(data[idx + 2] * (1 - vapourMix) + tintB * vapourMix);
-      data[idx + 3] = Math.round(Math.min(255, alpha * 255));
+      density[idx] = 255 * spatialEnvelope * (0.62 * cloudDensity + 0.09 * (1 - u));
     }
   }
-
-  ctx.putImageData(imgData, 0, 0);
+  return density;
 }

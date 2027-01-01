@@ -79,6 +79,7 @@ export function VinylTurntableCenter({
     >
       {/* Left Square Sleeve / Frosted Album Tracklist (Fig 3 <-> Fig 4) */}
       <div
+        data-sleeve-face=""
         className="relative z-20 shrink-0"
         style={{
           width: 'clamp(160px, 50vh, 268px)',

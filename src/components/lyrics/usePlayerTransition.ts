@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { prefersReducedMotion } from '../../lib/motionPreference';
 
-const easeOut = 'cubic-bezier(.22,.78,.2,1)';
+const glide = 'cubic-bezier(.32,.08,.18,1)';
 const tucked = 'translate3d(-54%, -50%, 0) scale(.93)';
-const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const dockCover = () => document.querySelector<HTMLElement>('[data-player-dock] img');
 
 function flight(from: DOMRect | undefined, to: DOMRect, base: string) {
@@ -13,26 +13,29 @@ function flight(from: DOMRect | undefined, to: DOMRect, base: string) {
   return `translate3d(${dx}px, ${dy}px, 0) ${base} scale(${scale})`;
 }
 
-export function usePlayerTransition(open: boolean) {
+// Keep one origin per level. Opening a track must not replace the wall tile we return to.
+export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 'player') {
   const stageRef = useRef<HTMLElement>(null);
-  const origin = useRef<{ element: Element; rect: DOMRect } | null>(null);
+  const origin = useRef<{ element: HTMLElement; rect: DOMRect } | null>(null);
   const closing = useRef(false);
   const running = useRef<Animation[]>([]);
+  const detail = layer === 'detail';
 
-  // Capture before a search result or queue row can unmount in the click handler.
   const capture = useCallback((event: MouseEvent<HTMLElement>) => {
-    if (open || reduced()) return;
+    if (open || prefersReducedMotion()) return;
     const target = event.target as Element;
-    const control = target.closest('button, [role="button"], [data-player-dock]');
-    const element = control?.querySelector('img') ??
-      target.closest('[data-album-detail]')?.querySelector('[data-album-sleeve]') ?? control;
+    const control = target.closest<HTMLElement>('button, [role="button"], [data-player-dock]');
+    const sleeve = target.closest('[data-album-detail]')?.querySelector<HTMLElement>('[data-album-sleeve]');
+    const element = detail
+      ? control?.querySelector('img') ?? control
+      : (target.closest('[data-player-dock]')?.querySelector('img') ?? sleeve ?? control?.querySelector('img') ?? control);
     origin.current = element ? { element, rect: element.getBoundingClientRect() } : null;
-  }, [open]);
+  }, [detail, open]);
 
   const animate = useCallback((exit: boolean) => {
     const stage = stageRef.current;
-    const table = stage?.querySelector<HTMLElement>('[data-vinyl-mode]');
-    if (!stage?.animate || !table || reduced()) return;
+    const table = stage?.querySelector<HTMLElement>(detail ? '[data-album-sleeve]' : '[data-vinyl-mode]');
+    if (!stage?.animate || !table || prefersReducedMotion()) return;
     const target = table.getBoundingClientRect();
     if (!target.width) return;
     const source = origin.current;
@@ -41,41 +44,78 @@ export function usePlayerTransition(open: boolean) {
       : (!exit && source?.rect) || dockCover()?.getBoundingClientRect();
     const base = getComputedStyle(table).transform;
     const small = flight(from, target, base === 'none' ? '' : base);
-    const timing = (duration: number, delay = 0, easing = easeOut): KeyframeAnimationOptions =>
-      ({ duration, delay, easing, fill: exit ? 'both' : 'backwards' });
-    const play = (element: HTMLElement, frames: Keyframe[], options: KeyframeAnimationOptions) => {
-      const animation = element.animate(frames, options);
+    const play = (element: HTMLElement, frames: Keyframe[], duration: number, delay = 0, easing = glide) => {
+      const animation = element.animate(exit ? [...frames].reverse() : frames, {
+        duration, delay, easing, fill: exit ? 'both' : 'backwards',
+      });
       running.current.push(animation);
       return animation;
     };
 
-    // Move the actual sleeve; the platter keeps its own independent spin and playback state.
-    const fade = play(stage, exit ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: 1 }],
-      exit ? timing(185, 185, 'ease-in') : timing(180));
-    play(table, exit ? [{ transform: base }, { transform: small }] : [{ transform: small }, { transform: base }],
-      exit ? timing(300, 70, 'cubic-bezier(.45,0,.4,1)') : timing(475));
-    const caption = stage.querySelector<HTMLElement>('[data-stage-caption]');
-    if (caption) {
-      play(caption, exit ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: 1 }],
-        exit ? timing(90) : timing(210, 215));
+    // Fade the scene around the moving cover, so it stays opaque from the first frame.
+    const fade = [{ opacity: 0 }, { opacity: 1 }];
+    const background = stage.querySelector<HTMLElement>('[data-backdrop-style]');
+    if (background) play(background, fade, exit ? 285 : 380, exit ? 115 : 15, 'ease-in-out');
+    for (const item of stage.querySelectorAll<HTMLElement>(':scope > header, :scope > footer, [data-stage-caption], [data-album-tracks]')) {
+      play(item, fade, exit ? 160 : 285, exit ? 0 : 155);
+    }
+    const move = play(table, [{ transform: small }, { transform: base }],
+      exit ? 410 : 545, exit && !detail ? 85 : 0, exit ? 'cubic-bezier(.4,0,.32,1)' : glide);
+
+    // A playlist cover and the selected recording may be completely different images.
+    // Keep the original artwork on the moving sleeve until the track artwork takes over.
+    const picture = source?.element.matches('[data-album-sleeve]')
+      ? source.element.querySelector('img') : null;
+    const face = table.querySelector<HTMLElement>('[data-sleeve-face]');
+    if (picture && face) {
+      const previous = picture.cloneNode(false) as HTMLImageElement;
+      previous.alt = '';
+      previous.className = 'pointer-events-none absolute inset-0 z-10 h-full w-full rounded-[6px] object-cover';
+      face.appendChild(previous);
+      const blend = play(previous, [{ opacity: 1 }, { opacity: 0 }], exit ? 210 : 275, exit ? 220 : 145);
+      blend.oncancel = () => previous.remove();
+      if (!exit) blend.onfinish = () => previous.remove();
     }
     const disc = table.querySelector<HTMLElement>('[data-platter-slide]');
     const arm = table.querySelector<HTMLElement>('[data-tonearm]');
     if (table.dataset.vinylMode === 'true' && disc && arm) {
       const out = 'translate3d(0, -50%, 0) scale(1)';
-      play(disc, exit ? [{ transform: out }, { transform: tucked }] : [
+      play(disc, exit ? [{ transform: tucked }, { transform: out }] : [
         { transform: tucked }, { transform: 'translate3d(1.2%, -50%, 0)', offset: .78 }, { transform: out },
-      ], exit ? timing(220) : timing(510, 195, 'cubic-bezier(.36,.18,.24,1)'));
-      const lifted = { opacity: 0, transform: 'rotate(-14deg)' };
-      play(arm, exit ? [{}, lifted] : [lifted, {}], exit ? timing(115) : timing(340, 435));
+      ], exit ? 245 : 505, exit ? 0 : 230);
+      play(arm, [{ opacity: 0, transform: 'rotate(-14deg)' }, {}], exit ? 130 : 340, exit ? 0 : 460);
     }
-    return fade;
-  }, []);
+    return move;
+  }, [detail]);
 
   useLayoutEffect(() => {
     if (!open) return;
-    animate(false);
+    const source = origin.current?.element;
+    const wall = source?.closest<HTMLElement>('.album-wall-row-left');
+    const slot = wall ? source?.closest('button') : source?.matches('[data-album-sleeve]') ? source : null;
+    const motion = animate(false);
+    // Hold the particular copy in the scrolling wall still for the reverse flight.
+    // Initial canvas painting and album hydration can be expensive on Android.
+    // Hold the source frame through the first paint before starting the timeline.
+    let frame = 0;
+    if (motion) {
+      const entrance = running.current;
+      for (const effect of entrance) {
+        effect.pause();
+        effect.currentTime = 0;
+      }
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          if (!closing.current) for (const effect of entrance) effect.play();
+        });
+      });
+    }
+    if (wall) wall.style.animationPlayState = 'paused';
+    if (slot && motion) slot.style.visibility = 'hidden';
     return () => {
+      cancelAnimationFrame(frame);
+      if (slot && motion) slot.style.visibility = '';
+      if (wall) wall.style.animationPlayState = '';
       for (const animation of running.current) animation.cancel();
       running.current = [];
       closing.current = false;
@@ -85,9 +125,8 @@ export function usePlayerTransition(open: boolean) {
 
   const dismiss = useCallback((done: () => void) => {
     if (closing.current) return;
-    // An immediate back gesture reverses the in-flight movement from the displayed frame.
-    const active = running.current.filter(animation => animation.playState === 'running');
-    if (active.length) {
+    if (running.current.some(animation => animation.playState === 'paused')) return done();
+    if (running.current.some(animation => animation.playState === 'running')) {
       closing.current = true;
       for (const animation of running.current) {
         animation.currentTime = Math.min(Number(animation.currentTime), Number(animation.effect?.getComputedTiming().endTime));
@@ -99,10 +138,10 @@ export function usePlayerTransition(open: boolean) {
       });
       return;
     }
-    const fade = animate(true);
-    if (!fade) return done();
+    const movement = animate(true);
+    if (!movement) return done();
     closing.current = true;
-    fade.onfinish = done;
+    movement.onfinish = done;
   }, [animate]);
 
   return { stageRef, capture, dismiss };

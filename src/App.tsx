@@ -10,6 +10,7 @@ import {
   type VinylAudioNativeState,
 } from './audio/nativeBridge';
 import { AudioSettingsModal } from './components/drawers/AudioSettingsModal';
+import { UpdateNotice } from './components/drawers/UpdateNotice';
 import { BrandMenuModal } from './components/drawers/BrandMenuModal';
 import { PluginSyncModal } from './components/drawers/PluginSyncModal';
 import { QueueDrawer } from './components/drawers/QueueDrawer';
@@ -209,6 +210,8 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [brandMenuOpen, setBrandMenuOpen] = useState(false);
   const [standbyOpen, setStandbyOpen] = useState(false);
+  const { stageRef: detailRef, dismiss: dismissDetail, capture: captureDetail } = usePlayerTransition(!!detailAlbum, 'detail');
+  const closeDetail = useCallback(() => dismissDetail(() => setDetailAlbum(null)), [dismissDetail]);
   const { stageRef, capture, dismiss } = usePlayerTransition(lyricsOpen && !standbyOpen);
   const closePlayer = useCallback(() => dismiss(() => {
     setStageInitialTracklistOpen(false);
@@ -216,6 +219,9 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   }), [dismiss, setLyricsOpen]);
   const [appVersion, setAppVersion] = useState(APP_VERSION);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseCheckResult | null>(null);
+  const [noticePending, setNoticePending] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
+  const updateCheckId = useRef(0);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [downloadState, setDownloadState] = useState<UpdateDownloadProgressEvent | null>(null);
@@ -2237,16 +2243,25 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, [audioSettingsOpen, brandMenuOpen]);
 
+  const showNotice = Boolean(noticePending && autoCheckUpdate && releaseInfo?.hasUpdate &&
+    !splashOpen && !brandMenuOpen && !standbyOpen && !pluginModalOpen && !audioSettingsOpen &&
+    !searchOpen && !queueOpen && !downloadState);
+
   // Update checker & installer handlers
   const handleCheckUpdate = useCallback(
     async (silent = false) => {
+      const id = ++updateCheckId.current;
       if (!silent) {
+        setNoticePending(false);
         setCheckingUpdate(true);
         setUpdateError(null);
       }
       try {
         const res = await checkLatestRelease(appVersion);
+        if (id !== updateCheckId.current) return;
         setReleaseInfo(res);
+        setUpdateError(null);
+        setNoticePending(silent && res.hasUpdate);
         if (!silent) {
           setStatusMessage(
             res.hasUpdate ? `发现新版本 v${res.latestVersion}` : `当前已是最新版本 v${appVersion}`,
@@ -2310,13 +2325,27 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     };
   }, []);
 
-  // Silent update check 3s after splash dismiss
+  useEffect(() => {
+    if (brandMenuOpen && noticePending) setNoticePending(false);
+  }, [brandMenuOpen, noticePending]);
+
+  // Check after startup and when the app is reopened. A background check never installs an APK.
   useEffect(() => {
     if (import.meta.env.MODE === 'test' || splashOpen || !autoCheckUpdate) return;
-    const timer = window.setTimeout(() => {
-      void handleCheckUpdate(true);
-    }, 3000);
-    return () => window.clearTimeout(timer);
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      timer = window.setTimeout(() => void handleCheckUpdate(true), 1200);
+    };
+    schedule();
+    window.addEventListener('sharkwave:resume', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('sharkwave:resume', schedule);
+      document.removeEventListener('visibilitychange', schedule);
+    };
   }, [autoCheckUpdate, handleCheckUpdate, splashOpen]);
 
   // Startup session restoration & silent incremental sync of connected platforms
@@ -2526,6 +2555,11 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         if (splashOpen) {
           return;
         }
+        if (showNotice) {
+          e.preventDefault();
+          setNoticePending(false);
+          return;
+        }
         if (standbyOpen) {
           e.preventDefault();
           setStandbyOpen(false);
@@ -2566,7 +2600,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         }
         if (detailAlbum) {
           e.preventDefault();
-          setDetailAlbum(null);
+          closeDetail();
           return;
         }
         if (wallView) {
@@ -2581,6 +2615,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       if (
         splashOpen ||
+        showNotice ||
         standbyOpen ||
         brandMenuOpen ||
         audioSettingsOpen ||
@@ -2622,6 +2657,8 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
     searchOpen,
     setActiveIndex,
     closePlayer,
+    closeDetail,
+    showNotice,
     setPluginModalOpen,
     setQueueOpen,
     setSearchOpen,
@@ -2634,7 +2671,10 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
   return (
     <main
       hidden={standbyOpen}
-      onClickCapture={capture}
+      onClickCapture={(event) => {
+        if (!detailAlbum && !lyricsOpen) captureDetail(event);
+        capture(event);
+      }}
       onPointerDownCapture={(event) => {
         const button = (event.target as Element).closest<HTMLElement>('button.apple-glass-pill, button.apple-glass-chip');
         if (!button) return;
@@ -2673,7 +2713,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           onColorChange={setColorFilter}
           onOpenSearch={() => setSearchOpen(true)}
           onRefresh={handleRefresh}
-          onOpenBrandMenu={() => setBrandMenuOpen(true)}
+          onOpenBrandMenu={() => { setShowUpdates(false); setBrandMenuOpen(true); }}
         />
       )}
 
@@ -2791,6 +2831,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       {detailAlbum && (
         <AlbumDetailView
+          detailRef={detailRef}
           album={detailAlbum}
           tracks={detailAlbumTracks}
           publishYear={detailAlbumInfo?.publishYear}
@@ -2801,7 +2842,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
           isPlaying={isPlaying}
           playMode={playMode}
           likedTrackIds={likedTrackIds}
-          onBack={() => setDetailAlbum(null)}
+          onBack={closeDetail}
           onPlayTrackAndOpenStage={(track, list) =>
             handlePlayAlbumTrackAndOpenStage(track, list, detailAlbum.id)
           }
@@ -2981,7 +3022,19 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         }}
       />
 
+      {showNotice && releaseInfo && (
+        <UpdateNotice
+          version={releaseInfo.latestVersion}
+          onDismiss={() => setNoticePending(false)}
+          onOpen={() => {
+            setNoticePending(false);
+            setShowUpdates(true);
+            setBrandMenuOpen(true);
+          }}
+        />
+      )}
       <BrandMenuModal
+        showUpdates={showUpdates}
         open={brandMenuOpen}
         currentVersion={appVersion}
         accountCount={Object.keys(accounts).length}
@@ -2999,6 +3052,7 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
         onCancelDownload={handleCancelDownload}
         onResumeInstall={handleResumeInstall}
         onToggleAutoCheck={(enabled) => {
+          if (!enabled) setNoticePending(false);
           setAutoCheckUpdate(enabled);
           setAutoCheckUpdateEnabled(enabled);
         }}

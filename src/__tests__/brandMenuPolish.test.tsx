@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { BrandMenuModal } from '../components/drawers/BrandMenuModal';
+import { UpdateNotice } from '../components/drawers/UpdateNotice';
 import type { ReleaseCheckResult } from '../services/appUpdater';
 
 const RELEASE: ReleaseCheckResult = {
@@ -177,4 +178,22 @@ describe('BrandMenuModal polish & states', () => {
     fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
     expect(props.onCheckUpdate).toHaveBeenCalledTimes(1);
   });
+});
+
+it('routes the entire update notice to the expanded section, with outside dismissal and no auto-install', () => {
+  const props = makeMenuProps({ showUpdates: true });
+  const dismiss = vi.fn();
+  const open = vi.fn();
+  const notice = render(<UpdateNotice version="0.9.10" onDismiss={dismiss} onOpen={open} />);
+  fireEvent.click(screen.getByTestId('update-notice'));
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('发现新版本 v0.9.10'));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  notice.unmount();
+  render(<BrandMenuModal {...props} />);
+  expect(screen.getByRole('button', { name: '版本与更新' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: '检查更新' })).toHaveFocus();
+  expect(props.onStartUpdate).not.toHaveBeenCalled();
 });

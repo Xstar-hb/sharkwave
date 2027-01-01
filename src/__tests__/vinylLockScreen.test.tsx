@@ -138,7 +138,8 @@ describe('Vinyl Ambient Lock Screen, NetEase Sync & Balanced Atmosphere', () => 
       .querySelector('canvas') as HTMLCanvasElement;
     expect(cloudCanvas.width).toBe(480);
     expect(cloudCanvas.height).toBe(300);
-    expect(getCanvasCalls(cloudCanvas, 'createLinearGradient').length).toBeGreaterThanOrEqual(1);
+    expect(getCanvasCalls(cloudCanvas, 'drawImage')).toHaveLength(0);
+    expect(getCanvasCalls(cloudCanvas, 'createImageData').length).toBeGreaterThanOrEqual(1);
     const cloudPuts = getCanvasCalls(cloudCanvas, 'putImageData');
     expect(cloudPuts.length).toBeGreaterThanOrEqual(1);
     expect(cloudPuts[cloudPuts.length - 1].args.slice(1)).toEqual([0, 0]);

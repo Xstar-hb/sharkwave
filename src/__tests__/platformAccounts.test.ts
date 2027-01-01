@@ -750,6 +750,60 @@ describe('anonymous catalog and account regressions', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
+  it('reads same-account favourites on bare 30227 and keeps them refreshable as a partial sync', async () => {
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      const path = new URL(cfg.url).pathname;
+      paths.push(path);
+      if (path.endsWith('get_all_list')) return { status: 200, headers: {}, data: { status: 0, errcode: 30227 } as never };
+      if (path.endsWith('get_list_all_file_v3')) {
+        expect(JSON.parse(String(cfg.data))).toMatchObject({ userid: 3000000011, listid: 2 });
+        return { status: 200, headers: {}, data: { status: 1, data: { songlist: [{ file_hash: '12345678', filename: '测试' }] } } as never };
+      }
+      return { status: 200, headers: {}, data: { status: 1, data: { nickname: 'Test' } } as never };
+    };
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '3000000011', loginMethod: 'qr', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(result.account.syncWarning).toContain('已同步「我喜欢」1 首');
+    expect(result.playlists[0].tracks[0].title).toBe('测试');
+    expect((await syncKuGouAccount(result.account, request)).trackCount).toBe(1);
+    expect(paths.filter(p => p.includes('special') || p.includes('pubsongs'))).toEqual([]);
+  });
+
+  it('paginates canonical KuGou collections and uses only the local ID for a private playlist', async () => {
+    const pages: number[] = [];
+    const personal: number[] = [];
+    const request: HttpRequester = async cfg => {
+      const url = new URL(cfg.url);
+      let data: unknown = {};
+      if (url.pathname.endsWith('get_all_list')) {
+        data = { info: [
+          { listid: 5, name: '收藏', is_collect: 1, list_create_gid: 'collection_issued', count: 101 },
+          { listid: 8, name: '私密', is_private: 1, global_collection_id: 'private', count: 1 },
+        ] };
+      } else if (url.pathname.includes('pubsongs')) {
+        expect(url.searchParams.get('global_collection_id')).toBe('collection_issued');
+        const first = Number(url.searchParams.get('begin_idx'));
+        pages.push(first);
+        data = { total: 101, info: Array.from({ length: first ? 1 : 100 }, (_, i) =>
+          ({ audio_id: 90001 + first + i, filename: '歌曲' + (first + i) })) };
+      } else if (url.pathname.includes('get_list_all_file')) {
+        personal.push(JSON.parse(String(cfg.data)).listid);
+        data = { info: [{ file_hash: '9999', filename: '个人歌曲' }] };
+      }
+      return { status: 200, headers: {}, data: { status: 1, data } as never };
+    };
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '121212', loginMethod: 'qr', token: 'fixture', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(pages).toEqual([0, 100]);
+    expect(personal).toEqual([8]);
+    expect(result.trackCount).toBe(102);
+  });
+
   it('keeps successful KuGou lists when one detail fails with 20017', async () => {
     const request: HttpRequester = async cfg => {
       const body = JSON.parse(String(cfg.data ?? '{}'));
