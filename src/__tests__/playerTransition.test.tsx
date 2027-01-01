@@ -29,7 +29,7 @@ it('keeps the sleeve and backdrop together after an idle gap, then cancels the n
     const effect = {
       currentTime: 0, playState: 'running',
       pause(this: { playState: string }) { this.playState = 'paused'; },
-      play(this: { playState: string }) { this.playState = 'finished'; },
+      finish: vi.fn(),
       cancel: vi.fn(),
       effect: { getComputedTiming: () => ({ endTime: Number(duration) + Number(delay) }) },
     } as unknown as Animation;
@@ -40,7 +40,10 @@ it('keeps the sleeve and backdrop together after an idle gap, then cancels the n
     const close = vi.fn();
     const page = render(<Stage close={close} />);
     tick(0);
-    tick(16);
+    tick(1200);
+    expect(animations.some(animation => animation.currentTime === 50)).toBe(true);
+    for (let t = 1216; t < 1900; t += 16) tick(t);
+    expect(frames.size).toBe(0);
     const firstExit = animations.length;
     fireEvent.click(screen.getByText('Back'));
     tick(3100);
@@ -56,6 +59,18 @@ it('keeps the sleeve and backdrop together after an idle gap, then cancels the n
     for (let t = 4226; t < 4800; t += 16) tick(t);
     expect(close).toHaveBeenCalledTimes(1);
     page.unmount();
+
+    const reverse = render(<Stage close={close} />);
+    tick(5000);
+    tick(5030);
+    fireEvent.click(screen.getByText('Back'));
+    tick(5046);
+    tick(5062);
+    expect(close).toHaveBeenCalledTimes(2);
+    reverse.unmount();
+    const interrupted = render(<Stage close={close} />);
+    expect(frames.size).toBe(1);
+    interrupted.unmount();
     expect(frames.size).toBe(0);
     expect(animations.every(effect => vi.mocked(effect.cancel).mock.calls.length === 1)).toBe(true);
   } finally {

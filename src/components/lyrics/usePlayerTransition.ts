@@ -18,7 +18,8 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
   const stageRef = useRef<HTMLElement>(null);
   const origin = useRef<{ element: HTMLElement; rect: DOMRect } | null>(null);
   const closing = useRef(false);
-  const pendingExit = useRef(0);
+  const frame = useRef(0);
+  const enteringAt = useRef<number | null>(null);
   const running = useRef<Animation[]>([]);
   const detail = layer === 'detail';
 
@@ -33,7 +34,7 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     origin.current = element ? { element, rect: element.getBoundingClientRect() } : null;
   }, [detail, open]);
 
-  const animate = useCallback((exit: boolean) => {
+  const prepare = useCallback((exit: boolean) => {
     const stage = stageRef.current;
     const table = stage?.querySelector<HTMLElement>(detail ? '[data-album-sleeve]' : '[data-vinyl-mode]');
     if (!stage?.animate || !table || prefersReducedMotion()) return;
@@ -45,11 +46,14 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
       : (!exit && source?.rect) || dockCover()?.getBoundingClientRect();
     const base = getComputedStyle(table).transform;
     const small = flight(from, target, base === 'none' ? '' : base);
+    const effects: Animation[] = [];
     const play = (element: HTMLElement, frames: Keyframe[], duration: number, delay = 0, easing = glide) => {
       const animation = element.animate(exit ? [...frames].reverse() : frames, {
         duration, delay, easing, fill: exit ? 'both' : 'backwards',
       });
-      running.current.push(animation);
+      animation.pause();
+      animation.currentTime = 0;
+      effects.push(animation);
       return animation;
     };
 
@@ -68,7 +72,7 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
     for (const item of stage.querySelectorAll<HTMLElement>(':scope > header, :scope > footer, [data-stage-caption], [data-album-tracks]')) {
       play(item, fade, exit ? 160 : 285, exit ? 0 : 155);
     }
-    const move = play(table, [{ transform: small }, { transform: base }],
+    play(table, [{ transform: small }, { transform: base }],
       exit ? 410 : 545, exit && !detail ? 85 : 0, exit ? 'cubic-bezier(.4,0,.32,1)' : glide);
 
     // A playlist cover and the selected recording may be completely different images.
@@ -95,36 +99,49 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
       ], exit ? 245 : 505, exit ? 0 : 230);
       play(arm, [{ opacity: 0, transform: 'rotate(-14deg)' }, {}], exit ? 130 : 340, exit ? 0 : 460);
     }
-    return move;
+    running.current.push(...effects);
+    return effects;
   }, [detail]);
+
+  // WebView can resume different compositor layers at different points after
+  // an idle gap. Keep the browser's keyframes and easing, but seek them from
+  // one active frame clock. A quick back gesture retraces only the elapsed part.
+  const run = useCallback((effects: Animation[], done?: () => void, reverseFrom?: number) => {
+    cancelAnimationFrame(frame.current);
+    const end = Math.max(...effects.map(effect => Number(effect.effect!.getComputedTiming().endTime)));
+    let elapsed = reverseFrom ?? 0;
+    if (!done) enteringAt.current = 0;
+    let last: number | undefined;
+    const step = (now: number) => {
+      const delta = last === undefined ? 0 : Math.min(50, Math.max(0, now - last));
+      last = now;
+      elapsed = reverseFrom === undefined ? Math.min(end, elapsed + delta) : Math.max(0, elapsed - 2 * delta);
+      for (const effect of effects) effect.currentTime = elapsed;
+      if (!done) enteringAt.current = elapsed;
+      if (reverseFrom === undefined ? elapsed >= end : elapsed <= 0) {
+        enteringAt.current = null;
+        if (done) done();
+        else for (const effect of effects) effect.finish();
+        return;
+      }
+      frame.current = requestAnimationFrame(step);
+    };
+    frame.current = requestAnimationFrame(step);
+  }, []);
 
   useLayoutEffect(() => {
     if (!open) return;
     const source = origin.current?.element;
     const wall = source?.closest<HTMLElement>('.album-wall-row-left');
     const slot = wall ? source?.closest('button') : source?.matches('[data-album-sleeve]') ? source : null;
-    const motion = animate(false);
+    const motion = prepare(false);
+    if (motion) run(motion);
     // Hold the particular copy in the scrolling wall still for the reverse flight.
-    // Initial canvas painting and album hydration can be expensive on Android.
-    // Hold the source frame through the first paint before starting the timeline.
-    let frame = 0;
-    if (motion) {
-      const entrance = running.current;
-      for (const effect of entrance) {
-        effect.pause();
-        effect.currentTime = 0;
-      }
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => {
-          if (!closing.current) for (const effect of entrance) effect.play();
-        });
-      });
-    }
     if (wall) wall.style.animationPlayState = 'paused';
     if (slot && motion) slot.style.visibility = 'hidden';
     return () => {
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(pendingExit.current);
+      cancelAnimationFrame(frame.current);
+      enteringAt.current = null;
       if (slot && motion) slot.style.visibility = '';
       if (wall) wall.style.animationPlayState = '';
       for (const animation of running.current) animation.cancel();
@@ -132,47 +149,21 @@ export function usePlayerTransition(open: boolean, layer: 'detail' | 'player' = 
       closing.current = false;
       origin.current = null;
     };
-  }, [animate, open]);
+  }, [open, prepare, run]);
 
   const dismiss = useCallback((done: () => void) => {
     if (closing.current) return;
-    if (running.current.some(animation => animation.playState === 'paused')) return done();
-    if (running.current.some(animation => animation.playState === 'running')) {
+    if (prefersReducedMotion()) return done();
+    if (enteringAt.current !== null) {
       closing.current = true;
-      for (const animation of running.current) {
-        animation.currentTime = Math.min(Number(animation.currentTime), Number(animation.effect?.getComputedTiming().endTime));
-        animation.playbackRate = -2;
-        animation.play();
-      }
-      void Promise.allSettled(running.current.map(animation => animation.finished)).then(() => {
-        if (closing.current) done();
-      });
+      run(running.current, done, enteringAt.current);
       return;
     }
-    const start = running.current.length;
-    const movement = animate(true);
-    if (!movement) return done();
+    const exit = prepare(true);
+    if (!exit) return done();
     closing.current = true;
-    // After an idle frame Android can advance compositor animations straight to
-    // their end while the backing colour is still on the first frame. Seek only
-    // the exit effects against one clock. Never include time spent idle.
-    const exit = running.current.slice(start);
-    const end = Number(movement.effect!.getComputedTiming().endTime);
-    for (const effect of exit) {
-      effect.pause();
-      effect.currentTime = 0;
-    }
-    let last: number | undefined;
-    let elapsed = 0;
-    const step = (now: number) => {
-      if (last !== undefined) elapsed += Math.min(50, Math.max(0, now - last));
-      last = now;
-      for (const effect of exit) effect.currentTime = elapsed;
-      if (elapsed >= end) return done();
-      pendingExit.current = requestAnimationFrame(step);
-    };
-    pendingExit.current = requestAnimationFrame(step);
-  }, [animate]);
+    run(exit, done);
+  }, [prepare, run]);
 
   return { stageRef, capture, dismiss };
 }
