@@ -520,9 +520,12 @@ export async function fetchKuGouPlaylistCard(
 
   const creds = inspectKuGouCredentials(account);
   const listid = normalizeKuGouPlaylistListId(originalId);
-  const gcid =
-    metaHint?.globalCollectionId ||
-    (/^collection_|^gcid_/i.test(originalId) ? originalId : '');
+  // Some personal list IDs arrive as collection_<kind>_<owner>_<local>_<suffix>.
+  // Only the signed-in owner's compound ID belongs in the personal list namespace.
+  const owner = /^collection_\d+_(\d+)_\d+_/i.exec(originalId)?.[1];
+  const personal = Boolean(creds.uid && owner === creds.uid);
+  const gcid = metaHint?.globalCollectionId ||
+    (!personal && /^(collection_|gcid_)/i.test(originalId) ? originalId : '');
 
   let rawSongs: Array<Record<string, unknown>> = [];
   let resolvedName = metaHint?.name || '';
@@ -565,7 +568,7 @@ export async function fetchKuGouPlaylistCard(
 
   // Private lists and the account's default favourites use their own local IDs.
   // Only a successful empty collection can fall back to its same-account saved copy.
-  if (!rawSongs.length && creds.uid && creds.token && gcid !== originalId && /^\d+$/.test(originalId)) {
+  if (!rawSongs.length && creds.uid && creds.token && gcid !== originalId && (personal || /^\d+$/.test(originalId))) {
     const pageSize = 300;
     const accountId = Number(creds.uid);
     const localId = Number(listid);
@@ -726,7 +729,7 @@ export async function syncKuGouAccount(
     account: {
       ...profileAcc,
       syncWarning: favouritesOnly
-        ? '已同步「我喜欢」' + uniqueIds.size + ' 首，其他歌单目录暂不可用。'
+        ? '已同步「我喜欢」' + uniqueIds.size + ' 首，其他歌单目录未返回。'
         : warning ? warning + '。已读取 ' + playlists.length + ' 个歌单，可点“同步数据”重试。' : undefined,
       authStatus: 'authenticated',
       playbackKeyReady: true,
