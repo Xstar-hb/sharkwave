@@ -512,6 +512,48 @@ describe('StartupSplashOverlay, CoverFlow Single-Leaf Pool, KeepScreenOn & Direc
     expect(screen.getByTestId('direct-login-card')).not.toHaveTextContent('官方授权页');
   });
 
+  it('KuGou 34175 waits for account selection and confirms only the chosen identity', async () => {
+    const ids: unknown[] = [];
+    vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async cfg => {
+      if (cfg.url.includes('login_by_verifycode')) {
+        const id = JSON.parse(String(cfg.data)).userid;
+        ids.push(id);
+        const data = id ? { status: 1, data: { userid: id, token: 'fixture' } }
+          : { status: 0, error_code: '34175', data: { info_list: [
+            { userid: 10001, nickname: '测试甲' }, { userid: '3000000011', nickname: '测试乙' },
+            { userid: 0 }, { userid: '3000000011', nickname: '重复' },
+          ] } };
+        return { status: 200, headers: {}, data: JSON.stringify(data) as never };
+      }
+      const info = cfg.url.includes('get_all_list') ? [{ listid: 2, name: '我喜欢' }]
+        : [{ hash: '11111111', filename: '示例' }];
+      return { status: 200, headers: {}, data: { status: 1, data: { info } } as never };
+    });
+    const connected = vi.fn();
+    render(<PlatformConnectPane platform="kugou" account={undefined} isActiveScope={false}
+      onAccountConnected={connected} onAccountSynced={vi.fn()} onAccountLogout={vi.fn()}
+      onSelectScope={vi.fn()} onStatusMessage={vi.fn()} />);
+    const submit = async () => {
+      fireEvent.change(screen.getByLabelText('酷狗手机号'), { target: { value: '13900139000' } });
+      fireEvent.change(screen.getByLabelText('短信验证码'), { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: '登录酷狗' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    };
+    await submit();
+    expect(screen.getByText('测试甲')).toBeVisible();
+    expect(screen.queryByText('重复')).toBeNull();
+    expect(connected).not.toHaveBeenCalled();
+    expect(ids).toEqual([undefined]);
+    fireEvent.click(screen.getByText('重新输入'));
+    expect(screen.getByLabelText('短信验证码')).toHaveValue('');
+    await submit();
+    fireEvent.click(screen.getByText('测试乙'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(ids).toEqual([undefined, undefined, 3000000011]);
+    expect(connected).toHaveBeenCalledWith(expect.objectContaining({ uid: '3000000011' }),
+      expect.objectContaining({ trackCount: 1 }));
+  });
+
   it('PlatformConnectPane renders inline SMS verification form for KuGou and logs in without WebView traps', async () => {
     const httpSpy = vi.spyOn(httpBridge, 'httpRequest').mockImplementation(async (cfg) => {
       if (cfg.url.includes('send_mobile_code')) {

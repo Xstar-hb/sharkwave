@@ -25,6 +25,7 @@ import {
   type QrSession,
 } from '../../services/platforms';
 import { KUGOU_CATALOG_UNAVAILABLE, KUGOU_SYNC_REAUTH, KUGOU_VERIFICATION_REQUIRED } from '../../services/platforms/kugouService';
+import { KuGouSmsSelectionRequired, type KuGouSmsChoice } from '../../services/platforms/kugouSmsAuth';
 
 type ConnectMode = 'web' | 'sms' | 'cookie' | 'uid' | 'qr';
 
@@ -113,6 +114,8 @@ export function PlatformConnectPane({
   const renewing = platform === 'kugou' && !!account && renewingUid === account.uid;
   const [smsPhone, setSmsPhone] = useState('');
   const [smsCode, setSmsCode] = useState('');
+  const [smsChoices, setSmsChoices] = useState<KuGouSmsChoice[]>([]);
+  const smsGeneration = useRef(0);
   const [smsCountdown, setSmsCountdown] = useState(0);
   const [smsSending, setSmsSending] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -274,6 +277,12 @@ export function PlatformConnectPane({
     }
   }, [meta.supportsUid, mode, platform]);
 
+  useEffect(() => {
+    setSmsCode('');
+    setSmsChoices([]);
+    return () => { smsGeneration.current++; };
+  }, [platform, mode, renewingUid]);
+
   const countdownActive = smsCountdown > 0;
   useEffect(() => {
     if (!countdownActive) return;
@@ -434,6 +443,7 @@ export function PlatformConnectPane({
 
   const handleSendKuGouSms = async () => {
     if (busy || smsSending || smsCountdown > 0 || !smsPhone.trim()) return;
+    setSmsChoices([]);
     setSmsSending(true);
     setSmsCode('');
     setErrorMsg(null);
@@ -448,23 +458,34 @@ export function PlatformConnectPane({
     }
   };
 
-  const handleKuGouSmsLogin = async () => {
+  const handleKuGouSmsLogin = async (selected?: KuGouSmsChoice) => {
+    const generation = smsGeneration.current;
     if (busy || smsSending || !smsPhone.trim() || !smsCode.trim()) return;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const acc = await loginKuGouWithSmsCode(smsPhone, smsCode);
+      const acc = await loginKuGouWithSmsCode(smsPhone, smsCode, undefined, selected);
+      if (generation !== smsGeneration.current) return;
       setSmsCode('');
-      if (renewing && acc.uid !== account.uid) {
+      setSmsChoices([]);
+      const different = renewing && acc.uid !== account.uid;
+      if (different && !recoveringCatalog) {
         setErrorMsg('请使用原酷狗账号重新授权，或取消后退出登录再切换账号。');
         return;
       }
+      setSmsPhone('');
       callbacksRef.current.onStatusMessage('酷狗登录成功，正在同步歌单...');
       let syncWarning = '';
       const synced = await syncPlatformAccount(acc).catch((syncErr: unknown) => {
         syncWarning = syncErr instanceof Error ? syncErr.message : '歌单同步暂时失败';
         return undefined;
       });
+      if (generation !== smsGeneration.current) return;
+      if (different && synced) {
+        if (synced.account.uid === acc.uid && synced.trackCount) setPreview(synced);
+        else setErrorMsg('未能核对所选账号的歌单，已保留当前账号。');
+        return;
+      }
       if (renewing && !synced) {
         setErrorMsg(syncWarning || '歌单同步未完成，已保留原账号和歌单。');
         return;
@@ -476,6 +497,12 @@ export function PlatformConnectPane({
         callbacksRef.current.onStatusMessage(`酷狗已登录，但歌单同步未完成：${syncWarning}`);
       }
     } catch (err) {
+      if (generation !== smsGeneration.current) return;
+      if (err instanceof KuGouSmsSelectionRequired) {
+        setSmsChoices(err.choices);
+        return;
+      }
+      setSmsChoices([]);
       setErrorMsg(err instanceof Error ? err.message : '酷狗手机号登录失败');
     } finally {
       setBusy(false);
@@ -489,10 +516,10 @@ export function PlatformConnectPane({
     setErrorMsg(renewalReason);
   };
 
-  if (renewing && account && preview && mode === 'qr') {
+  if (renewing && account && preview && (mode === 'qr' || mode === 'sms')) {
     return (
       <div className="space-y-3 rounded-2xl border border-white/12 bg-black/20 p-4 text-white">
-        <p className="text-[11px] text-white/65">扫码账号与当前酷狗账号不同</p>
+        <p className="text-[11px] text-white/65">{mode === 'qr' ? '扫码账号' : '所选账号'}与当前酷狗账号不同</p>
         <div>
           <h3 className="truncate text-[16px] font-semibold">{preview.account.nickname}</h3>
           <p className="text-[12px] text-white/80">
@@ -641,14 +668,14 @@ export function PlatformConnectPane({
               {needsGrant || catalogUnavailable || verification ? (
                 <button type="button" disabled={busy}
                   onClick={() => {
-                    setMode(verification ? 'web' : catalogUnavailable ? 'qr' : 'sms');
+                    setMode(catalogUnavailable ? 'qr' : 'sms');
                     setSmsCode('');
                     setErrorMsg(null);
                     setRenewalReason(reason);
                     setRenewingUid(account.uid);
                   }}
                   className="inline-flex h-8.5 items-center rounded-full bg-white px-3.5 text-[11.5px] font-semibold text-[#111115]">
-                  {verification ? '网页登录' : catalogUnavailable ? '更换登录方式' : '重新授权'}
+                  {verification || catalogUnavailable ? '更换登录方式' : '重新授权'}
                 </button>
               ) : (authStatus === 'expired' || authStatus === 'partial') && (
                 <button
@@ -724,6 +751,7 @@ export function PlatformConnectPane({
           <span className="w-full">
             {recoveringCatalog && mode === 'qr'
               ? '请用有歌单的酷狗 App 扫码。若账号不同，核对歌单后再决定是否切换。'
+              : recoveringCatalog && mode === 'sms' ? '短信验证后，如绑定多个账号，可选择要同步的账号。'
               : '请使用原酷狗账号验证，成功后自动同步歌单。'}
           </span>
           {(['sms', 'qr', 'web'] as const).map(method => (
@@ -837,48 +865,74 @@ export function PlatformConnectPane({
           data-testid="kugou-sms-login-card"
           className="space-y-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-4"
         >
-          <div className="flex gap-2">
-            <input
-              type="tel"
-              inputMode="tel"
-              aria-label="酷狗手机号"
-              value={smsPhone}
-              disabled={busy || smsSending}
-              autoComplete="tel-national"
-              onChange={(e) => { setSmsPhone(e.target.value); setSmsCode(''); }}
-              placeholder="输入手机号"
-              className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={busy || smsSending || smsCountdown > 0 || !smsPhone.trim()}
-              onClick={() => void handleSendKuGouSms()}
-              className="apple-glass-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-[11.5px] font-medium text-white/90 disabled:opacity-45"
-            >
-              {smsSending ? '发送中...' : smsCountdown > 0 ? `${smsCountdown}s 后重发` : '获取验证码'}
-            </button>
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              inputMode="numeric"
-              aria-label="短信验证码"
-              autoComplete="one-time-code"
-              disabled={busy}
-              value={smsCode}
-              onChange={(e) => setSmsCode(e.target.value)}
-              placeholder="输入短信验证码"
-              className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={busy || smsSending || !smsPhone.trim() || !smsCode.trim()}
-              onClick={() => void handleKuGouSmsLogin()}
-              className="inline-flex h-9 shrink-0 items-center rounded-full bg-white px-5 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
-            >
-              {busy ? '登录中...' : '登录酷狗'}
-            </button>
-          </div>
+          {smsChoices.length > 0 ? (
+            <div className="space-y-2" data-testid="kugou-sms-choices">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
+                <span>{renewing && !recoveringCatalog ? '请选择当前账号继续验证' : '请选择要登录的酷狗账号'}</span>
+                <button type="button" disabled={busy} className="shrink-0 text-white/70 underline"
+                  onClick={() => { setSmsChoices([]); setSmsCode(''); }}>重新输入</button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {smsChoices.map(choice => {
+                  const current = choice.uid === renewingUid;
+                  return (
+                    <button key={choice.uid} type="button"
+                      disabled={busy || (renewing && !recoveringCatalog && !current)}
+                      onClick={() => void handleKuGouSmsLogin(choice)}
+                      className="apple-glass-pill min-w-0 flex-1 basis-28 rounded-2xl px-3 py-2 text-left text-xs text-white disabled:opacity-45">
+                      <span className="block truncate font-semibold">{choice.nickname}</span>
+                      <span className="block whitespace-nowrap text-[11px] text-white/70">{current ? '当前账号 · ' : '尾号 '}{choice.uid.slice(-4)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {renewing && !recoveringCatalog && !smsChoices.some(choice => choice.uid === renewingUid) &&
+                <p className="text-xs text-amber-200">此手机号未列出当前账号，请改用原账号扫码。已有歌单已保留。</p>}
+            </div>
+          ) : <>
+            <div className="flex gap-2">
+              <input
+                type="tel"
+                inputMode="tel"
+                aria-label="酷狗手机号"
+                value={smsPhone}
+                disabled={busy || smsSending}
+                autoComplete="tel-national"
+                onChange={(e) => { setSmsPhone(e.target.value); setSmsCode(''); }}
+                placeholder="输入手机号"
+                className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={busy || smsSending || smsCountdown > 0 || !smsPhone.trim()}
+                onClick={() => void handleSendKuGouSms()}
+                className="apple-glass-pill inline-flex h-9 shrink-0 items-center rounded-full px-3.5 text-[11.5px] font-medium text-white/90 disabled:opacity-45"
+              >
+                {smsSending ? '发送中...' : smsCountdown > 0 ? `${smsCountdown}s 后重发` : '获取验证码'}
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="短信验证码"
+                autoComplete="one-time-code"
+                disabled={busy || smsSending}
+                value={smsCode}
+                onChange={(e) => setSmsCode(e.target.value)}
+                placeholder="输入短信验证码"
+                className="min-w-0 flex-1 rounded-full border border-white/14 bg-black/30 px-3.5 py-2 text-[12.5px] text-white placeholder:text-white/35 focus:border-white/30 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={busy || smsSending || !smsPhone.trim() || !smsCode.trim()}
+                onClick={() => void handleKuGouSmsLogin()}
+                className="inline-flex h-9 shrink-0 items-center rounded-full bg-white px-5 text-[12px] font-semibold text-[#111115] shadow-md transition-transform hover:bg-white/92 active:scale-96 disabled:opacity-45"
+              >
+                {busy ? '登录中...' : '登录酷狗'}
+              </button>
+            </div>
+          </>}
         </div>
       )}
 

@@ -219,6 +219,33 @@ function buildLiteQuery(
 // Classify provider errors without printing raw messages, phone numbers or codes.
 class SmsResponseError extends Error {}
 
+export interface KuGouSmsChoice {
+  uid: string;
+  nickname: string;
+}
+
+// 34175 is a continuation of the SMS sign-in. Keep just the display fields in
+// memory. Do not include the response, phone number or code in the error.
+export class KuGouSmsSelectionRequired extends SmsResponseError {
+  constructor(readonly choices: KuGouSmsChoice[]) {
+    super('请选择要登录的酷狗账号');
+  }
+}
+
+function smsAccountChoices(data: unknown): KuGouSmsChoice[] {
+  const rows = (data as { info_list?: unknown } | null)?.info_list;
+  if (!Array.isArray(rows)) return [];
+  const choices = new Map<string, KuGouSmsChoice>();
+  for (const row of rows) {
+    const uid = String(row?.userid ?? row?.user_id ?? '').trim();
+    if (!/^[1-9]\d*$/.test(uid) || !Number.isSafeInteger(Number(uid)) || choices.has(uid)) continue;
+    const label = typeof row.nickname === 'string' ? row.nickname.trim() : '';
+    const nickname = label.replace(/1\d{10}/g, '***').slice(0, 40) || '酷狗用户';
+    choices.set(uid, { uid, nickname });
+  }
+  return [...choices.values()];
+}
+
 function readSmsResponse(res: HttpResponse<unknown>, action: '发送验证码' | '短信登录') {
   let body = res.data;
   if (typeof body === 'string') {
@@ -241,11 +268,16 @@ function readSmsResponse(res: HttpResponse<unknown>, action: '发送验证码' |
   if (res.status < 200 || res.status >= 300) {
     throw new SmsResponseError('酷狗' + action + '暂不可用（HTTP ' + res.status + '）');
   }
+  if (action === '短信登录' && code === 34175) {
+    const choices = smsAccountChoices(payload.data);
+    if (choices.length) throw new KuGouSmsSelectionRequired(choices);
+    throw new SmsResponseError('此手机号绑定了多个酷狗账号，未收到可选账号，请用酷狗 App 扫码登录');
+  }
   if (Number(payload.status) === 0 || code) {
-    if (/验证码.{0,6}(过期|失效)|code expired/i.test(detail)) {
+    if (code === 20020 || /验证码.{0,6}(过期|失效)|code expired/i.test(detail)) {
       throw new SmsResponseError('验证码已过期，请重新获取');
     }
-    if (/验证码.{0,4}(错误|不正确|不匹配)/.test(detail)) {
+    if (code === 20021 || code === 34182 || /验证码.{0,4}(错误|不正确|不匹配)/.test(detail)) {
       throw new SmsResponseError('酷狗未通过验证码校验，请使用最新短信中的验证码' + suffix);
     }
     throw new SmsResponseError('酷狗未完成' + action + suffix + '，请稍后再试或扫码登录');
@@ -296,6 +328,7 @@ export async function loginKuGouWithSmsCode(
   rawMobile: string,
   rawCode: string,
   requester: HttpRequester = httpRequest,
+  selected?: KuGouSmsChoice,
 ): Promise<PlatformAccount> {
   const phone = rawMobile.replace(/\s+/g, '');
   const verifyCode = rawCode.trim();
@@ -326,6 +359,7 @@ export async function loginKuGouWithSmsCode(
   const loginData = {
     plat: 1,
     support_multi: 1,
+    ...(selected ? { userid: Number(selected.uid) } : {}),
     t1,
     t2,
     clienttime_ms: now,
@@ -369,10 +403,14 @@ export async function loginKuGouWithSmsCode(
     throw new Error('酷狗登录未返回有效用户凭据，请稍后重试');
   }
 
+  if (selected && uid !== selected.uid) {
+    throw new SmsResponseError('酷狗返回的账号与选择不符，已停止登录');
+  }
+
   const finalDfid = issuedKuGouDeviceId(res, merged) ?? dfid;
   saveJson(DEVICE_STORAGE_KEY, { ...device, dfid: finalDfid, issued: finalDfid !== '-' });
 
-  const nickname = String(merged.nickname || merged.nick_name || `酷狗用户 · ${phone.slice(-4)}`);
+  const nickname = String(merged.nickname || merged.nick_name || selected?.nickname || `酷狗用户 · ${phone.slice(-4)}`);
   const avatar = typeof (merged.pic || merged.avatar) === 'string'
     ? String(merged.pic || merged.avatar).replace(/^http:\/\//i, 'https://')
     : undefined;

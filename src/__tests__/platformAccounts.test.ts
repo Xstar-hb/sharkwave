@@ -893,6 +893,35 @@ describe('anonymous catalog and account regressions', () => {
     expect(sent).toHaveBeenCalledTimes(1);
   });
 
+  it('checks the provider verification type once for KuGou 20028, without persisting the event or repeating a blocked read', async () => {
+    const paths: string[] = [];
+    const request: HttpRequester = async cfg => {
+      const path = new URL(cfg.url).pathname;
+      paths.push(path);
+      if (path.endsWith('get_all_list')) return { status: 200, headers: {}, data: { status: 1, data: { info: [
+        { listid: 2, name: '我喜欢', count: 1, global_collection_id: 'gcid_test' },
+        { listid: 1, name: '默认收藏', is_private: 1, count: 1 },
+      ] } } as never };
+      if (path.includes('pubsongs')) return { status: 200, headers: {}, data: { status: 1,
+        data: { info: [{ hash: '12345678', filename: '示例' }] } } as never };
+      if (path.endsWith('/get_verify_info')) {
+        expect(JSON.parse(String(cfg.data))).toMatchObject({ eventid: 'event_fixture', userid: 12345 });
+        return { status: 200, headers: {}, data: { status: 1, data: { v_type: 23, url: 'KGCodeTX|opaque' } } as never };
+      }
+      return { status: 200, headers: { 'Ssa-Code': 'event_fixture' } as Record<string, string>,
+        data: JSON.stringify({ status: 0, errcode: 20028 }) as never };
+    };
+    const result = await syncKuGouAccount({
+      platform: 'kugou', uid: '12345', loginMethod: 'sms', token: 'demo', nickname: 'Test',
+      connectedAt: 1, visible: true,
+    }, request);
+    expect(result.account.syncWarning).toMatch(/20028.*默认收藏.*个人歌单.*人机验证/);
+    expect(JSON.stringify(result)).not.toMatch(/event_fixture|opaque/);
+    expect(paths.filter(p => p.includes('get_list_all_file'))).toHaveLength(1);
+    expect(paths.filter(p => p.includes('get_verify_info'))).toHaveLength(1);
+    expect(result.trackCount).toBe(1);
+  });
+
   it('reports the exact pending list and pauses automatic sync until a verified refresh', async () => {
     let pending = true;
     const request: HttpRequester = async cfg => {

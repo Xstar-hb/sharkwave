@@ -1,8 +1,8 @@
 # SharkWave · 界面与交互
 
-> v0.9.17 · 曲目列表在播放栏上方独立滚动，切换背景时保持画面连续。
+> v0.9.18 · 酷狗登录按昵称和尾号选择账号，续登标出当前账号。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.17.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.18.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 横屏布局与交互
@@ -16,6 +16,10 @@
 | [专辑墙](assets/preview-wall.png) | 横向浏览大量封面，保留底部迷你播放信息 | 浏览和切歌分别验证，防止滚动时误选 |
 | [专辑详情](assets/preview-album.png) | 水波纹与封套突出专辑，曲目列表优先易读 | 无封面、慢网络和专辑补全失败时仍能返回 |
 | [色盘电台](assets/preview-palette.png) | 色环连续调节氛围，筛选与播放动作需要清晰区分 | 无匹配结果时不应错误显示旧结果 |
+
+## 酷狗账号选择
+
+手机号绑定多个账号时，选择卡片替代短信表单，显示昵称和账号尾号。续登标出当前账号，重新输入会清除验证码。账号不同且需要切换时，先核对歌单数量，确认后才替换本机副本。
 
 ## 全局搜索面板
 
