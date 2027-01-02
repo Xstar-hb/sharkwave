@@ -1,8 +1,8 @@
 # SharkWave · 界面与交互
 
-> v0.9.21 · 色环用圆点大小显示歌量，六个色签以四字表达心情，歌曲与唱片分别标注单位。
+> v0.9.22 · 补充主页入口封套回退与专辑墙色底占位，优化专辑详情控件淡入时机以减少过渡重叠。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.21.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.22.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 横屏布局与交互

@@ -1,8 +1,8 @@
 # SharkWave · 技术架构
 
-> v0.9.21 · 详情与播放器分别保留底色，封面移动结束且新图解码后再交接，保留原刷新率策略。
+> v0.9.22 · 转场改为纯 GPU 合成 transform/opacity 动画并配备超时兜底，同色底板并入动态背景合成层。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.21.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.22.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 一次播放经过哪些模块

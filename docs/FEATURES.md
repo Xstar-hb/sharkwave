@@ -1,8 +1,8 @@
 # SharkWave · 功能清单
 
-> v0.9.21 · 正常播放隐藏音源提示，色盘按去重歌曲数显示，酷狗验证增加重试和短信登录。
+> v0.9.22 · 修复播放器与专辑详情转场卡屏/闪屏，并将开屏震动恢复为多段渐强律动波形。
 >
-> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.21.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
+> [项目状态](PROJECT_STATUS.md) · [版本说明](releases/v0.9.22.md) · [最新公开版](https://github.com/Xstar-hb/sharkwave/releases/latest)
 
 <!-- maintained content -->
 ## 找音乐

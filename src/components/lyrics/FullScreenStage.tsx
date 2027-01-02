@@ -31,7 +31,7 @@ import type {
   StagePlayerTheme,
   Track,
 } from '../../types/music';
-import { FluidRippleBackdrop, stageBaseColor } from '../stage/FluidRippleBackdrop';
+import { FluidRippleBackdrop } from '../stage/FluidRippleBackdrop';
 import { SpatialLyricsList } from './SpatialLyricsList';
 import { VinylTurntableCenter } from './VinylTurntableCenter';
 
@@ -271,7 +271,7 @@ export function FullScreenStage({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onClick={handleBlankSpaceClick}
-      style={{ isolation: 'isolate', backgroundColor: stageBaseColor(dominantColor) }}
+      style={{ isolation: 'isolate' }}
       className={[
         'fixed inset-0 z-[60] flex flex-col overflow-hidden text-[#f5f5f7]',
         isWalnut ? 'stage-theme-walnut' : '',

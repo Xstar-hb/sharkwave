@@ -75,7 +75,7 @@ export function FluidRippleBackdrop({
       data-backdrop-style={backdropStyle}
       data-motion-state={running ? 'running' : 'paused'}
       className="pointer-events-none absolute inset-0 overflow-hidden"
-      style={{ contain: 'layout paint', willChange: 'opacity' }}
+      style={{ contain: 'layout paint', willChange: 'opacity', backgroundColor: stageBaseColor(dominantColor) }}
     >
       {(incoming ? [base, incoming] : [base]).map(scene => (
         <div

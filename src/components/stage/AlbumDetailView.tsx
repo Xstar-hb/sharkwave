@@ -18,7 +18,7 @@ import { getOptimizedArtworkUrl } from '../../lib/artworkUrl';
 import { formatTime } from '../../lib/platformMeta';
 import { usePlayerStore } from '../../store/usePlayerStore';
 import type { AlbumCard, PlayMode, Track } from '../../types/music';
-import { FluidRippleBackdrop, stageBaseColor } from './FluidRippleBackdrop';
+import { FluidRippleBackdrop } from './FluidRippleBackdrop';
 
 interface AlbumDetailViewProps {
   detailRef?: React.Ref<HTMLElement>;
@@ -98,7 +98,6 @@ export function AlbumDetailView({
       role="dialog"
       aria-modal="true"
       data-album-detail=""
-      style={{ backgroundColor: stageBaseColor(dominantColor) }}
       data-testid="album-detail-view"
       aria-label={`专辑详情 ${album.title}`}
       className="fixed inset-0 z-[55] flex flex-col overflow-hidden text-[#f5f5f7]"
