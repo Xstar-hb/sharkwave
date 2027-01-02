@@ -131,14 +131,16 @@ describe('Task 6: FullScreenStage, PluginSyncModal, SearchOverlay & QueueDrawer'
     const detail = screen.getByTestId('album-detail-view');
     expect(detail).toBeInTheDocument();
     expect(detail).toHaveTextContent(DEMO_ALBUMS[1].title);
-    // The backdrop surface may be absent for one composite at either end of the fade.
-    expect(getComputedStyle(detail).backgroundColor).toMatch(/^rgb\(/);
+    // The backdrop layer carries the solid base color so it fades via GPU opacity without flashing.
+    const detailBackdrop = detail.querySelector('[data-backdrop-style]') as HTMLElement;
+    expect(getComputedStyle(detailBackdrop).backgroundColor).toMatch(/^rgb\(/);
 
     // Click Play inside Fig-2 -> directly opens Fig-3 Vinyl Turntable Player with Wall & Home shortcuts
     fireEvent.click(screen.getByTestId('album-detail-play-btn'));
     expect(usePlayerStore.getState().lyricsOpen).toBe(true);
     expect(usePlayerStore.getState().currentCardId).toBe(DEMO_ALBUMS[1].id);
-    expect(getComputedStyle(screen.getByTestId('vinyl-fullscreen-stage')).backgroundColor).toMatch(/^rgb\(/);
+    const stageBackdrop = screen.getByTestId('vinyl-fullscreen-stage').querySelector('[data-backdrop-style]') as HTMLElement;
+    expect(getComputedStyle(stageBackdrop).backgroundColor).toMatch(/^rgb\(/);
     expect(screen.getByRole('button', { name: '快捷前往专辑墙' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '快捷返回主页' })).toBeInTheDocument();
 
