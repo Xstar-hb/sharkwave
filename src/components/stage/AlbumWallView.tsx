@@ -87,18 +87,21 @@ function WallCoverTile({
       aria-label={inert ? undefined : `播放 ${card.title}`}
       onClick={onSelect}
       className={[
-        'group relative h-full w-full overflow-hidden rounded-[6px] border bg-[#111218] text-left transition-transform duration-300 hover:z-10 hover:scale-[1.03]',
+        'group relative h-full w-full overflow-hidden rounded-[6px] border text-left transition-transform duration-300 hover:z-10 hover:scale-[1.03]',
         highlighted
           ? 'border-white/45 ring-1 ring-white/25'
           : 'border-white/[0.08] hover:border-white/28',
       ].join(' ')}
+      style={{
+        background: `linear-gradient(145deg, ${card.dominantColor}55, #14161e)`,
+      }}
     >
       {thumbSrc ? (
         <img
           src={thumbSrc}
           alt={card.title}
           draggable={false}
-          decoding="async"
+          loading="eager"
           className="h-full w-full object-cover opacity-90 transition-opacity duration-300 group-hover:opacity-100"
         />
       ) : (

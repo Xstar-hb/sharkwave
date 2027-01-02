@@ -88,7 +88,7 @@ export function VinylTurntableCenter({
       {/* Left Square Sleeve / Frosted Album Tracklist (Fig 3 <-> Fig 4) */}
       <div
         data-sleeve-face=""
-        className="relative z-20 shrink-0 will-change-transform"
+        className="relative z-20 shrink-0"
         style={{
           width: 'clamp(160px, 50vh, 268px)',
           height: 'clamp(160px, 50vh, 268px)',
@@ -181,9 +181,12 @@ export function VinylTurntableCenter({
             aria-label="查看专辑曲库"
             onClick={onToggleTracklist}
             className={[
-              'group relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border bg-[#101218] shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 ease-[var(--apple-spring-snappy)] hover:scale-[1.018] active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
+              'group relative h-full w-full cursor-pointer overflow-hidden rounded-[6px] border shadow-[0_26px_64px_-12px_rgba(0,0,0,0.82)] transition-transform duration-300 ease-[var(--apple-spring-snappy)] hover:scale-[1.018] active:scale-[0.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-white/60',
               isWalnut ? 'border-amber-200/30' : 'border-white/16',
             ].join(' ')}
+            style={{
+              backgroundColor: `rgb(${Math.max(18, Math.round(r * 0.35))}, ${Math.max(18, Math.round(g * 0.35))}, ${Math.max(22, Math.round(b * 0.38))})`,
+            }}
           >
             {coverSrc ? (
               <img

@@ -325,19 +325,30 @@ class VinylAudioPlugin : Plugin() {
             try {
                 val vibrator = resolveDefaultVibrator()
                 if (vibrator != null && vibrator.hasVibrator()) {
-                    val second = call.getString("accent") == "second"
-                    val duration = if (second) 18L else 12L
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val timings = longArrayOf(
+                            0L, 18L, 120L, 16L, 140L, 22L, 104L,
+                            15L, 150L, 16L, 150L, 16L, 155L, 17L, 155L, 18L, 160L, 18L, 180L,
+                            85L, 140L, 18L,
+                        )
                         if (vibrator.hasAmplitudeControl()) {
-                            val timings = if (second) longArrayOf(4L, 6L, 8L) else longArrayOf(3L, 4L, 5L)
-                            val amplitudes = if (second) intArrayOf(82, 165, 54) else intArrayOf(58, 116, 40)
+                            val amplitudes = intArrayOf(
+                                0, 32, 0, 42, 0, 52, 0,
+                                64, 0, 78, 0, 94, 0, 110, 0, 126, 0, 142, 0,
+                                92, 0, 165,
+                            )
                             vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
                         } else {
-                            vibrator.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE))
+                            val sparseTimings = longArrayOf(
+                                0L, 8L, 130L, 8L, 150L, 10L, 110L,
+                                10L, 155L, 10L, 155L, 10L, 160L, 12L, 160L, 12L, 165L, 12L, 185L,
+                                14L, 210L, 14L,
+                            )
+                            vibrator.vibrate(VibrationEffect.createWaveform(sparseTimings, -1))
                         }
                     } else {
                         @Suppress("DEPRECATION")
-                        vibrator.vibrate(duration)
+                        vibrator.vibrate(longArrayOf(0L, 12L, 140L, 12L, 180L, 14L, 260L, 16L), -1)
                     }
                 }
             } catch (_: Exception) {

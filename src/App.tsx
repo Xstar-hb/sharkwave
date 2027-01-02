@@ -2864,7 +2864,12 @@ export default function App({ initialSplashOpen }: AppProps = {}) {
 
       <FullScreenStage
         stageRef={stageRef}
-        sleeveArtwork={detailAlbum?.artwork || detailAlbumTracks[0]?.artwork}
+        sleeveArtwork={
+          detailAlbum?.artwork ||
+          detailAlbumTracks[0]?.artwork ||
+          stageAlbumCard?.artwork ||
+          currentTrack?.artwork
+        }
         open={lyricsOpen && !standbyOpen}
         track={currentTrack}
         albumTitle={stageAlbumCard?.title}

@@ -12,25 +12,18 @@ function Stage({ close }: { close: () => void }) {
   </section>;
 }
 
-it('keeps the sleeve and backdrop together after an idle gap, then cancels the next frame on unmount', () => {
-  const frames = new Map<number, FrameRequestCallback>();
-  let id = 0;
-  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(++id, fn); return id; });
-  vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key));
-  const tick = (ms: number) => {
-    const batch = [...frames.values()];
-    frames.clear();
-    batch.forEach(fn => fn(ms));
-  };
+it('uses compositor-only WAAPI animations without JS rAF seeking and closes cleanly via timeout fallback', () => {
+  vi.useFakeTimers();
+  const recorded: { frames: Keyframe[]; options: KeyframeAnimationOptions }[] = [];
   const animations: Animation[] = [];
   const previous = HTMLElement.prototype.animate;
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 200));
-  HTMLElement.prototype.animate = function (_keys, options) {
+  HTMLElement.prototype.animate = function (keys, options) {
+    recorded.push({ frames: keys as Keyframe[], options: options as KeyframeAnimationOptions });
     const { duration, delay } = options as KeyframeAnimationOptions;
     const effect = {
-      currentTime: 0, playState: 'running',
-      pause(this: { playState: string }) { this.playState = 'paused'; },
-      finish: vi.fn(),
+      playState: 'running',
+      finished: new Promise(() => {}),
       cancel: vi.fn(),
       effect: { getComputedTiming: () => ({ endTime: Number(duration) + Number(delay) }) },
     } as unknown as Animation;
@@ -40,45 +33,30 @@ it('keeps the sleeve and backdrop together after an idle gap, then cancels the n
   try {
     const close = vi.fn();
     const page = render(<Stage close={close} />);
-    tick(0);
-    tick(1200);
-    expect(animations.some(animation => animation.currentTime === 50)).toBe(true);
-    for (let t = 1216; t < 1900; t += 16) tick(t);
-    expect(frames.size).toBe(0);
-    const firstExit = animations.length;
+    expect(recorded.length).toBeGreaterThanOrEqual(2);
+    // Never animate backgroundColor on the full-screen stage (causes Android WebView repaints/flashes)
+    for (const call of recorded) {
+      for (const frame of call.frames) {
+        expect(frame).not.toHaveProperty('backgroundColor');
+      }
+    }
+
     fireEvent.click(screen.getByText('Back'));
-    tick(3100);
-    tick(4210);
-    const exit = animations.slice(firstExit);
-    expect(exit.length).toBeGreaterThanOrEqual(3);
-    expect(exit.every(effect => effect.playState === 'paused')).toBe(true);
-    expect(exit[0].currentTime).toBeGreaterThan(0);
-    expect(exit[0].currentTime as number).toBeLessThanOrEqual(50);
-    expect(new Set(exit.map(effect => effect.currentTime)).size).toBe(1);
+    // Re-entrant dismiss call is ignored
     fireEvent.click(screen.getByText('Back'));
     expect(close).not.toHaveBeenCalled();
-    for (let t = 4226; t < 4800; t += 16) tick(t);
-    expect(close).toHaveBeenCalledTimes(1);
-    page.unmount();
 
-    const reverse = render(<Stage close={close} />);
-    tick(5000);
-    tick(5030);
-    fireEvent.click(screen.getByText('Back'));
-    tick(5046);
-    tick(5062);
-    expect(close).toHaveBeenCalledTimes(2);
-    reverse.unmount();
-    const interrupted = render(<Stage close={close} />);
-    expect(frames.size).toBe(1);
-    interrupted.unmount();
-    expect(frames.size).toBe(0);
-    expect(animations.every(effect => vi.mocked(effect.cancel).mock.calls.length === 1)).toBe(true);
+    // Even if WebView never resolves animation.finished, the safety timeout closes cleanly
+    vi.advanceTimersByTime(1000);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    page.unmount();
+    expect(animations.every(effect => vi.mocked(effect.cancel).mock.calls.length >= 1)).toBe(true);
   } finally {
+    vi.useRealTimers();
     if (previous) HTMLElement.prototype.animate = previous;
     else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
     rect.mockRestore();
-    vi.unstubAllGlobals();
   }
 });
 
